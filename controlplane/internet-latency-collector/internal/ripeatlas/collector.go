@@ -95,6 +95,8 @@ type Collector struct {
 	probeToLocation  map[int]string    // Maps probe IDs to location codes
 	mu               sync.RWMutex      // Protects probeToLocation, measurementState and measurementStateLoaded
 	measurementState *MeasurementState // Shared state; initialized in Run()
+	cloudMode        bool              // Measures cloud regions from cloudNodes instead of exchanges
+	cloudNodes       map[string]CloudNode
 
 	// Reconciliation deletes every measurement it has no metadata for, so management is
 	// refused until the state file has been read successfully (#4131, #4169).

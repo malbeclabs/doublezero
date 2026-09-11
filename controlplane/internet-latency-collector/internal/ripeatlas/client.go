@@ -331,9 +331,9 @@ func (c *Client) CreateMeasurement(ctx context.Context, request MeasurementReque
 	return &measurementResponse, nil
 }
 
-func (c *Client) GetAllMeasurements(ctx context.Context, env string) ([]Measurement, error) {
-	if env == "" {
-		return nil, fmt.Errorf("env parameter is required")
+func (c *Client) GetAllMeasurements(ctx context.Context, tag string) ([]Measurement, error) {
+	if tag == "" {
+		return nil, fmt.Errorf("tag parameter is required")
 	}
 
 	allMeasurements := []Measurement{}
@@ -342,7 +342,7 @@ func (c *Client) GetAllMeasurements(ctx context.Context, env string) ([]Measurem
 	// two hours. Leaving Specified out made each new measurement invisible for that long:
 	// reconciliation saw its target as missing and its metadata as orphaned, and created
 	// another every cycle while none of them was stopped.
-	endpoint := fmt.Sprintf("/measurements/my/?status=%s&tags=%s", liveMeasurementStatuses, env)
+	endpoint := fmt.Sprintf("/measurements/my/?status=%s&tags=%s", liveMeasurementStatuses, tag)
 
 	for {
 		resp, err := c.makeRequest(ctx, endpoint)

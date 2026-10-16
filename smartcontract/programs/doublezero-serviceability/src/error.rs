@@ -301,6 +301,11 @@ pub enum DoubleZeroError {
     PrivateCapsChanged, // variant 142
     #[error("The feed is already on the access pass")]
     FeedAlreadyOnAccessPass, // variant 143
+    #[error(
+        "Device account must stay within {max} bytes, the most the telemetry and geolocation programs can load",
+        max = crate::state::device::MAX_DEVICE_ACCOUNT_SIZE
+    )]
+    DeviceAccountTooLarge, // variant 144
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -450,6 +455,7 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::FeedCountChanged => ProgramError::Custom(141),
             DoubleZeroError::PrivateCapsChanged => ProgramError::Custom(142),
             DoubleZeroError::FeedAlreadyOnAccessPass => ProgramError::Custom(143),
+            DoubleZeroError::DeviceAccountTooLarge => ProgramError::Custom(144),
         }
     }
 }
@@ -600,6 +606,7 @@ impl From<u32> for DoubleZeroError {
             141 => DoubleZeroError::FeedCountChanged,
             142 => DoubleZeroError::PrivateCapsChanged,
             143 => DoubleZeroError::FeedAlreadyOnAccessPass,
+            144 => DoubleZeroError::DeviceAccountTooLarge,
             _ => DoubleZeroError::Custom(e),
         }
     }
@@ -616,6 +623,17 @@ impl From<ProgramError> for DoubleZeroError {
 
 pub trait Validate {
     fn validate(&self) -> Result<(), DoubleZeroError>;
+
+    /// Checks that the account may be written at `new_len` bytes when it currently holds
+    /// `current_len` (0 when it is being created). `try_acc_create` and `try_acc_write` call it
+    /// before resizing. Accounts are uncapped unless the type overrides this.
+    fn validate_account_size(
+        &self,
+        _current_len: usize,
+        _new_len: usize,
+    ) -> Result<(), DoubleZeroError> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -645,7 +663,7 @@ mod tests {
         }
 
         // EnumIter generates Custom(0) by default, so we explicitly test values
-        // outside the known variant range (currently 0-137) to ensure the conversion
+        // outside the known variant range (currently 0-144) to ensure the conversion
         // logic handles arbitrary custom codes correctly.
         for code in [1000u32, 100_000, u32::MAX] {
             let err = DoubleZeroError::Custom(code);

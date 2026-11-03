@@ -35,11 +35,8 @@ func TestInternetLatency_Cloud_NodeFilePath(t *testing.T) {
 	defer func() { cloudNodeFile = previous }()
 
 	cloudNodeFile = ""
-	require.Empty(t, cloudNodeFilePath(), "cloud mode stays off when neither the flag nor the environment names a file")
-
-	t.Setenv(cloudNodeFileEnvVar, "from-env.json")
-	require.Equal(t, "from-env.json", cloudNodeFilePath())
+	require.Empty(t, cloudNodeFilePath(), "cloud mode stays off until something names a file")
 
 	cloudNodeFile = "from-flag.json"
-	require.Equal(t, "from-flag.json", cloudNodeFilePath(), "the flag wins over the environment")
+	require.Equal(t, "from-flag.json", cloudNodeFilePath())
 }

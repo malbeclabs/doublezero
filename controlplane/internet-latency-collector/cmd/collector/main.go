@@ -37,7 +37,6 @@ const (
 	defaultLedgerSubmissionInterval     = 1 * time.Minute
 	defaultWheresitupStateFile          = "wheresitup_jobs_to_process.json"
 	defaultLogLevel                     = "info"
-	cloudNodeFileEnvVar                 = "DZ_ILC_CLOUD_NODE_FILE"
 
 	// defaultLedgerRPCTimeout bounds each individual ledger RPC request. The default solana-go
 	// client uses a 5-minute timeout, which lets a request block long enough for a fetched
@@ -397,11 +396,10 @@ var wheresitupListJobsCmd = &cobra.Command{
 	},
 }
 
+// cloudNodeFilePath names the node file that turns cloud mode on. Nothing sets it until the
+// mode is wired end to end.
 func cloudNodeFilePath() string {
-	if cloudNodeFile != "" {
-		return cloudNodeFile
-	}
-	return os.Getenv(cloudNodeFileEnvVar)
+	return cloudNodeFile
 }
 
 func loadCloudNodes(logger *slog.Logger, filename string) ([]ripeatlas.CloudNode, error) {
@@ -477,7 +475,6 @@ func init() {
 	runCmd.Flags().DurationVar(&ripeatlasMeasurementInterval, "ripeatlas-measurement-interval", defaultRipeAtlasMeasurementInterval, "Interval at which to run RIPE Atlas measurements")
 	runCmd.Flags().DurationVar(&ledgerSubmissionInterval, "ledger-submission-interval", defaultLedgerSubmissionInterval, "Interval at which to submit metrics to the ledger")
 	runCmd.Flags().StringVar(&metricsAddr, "metrics-addr", "127.0.0.1:2113", "Address to bind the metrics server to")
-	runCmd.Flags().StringVar(&cloudNodeFile, "cloud-node-file", "", "JSON file of cloud regions to measure (code, cloud, lat, lng, atlas_probe_ids, ping_target); enables cloud mode. Falls back to "+cloudNodeFileEnvVar)
 
 	ripeatlasCreateMeasurementsCmd.Flags().IntVar(&ripeatlasProbesPerLocation, "probes-per-location", defaultAtlasProbesPerLocation, "Number of RIPE Atlas probes to associate with each DoubleZero location")
 

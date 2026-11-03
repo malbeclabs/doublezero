@@ -24,6 +24,9 @@ const (
 	defaultNodeFilePath  = "config/nodes-aws.json"
 	nodeFileHTTPTimeout  = 30 * time.Second
 	nodeFilePingAttempts = 8
+
+	// verify pings a target this many times before reporting it silent, so one lost packet does not fail the region.
+	nodeFileVerifyPingAttempts = 3
 )
 
 var (
@@ -128,7 +131,7 @@ var nodefileVerifyCmd = &cobra.Command{
 			if nodeFileSkipPing {
 				continue
 			}
-			if !awsreach.SystemPing(ctx, node.PingTarget) {
+			if !targetAnswers(ctx, node.PingTarget, awsreach.SystemPing, nodeFileVerifyPingAttempts) {
 				problems = append(problems, fmt.Sprintf("%s: %s did not answer", node.Code, node.PingTarget))
 			}
 		}
@@ -186,6 +189,18 @@ func chooseNodeTarget(ctx context.Context, candidates []string, current string) 
 		return ordered[0], nil
 	}
 	return awsreach.FirstAnswering(ctx, ordered, awsreach.SystemPing, nodeFilePingAttempts)
+}
+
+func targetAnswers(ctx context.Context, address string, ping awsreach.PingFunc, attempts int) bool {
+	for range attempts {
+		if ctx.Err() != nil {
+			return false
+		}
+		if ping(ctx, address) {
+			return true
+		}
+	}
+	return false
 }
 
 // writeNodeFile sorts nodes by code so a regenerated file differs only where a value changed.

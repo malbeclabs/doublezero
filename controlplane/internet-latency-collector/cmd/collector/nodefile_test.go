@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"os"
@@ -96,4 +97,30 @@ func TestInternetLatency_NodeFile_ChooseNodeTargetSkipPing(t *testing.T) {
 
 	_, err = chooseNodeTarget(t.Context(), nil, "2.2.2.2")
 	require.Error(t, err)
+}
+
+func TestInternetLatency_NodeFile_TargetAnswersRetriesLostPackets(t *testing.T) {
+	t.Parallel()
+
+	calls := 0
+	flaky := func(ctx context.Context, address string) bool {
+		calls++
+		return calls == 2
+	}
+	require.True(t, targetAnswers(t.Context(), "1.1.1.1", flaky, 3), "one lost packet must not fail the region")
+	require.Equal(t, 2, calls, "retrying stops at the first answer")
+
+	calls = 0
+	silent := func(ctx context.Context, address string) bool {
+		calls++
+		return false
+	}
+	require.False(t, targetAnswers(t.Context(), "1.1.1.1", silent, 3))
+	require.Equal(t, 3, calls, "a silent target gets every attempt and no more")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	calls = 0
+	require.False(t, targetAnswers(ctx, "1.1.1.1", silent, 3))
+	require.Zero(t, calls, "a cancelled context stops the retries")
 }

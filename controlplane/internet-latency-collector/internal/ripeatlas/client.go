@@ -267,7 +267,7 @@ func (c *Client) GetProbesInRadius(ctx context.Context, latitude, longitude floa
 }
 
 // GetConnectedProbeIDs returns which of the given probe IDs RIPE Atlas currently reports as
-// Connected, which is status 1. The call carries no measurement credits.
+// Connected, which is status 1, and able to measure over IPv4. The call carries no measurement credits.
 func (c *Client) GetConnectedProbeIDs(ctx context.Context, probeIDs []int) (map[int]bool, error) {
 	connected := make(map[int]bool, len(probeIDs))
 	if len(probeIDs) == 0 {
@@ -294,6 +294,12 @@ func (c *Client) GetConnectedProbeIDs(ctx context.Context, probeIDs []int) (map[
 		}
 
 		for _, probe := range response.Results {
+			if probe.hasTag(tagIPv4DoesntWork) {
+				c.log.Info("Excluding RIPE probe that cannot perform IPv4 measurements",
+					slog.Int("probe_id", probe.ID),
+					slog.String("tag", tagIPv4DoesntWork))
+				continue
+			}
 			connected[probe.ID] = true
 		}
 

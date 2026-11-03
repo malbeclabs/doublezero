@@ -1133,6 +1133,35 @@ func TestInternetLatency_RIPEAtlas_GetConnectedProbeIDs(t *testing.T) {
 	require.Contains(t, endpoints[0], "status=1")
 }
 
+func TestInternetLatency_RIPEAtlas_GetConnectedProbeIDs_ExcludesIPv4DoesntWork(t *testing.T) {
+	t.Parallel()
+
+	log := logger.With("test", t.Name())
+
+	client := &Client{
+		log:     log,
+		BaseURL: "https://atlas.ripe.net/api/v2",
+		HTTPClient: &MockHTTPClient{
+			DoFunc: func(req *http.Request) (*http.Response, error) {
+				body := `{"count": 2, "results": [
+					{"id": 1000731, "status": {"id": 1, "name": "Connected"}, "tags": [{"name": "System: IPv4 Doesn't Work", "slug": "system-ipv4-doesnt-work"}]},
+					{"id": 1000733, "status": {"id": 1, "name": "Connected"}, "tags": [{"name": "System: IPv4 Works", "slug": "system-ipv4-works"}]}
+				]}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(bytes.NewReader([]byte(body))),
+				}, nil
+			},
+		},
+	}
+
+	connected, err := client.GetConnectedProbeIDs(t.Context(), []int{1000731, 1000733})
+
+	require.NoError(t, err)
+	require.Equal(t, map[int]bool{1000733: true}, connected,
+		"a probe tagged system-ipv4-doesnt-work is Connected but unusable, so it must not hold a seat")
+}
+
 func TestInternetLatency_RIPEAtlas_GetConnectedProbeIDs_Pagination(t *testing.T) {
 	t.Parallel()
 

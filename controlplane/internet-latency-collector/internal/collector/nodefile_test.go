@@ -87,6 +87,16 @@ func TestInternetLatency_NodeFile_LoadNodesFromJSON_Invalid(t *testing.T) {
 			wantReason:  "ping target is not a routable address",
 		},
 		{
+			name:        "Ping target is unspecified",
+			jsonContent: `[{"code": "us-east-1", "cloud": "aws", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [1], "ping_target": "0.0.0.0"}]`,
+			wantReason:  "ping target is not a routable address",
+		},
+		{
+			name:        "Ping target is carrier-grade NAT",
+			jsonContent: `[{"code": "us-east-1", "cloud": "aws", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [1], "ping_target": "100.64.0.1"}]`,
+			wantReason:  "ping target is not a routable address",
+		},
+		{
 			name: "Duplicate code",
 			jsonContent: `[
   {"code": "us-east-1", "cloud": "aws", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [1], "ping_target": "1.2.3.4"},

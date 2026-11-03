@@ -74,7 +74,7 @@ func validateNodes(nodes []JSONNode) error {
 				WithContext("ping_target", node.PingTarget).
 				WithContext("reason", "ping target is not an IPv4 address")
 		}
-		if !IsInternetRoutable(node.PingTarget) {
+		if isPlaceholderTarget(ip) || !IsInternetRoutable(node.PingTarget) {
 			return ErrInvalidNodeFile.WithContext("index", i).
 				WithContext("code", node.Code).
 				WithContext("ping_target", node.PingTarget).
@@ -89,4 +89,11 @@ func validateNodes(nodes []JSONNode) error {
 	}
 
 	return nil
+}
+
+// isPlaceholderTarget catches addresses IsInternetRoutable lets through that nothing
+// can ping: the unspecified address and carrier-grade NAT space (RFC 6598).
+func isPlaceholderTarget(ip net.IP) bool {
+	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
+	return ip.IsUnspecified() || cgnat.Contains(ip)
 }

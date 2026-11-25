@@ -94,11 +94,12 @@ use crate::processors::{
     },
 };
 use borsh::BorshSerialize;
+use shank::ShankInstruction;
 use solana_program::program_error::ProgramError;
 use std::cmp::PartialEq;
 
 // Instructions that our program can execute
-#[derive(BorshSerialize, Debug, PartialEq, Clone)]
+#[derive(BorshSerialize, Debug, PartialEq, Clone, ShankInstruction)]
 pub enum DoubleZeroInstruction {
     Migrate(MigrateArgs),                 // variant 0
     InitGlobalState(),                    // variant 1
@@ -196,13 +197,118 @@ pub enum DoubleZeroInstruction {
 
     SetDeviceExchange(ExchangeSetDeviceArgs), // variant 65
     AcceptLink(LinkAcceptArgs),               // variant 66
-    SetAccessPass(SetAccessPassArgs),         // variant 67
+    #[account(
+        0,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+    )]
+    #[account(1, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        2,
+        writable,
+        name = "user_payer",
+        desc = "Wallet that pays for the users connected with this pass"
+    )]
+    #[account(
+        3,
+        writable,
+        optional,
+        name = "tenant_remove",
+        desc = "Tenant currently on the pass; sent together with tenant_add, or neither"
+    )]
+    #[account(
+        4,
+        writable,
+        optional,
+        name = "tenant_add",
+        desc = "Tenant to set on the pass; sent together with tenant_remove, or neither"
+    )]
+    #[account(
+        5,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer; the authority checked by authorize()"
+    )]
+    #[account(6, name = "system_program", desc = "System program")]
+    #[account(
+        7,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
+    SetAccessPass(SetAccessPassArgs), // variant 67
     SetAirdrop(SetAirdropArgs),               // variant 68
     /// Still live, and performs no pass type check. New callers send
     /// `Close<Kind>AccessPass` (variants 125-129) instead; deprecating this one is a
     /// follow-up, once the `doublezero-shreds` oracle has moved. See malbeclabs/infra#2470.
+    #[account(
+        0,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+    )]
+    #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        2,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer; the authority checked by authorize()"
+    )]
+    #[account(3, name = "system_program", desc = "System program")]
+    #[account(
+        4,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
     CloseAccessPass(CloseAccessPassArgs), // variant 69
+    #[account(
+        0,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+    )]
+    #[account(1, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        2,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer; the authority checked by authorize()"
+    )]
+    #[account(3, name = "system_program", desc = "System program")]
+    #[account(
+        4,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
     CheckStatusAccessPass(CheckStatusAccessPassArgs), // variant 70
+    #[account(0, writable, name = "user", desc = "User account to check")]
+    #[account(
+        1,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA of the user, seeds [\"accesspass\", user.client_ip, user.owner]"
+    )]
+    #[account(2, writable, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        3,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer; the authority checked by authorize()"
+    )]
+    #[account(4, name = "system_program", desc = "System program")]
+    #[account(
+        5,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
     CheckUserAccessPass(CheckUserAccessPassArgs), // variant 71
 
     /// Deprecated: handler returns DoubleZeroError::Deprecated. See #3623.
@@ -262,10 +368,52 @@ pub enum DoubleZeroInstruction {
 
     Deprecated111(), // variant 111, (was MigrateDeviceInterfaces)
 
-    CreateFeed(FeedCreateArgs),                 // variant 112
-    UpdateFeed(FeedUpdateArgs),                 // variant 113
-    DeleteFeed(FeedDeleteArgs),                 // variant 114
+    CreateFeed(FeedCreateArgs), // variant 112
+    UpdateFeed(FeedUpdateArgs), // variant 113
+    DeleteFeed(FeedDeleteArgs), // variant 114
+    #[account(
+        0,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+    )]
+    #[account(1, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        2,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer. One readonly Feed account per entry in args.feeds comes before it, in the same order"
+    )]
+    #[account(3, name = "system_program", desc = "System program")]
+    #[account(
+        4,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
     SetAccessPassFeeds(SetAccessPassFeedsArgs), // variant 115
+    #[account(
+        0,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+    )]
+    #[account(1, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        2,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer; the authority checked by authorize()"
+    )]
+    #[account(3, name = "system_program", desc = "System program")]
+    #[account(
+        4,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
     SetAccessPassFlags(SetAccessPassFlagsArgs), // variant 116
 
     SubscribeFeed(SubscribeFeedArgs),     // variant 117
@@ -281,11 +429,116 @@ pub enum DoubleZeroInstruction {
 
     /// One close instruction per `AccessPassType`. Each refuses a pass of any other
     /// kind with `InvalidAccessPassType`. See malbeclabs/infra#2470.
+    #[account(
+        0,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+    )]
+    #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        2,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer; the authority checked by authorize()"
+    )]
+    #[account(3, name = "system_program", desc = "System program")]
+    #[account(
+        4,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
     ClosePrepaidAccessPass(CloseAccessPassArgs), // variant 125
+    #[account(
+        0,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+    )]
+    #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        2,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer; the authority checked by authorize()"
+    )]
+    #[account(3, name = "system_program", desc = "System program")]
+    #[account(
+        4,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
     CloseSolanaValidatorAccessPass(CloseAccessPassArgs), // variant 126
-    CloseSolanaRPCAccessPass(CloseAccessPassArgs),       // variant 127
-    CloseOthersAccessPass(CloseAccessPassArgs),          // variant 128
-    CloseEdgeSeatAccessPass(CloseAccessPassArgs),        // variant 129
+    #[account(
+        0,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+    )]
+    #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        2,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer; the authority checked by authorize()"
+    )]
+    #[account(3, name = "system_program", desc = "System program")]
+    #[account(
+        4,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
+    CloseSolanaRPCAccessPass(CloseAccessPassArgs), // variant 127
+    #[account(
+        0,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+    )]
+    #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        2,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer; the authority checked by authorize()"
+    )]
+    #[account(3, name = "system_program", desc = "System program")]
+    #[account(
+        4,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
+    CloseOthersAccessPass(CloseAccessPassArgs), // variant 128
+    #[account(
+        0,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+    )]
+    #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        2,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer; the authority checked by authorize()"
+    )]
+    #[account(3, name = "system_program", desc = "System program")]
+    #[account(
+        4,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
+    CloseEdgeSeatAccessPass(CloseAccessPassArgs), // variant 129
 
     /// One delete instruction per `AccessPassType`, keyed on the kind of pass the user
     /// holds. Each refuses a user on a pass of any other kind with
@@ -296,6 +549,27 @@ pub enum DoubleZeroInstruction {
     DeleteOthersUser(UserDeleteArgs),          // variant 133
     DeleteEdgeSeatUser(UserDeleteArgs),        // variant 134
 
+    #[account(
+        0,
+        writable,
+        name = "accesspass",
+        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+    )]
+    #[account(1, name = "globalstate", desc = "GlobalState PDA")]
+    #[account(
+        2,
+        writable,
+        signer,
+        name = "payer",
+        desc = "Transaction fee payer; the authority checked by authorize()"
+    )]
+    #[account(3, name = "system_program", desc = "System program")]
+    #[account(
+        4,
+        optional,
+        name = "permission",
+        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+    )]
     SetAccessPassCounts(SetAccessPassCountsArgs), // variant 135
     AddAccessPassFeed(AddAccessPassFeedArgs),     // variant 136
     RemoveAccessPassFeed(RemoveAccessPassFeedArgs), // variant 137

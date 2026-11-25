@@ -1,0 +1,7704 @@
+{
+  "version": "0.50.0",
+  "name": "doublezero_serviceability",
+  "instructions": [
+    {
+      "name": "Migrate",
+      "accounts": [],
+      "args": [
+        {
+          "name": "migrateArgs",
+          "type": {
+            "defined": "MigrateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 0
+      }
+    },
+    {
+      "name": "InitGlobalState",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 1
+      }
+    },
+    {
+      "name": "SetAuthority",
+      "accounts": [],
+      "args": [
+        {
+          "name": "setAuthorityArgs",
+          "type": {
+            "defined": "SetAuthorityArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 2
+      }
+    },
+    {
+      "name": "SetGlobalConfig",
+      "accounts": [],
+      "args": [
+        {
+          "name": "setGlobalConfigArgs",
+          "type": {
+            "defined": "SetGlobalConfigArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 3
+      }
+    },
+    {
+      "name": "AddFoundationAllowlist",
+      "accounts": [],
+      "args": [
+        {
+          "name": "addFoundationAllowlistArgs",
+          "type": {
+            "defined": "AddFoundationAllowlistArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 4
+      }
+    },
+    {
+      "name": "RemoveFoundationAllowlist",
+      "accounts": [],
+      "args": [
+        {
+          "name": "removeFoundationAllowlistArgs",
+          "type": {
+            "defined": "RemoveFoundationAllowlistArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 5
+      }
+    },
+    {
+      "name": "AddDeviceAllowlist",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 6
+      }
+    },
+    {
+      "name": "RemoveDeviceAllowlist",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 7
+      }
+    },
+    {
+      "name": "AddUserAllowlist",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 8
+      }
+    },
+    {
+      "name": "RemoveUserAllowlist",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 9
+      }
+    },
+    {
+      "name": "CreateLocation",
+      "accounts": [],
+      "args": [
+        {
+          "name": "locationCreateArgs",
+          "type": {
+            "defined": "LocationCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 10
+      }
+    },
+    {
+      "name": "UpdateLocation",
+      "accounts": [],
+      "args": [
+        {
+          "name": "locationUpdateArgs",
+          "type": {
+            "defined": "LocationUpdateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 11
+      }
+    },
+    {
+      "name": "SuspendLocation",
+      "accounts": [],
+      "args": [
+        {
+          "name": "locationSuspendArgs",
+          "type": {
+            "defined": "LocationSuspendArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 12
+      }
+    },
+    {
+      "name": "ResumeLocation",
+      "accounts": [],
+      "args": [
+        {
+          "name": "locationResumeArgs",
+          "type": {
+            "defined": "LocationResumeArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 13
+      }
+    },
+    {
+      "name": "DeleteLocation",
+      "accounts": [],
+      "args": [
+        {
+          "name": "locationDeleteArgs",
+          "type": {
+            "defined": "LocationDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 14
+      }
+    },
+    {
+      "name": "CreateExchange",
+      "accounts": [],
+      "args": [
+        {
+          "name": "exchangeCreateArgs",
+          "type": {
+            "defined": "ExchangeCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 15
+      }
+    },
+    {
+      "name": "UpdateExchange",
+      "accounts": [],
+      "args": [
+        {
+          "name": "exchangeUpdateArgs",
+          "type": {
+            "defined": "ExchangeUpdateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 16
+      }
+    },
+    {
+      "name": "SuspendExchange",
+      "accounts": [],
+      "args": [
+        {
+          "name": "exchangeSuspendArgs",
+          "type": {
+            "defined": "ExchangeSuspendArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 17
+      }
+    },
+    {
+      "name": "ResumeExchange",
+      "accounts": [],
+      "args": [
+        {
+          "name": "exchangeResumeArgs",
+          "type": {
+            "defined": "ExchangeResumeArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 18
+      }
+    },
+    {
+      "name": "DeleteExchange",
+      "accounts": [],
+      "args": [
+        {
+          "name": "exchangeDeleteArgs",
+          "type": {
+            "defined": "ExchangeDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 19
+      }
+    },
+    {
+      "name": "CreateDevice",
+      "accounts": [],
+      "args": [
+        {
+          "name": "deviceCreateArgs",
+          "type": {
+            "defined": "DeviceCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 20
+      }
+    },
+    {
+      "name": "ActivateDevice",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 21
+      }
+    },
+    {
+      "name": "RejectDevice",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 22
+      }
+    },
+    {
+      "name": "UpdateDevice",
+      "accounts": [],
+      "args": [
+        {
+          "name": "deviceUpdateArgs",
+          "type": {
+            "defined": "DeviceUpdateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 23
+      }
+    },
+    {
+      "name": "SuspendDevice",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 24
+      }
+    },
+    {
+      "name": "ResumeDevice",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 25
+      }
+    },
+    {
+      "name": "DeleteDevice",
+      "accounts": [],
+      "args": [
+        {
+          "name": "deviceDeleteArgs",
+          "type": {
+            "defined": "DeviceDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 26
+      }
+    },
+    {
+      "name": "CloseAccountDevice",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 27
+      }
+    },
+    {
+      "name": "CreateLink",
+      "accounts": [],
+      "args": [
+        {
+          "name": "linkCreateArgs",
+          "type": {
+            "defined": "LinkCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 28
+      }
+    },
+    {
+      "name": "ActivateLink",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 29
+      }
+    },
+    {
+      "name": "RejectLink",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 30
+      }
+    },
+    {
+      "name": "UpdateLink",
+      "accounts": [],
+      "args": [
+        {
+          "name": "linkUpdateArgs",
+          "type": {
+            "defined": "LinkUpdateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 31
+      }
+    },
+    {
+      "name": "SuspendLink",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 32
+      }
+    },
+    {
+      "name": "ResumeLink",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 33
+      }
+    },
+    {
+      "name": "DeleteLink",
+      "accounts": [],
+      "args": [
+        {
+          "name": "linkDeleteArgs",
+          "type": {
+            "defined": "LinkDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 34
+      }
+    },
+    {
+      "name": "CloseAccountLink",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 35
+      }
+    },
+    {
+      "name": "CreateUser",
+      "accounts": [],
+      "args": [
+        {
+          "name": "userCreateArgs",
+          "type": {
+            "defined": "UserCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 36
+      }
+    },
+    {
+      "name": "ActivateUser",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 37
+      }
+    },
+    {
+      "name": "RejectUser",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 38
+      }
+    },
+    {
+      "name": "UpdateUser",
+      "accounts": [],
+      "args": [
+        {
+          "name": "userUpdateArgs",
+          "type": {
+            "defined": "UserUpdateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 39
+      }
+    },
+    {
+      "name": "SuspendUser",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 40
+      }
+    },
+    {
+      "name": "ResumeUser",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 41
+      }
+    },
+    {
+      "name": "DeleteUser",
+      "accounts": [],
+      "args": [
+        {
+          "name": "userDeleteArgs",
+          "type": {
+            "defined": "UserDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 42
+      }
+    },
+    {
+      "name": "CloseAccountUser",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 43
+      }
+    },
+    {
+      "name": "RequestBanUser",
+      "accounts": [],
+      "args": [
+        {
+          "name": "userRequestBanArgs",
+          "type": {
+            "defined": "UserRequestBanArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 44
+      }
+    },
+    {
+      "name": "BanUser",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 45
+      }
+    },
+    {
+      "name": "CreateMulticastGroup",
+      "accounts": [],
+      "args": [
+        {
+          "name": "multicastGroupCreateArgs",
+          "type": {
+            "defined": "MulticastGroupCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 46
+      }
+    },
+    {
+      "name": "ActivateMulticastGroup",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 47
+      }
+    },
+    {
+      "name": "RejectMulticastGroup",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 48
+      }
+    },
+    {
+      "name": "UpdateMulticastGroup",
+      "accounts": [],
+      "args": [
+        {
+          "name": "multicastGroupUpdateArgs",
+          "type": {
+            "defined": "MulticastGroupUpdateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 49
+      }
+    },
+    {
+      "name": "SuspendMulticastGroup",
+      "accounts": [],
+      "args": [
+        {
+          "name": "multicastGroupSuspendArgs",
+          "type": {
+            "defined": "MulticastGroupSuspendArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 50
+      }
+    },
+    {
+      "name": "ReactivateMulticastGroup",
+      "accounts": [],
+      "args": [
+        {
+          "name": "multicastGroupReactivateArgs",
+          "type": {
+            "defined": "MulticastGroupReactivateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 51
+      }
+    },
+    {
+      "name": "DeleteMulticastGroup",
+      "accounts": [],
+      "args": [
+        {
+          "name": "multicastGroupDeleteArgs",
+          "type": {
+            "defined": "MulticastGroupDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 52
+      }
+    },
+    {
+      "name": "DeactivateMulticastGroup",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 53
+      }
+    },
+    {
+      "name": "AddMulticastGroupPubAllowlist",
+      "accounts": [],
+      "args": [
+        {
+          "name": "addMulticastGroupPubAllowlistArgs",
+          "type": {
+            "defined": "AddMulticastGroupPubAllowlistArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 54
+      }
+    },
+    {
+      "name": "RemoveMulticastGroupPubAllowlist",
+      "accounts": [],
+      "args": [
+        {
+          "name": "removeMulticastGroupPubAllowlistArgs",
+          "type": {
+            "defined": "RemoveMulticastGroupPubAllowlistArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 55
+      }
+    },
+    {
+      "name": "AddMulticastGroupSubAllowlist",
+      "accounts": [],
+      "args": [
+        {
+          "name": "addMulticastGroupSubAllowlistArgs",
+          "type": {
+            "defined": "AddMulticastGroupSubAllowlistArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 56
+      }
+    },
+    {
+      "name": "RemoveMulticastGroupSubAllowlist",
+      "accounts": [],
+      "args": [
+        {
+          "name": "removeMulticastGroupSubAllowlistArgs",
+          "type": {
+            "defined": "RemoveMulticastGroupSubAllowlistArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 57
+      }
+    },
+    {
+      "name": "UpdateMulticastGroupRoles",
+      "accounts": [],
+      "args": [
+        {
+          "name": "updateMulticastGroupRolesArgs",
+          "type": {
+            "defined": "UpdateMulticastGroupRolesArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 58
+      }
+    },
+    {
+      "name": "CreateSubscribeUser",
+      "accounts": [],
+      "args": [
+        {
+          "name": "userCreateSubscribeArgs",
+          "type": {
+            "defined": "UserCreateSubscribeArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 59
+      }
+    },
+    {
+      "name": "CreateContributor",
+      "accounts": [],
+      "args": [
+        {
+          "name": "contributorCreateArgs",
+          "type": {
+            "defined": "ContributorCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 60
+      }
+    },
+    {
+      "name": "UpdateContributor",
+      "accounts": [],
+      "args": [
+        {
+          "name": "contributorUpdateArgs",
+          "type": {
+            "defined": "ContributorUpdateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 61
+      }
+    },
+    {
+      "name": "SuspendContributor",
+      "accounts": [],
+      "args": [
+        {
+          "name": "contributorSuspendArgs",
+          "type": {
+            "defined": "ContributorSuspendArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 62
+      }
+    },
+    {
+      "name": "ResumeContributor",
+      "accounts": [],
+      "args": [
+        {
+          "name": "contributorResumeArgs",
+          "type": {
+            "defined": "ContributorResumeArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 63
+      }
+    },
+    {
+      "name": "DeleteContributor",
+      "accounts": [],
+      "args": [
+        {
+          "name": "contributorDeleteArgs",
+          "type": {
+            "defined": "ContributorDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 64
+      }
+    },
+    {
+      "name": "SetDeviceExchange",
+      "accounts": [],
+      "args": [
+        {
+          "name": "exchangeSetDeviceArgs",
+          "type": {
+            "defined": "ExchangeSetDeviceArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 65
+      }
+    },
+    {
+      "name": "AcceptLink",
+      "accounts": [],
+      "args": [
+        {
+          "name": "linkAcceptArgs",
+          "type": {
+            "defined": "LinkAcceptArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 66
+      }
+    },
+    {
+      "name": "SetAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "userPayer",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "Wallet that pays for the users connected with this pass"
+          ]
+        },
+        {
+          "name": "tenantRemove",
+          "isMut": true,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Tenant currently on the pass; sent together with tenant_add, or neither"
+          ]
+        },
+        {
+          "name": "tenantAdd",
+          "isMut": true,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Tenant to set on the pass; sent together with tenant_remove, or neither"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "setAccessPassArgs",
+          "type": {
+            "defined": "SetAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 67
+      }
+    },
+    {
+      "name": "SetAirdrop",
+      "accounts": [],
+      "args": [
+        {
+          "name": "setAirdropArgs",
+          "type": {
+            "defined": "SetAirdropArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 68
+      }
+    },
+    {
+      "name": "CloseAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 69
+      }
+    },
+    {
+      "name": "CheckStatusAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "checkStatusAccessPassArgs",
+          "type": {
+            "defined": "CheckStatusAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 70
+      }
+    },
+    {
+      "name": "CheckUserAccessPass",
+      "accounts": [
+        {
+          "name": "user",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "User account to check"
+          ]
+        },
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA of the user, seeds [\"accesspass\", user.client_ip, user.owner]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "checkUserAccessPassArgs",
+          "type": {
+            "defined": "CheckUserAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 71
+      }
+    },
+    {
+      "name": "ActivateDeviceInterface",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 72
+      }
+    },
+    {
+      "name": "CreateDeviceInterface",
+      "accounts": [],
+      "args": [
+        {
+          "name": "deviceInterfaceCreateArgs",
+          "type": {
+            "defined": "DeviceInterfaceCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 73
+      }
+    },
+    {
+      "name": "DeleteDeviceInterface",
+      "accounts": [],
+      "args": [
+        {
+          "name": "deviceInterfaceDeleteArgs",
+          "type": {
+            "defined": "DeviceInterfaceDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 74
+      }
+    },
+    {
+      "name": "RemoveDeviceInterface",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 75
+      }
+    },
+    {
+      "name": "UpdateDeviceInterface",
+      "accounts": [],
+      "args": [
+        {
+          "name": "deviceInterfaceUpdateArgs",
+          "type": {
+            "defined": "DeviceInterfaceUpdateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 76
+      }
+    },
+    {
+      "name": "UnlinkDeviceInterface",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 77
+      }
+    },
+    {
+      "name": "RejectDeviceInterface",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 78
+      }
+    },
+    {
+      "name": "SetMinVersion",
+      "accounts": [],
+      "args": [
+        {
+          "name": "setVersionArgs",
+          "type": {
+            "defined": "SetVersionArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 79
+      }
+    },
+    {
+      "name": "AllocateResource",
+      "accounts": [],
+      "args": [
+        {
+          "name": "resourceAllocateArgs",
+          "type": {
+            "defined": "ResourceAllocateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 80
+      }
+    },
+    {
+      "name": "CreateResource",
+      "accounts": [],
+      "args": [
+        {
+          "name": "resourceCreateArgs",
+          "type": {
+            "defined": "ResourceCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 81
+      }
+    },
+    {
+      "name": "DeallocateResource",
+      "accounts": [],
+      "args": [
+        {
+          "name": "resourceDeallocateArgs",
+          "type": {
+            "defined": "ResourceDeallocateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 82
+      }
+    },
+    {
+      "name": "SetDeviceHealth",
+      "accounts": [],
+      "args": [
+        {
+          "name": "deviceSetHealthArgs",
+          "type": {
+            "defined": "DeviceSetHealthArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 83
+      }
+    },
+    {
+      "name": "SetLinkHealth",
+      "accounts": [],
+      "args": [
+        {
+          "name": "linkSetHealthArgs",
+          "type": {
+            "defined": "LinkSetHealthArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 84
+      }
+    },
+    {
+      "name": "CloseResource",
+      "accounts": [],
+      "args": [
+        {
+          "name": "resourceExtensionCloseAccountArgs",
+          "type": {
+            "defined": "ResourceExtensionCloseAccountArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 85
+      }
+    },
+    {
+      "name": "AddQaAllowlist",
+      "accounts": [],
+      "args": [
+        {
+          "name": "addQaAllowlistArgs",
+          "type": {
+            "defined": "AddQaAllowlistArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 86
+      }
+    },
+    {
+      "name": "RemoveQaAllowlist",
+      "accounts": [],
+      "args": [
+        {
+          "name": "removeQaAllowlistArgs",
+          "type": {
+            "defined": "RemoveQaAllowlistArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 87
+      }
+    },
+    {
+      "name": "CreateTenant",
+      "accounts": [],
+      "args": [
+        {
+          "name": "tenantCreateArgs",
+          "type": {
+            "defined": "TenantCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 88
+      }
+    },
+    {
+      "name": "UpdateTenant",
+      "accounts": [],
+      "args": [
+        {
+          "name": "tenantUpdateArgs",
+          "type": {
+            "defined": "TenantUpdateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 89
+      }
+    },
+    {
+      "name": "DeleteTenant",
+      "accounts": [],
+      "args": [
+        {
+          "name": "tenantDeleteArgs",
+          "type": {
+            "defined": "TenantDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 90
+      }
+    },
+    {
+      "name": "TenantAddAdministrator",
+      "accounts": [],
+      "args": [
+        {
+          "name": "tenantAddAdministratorArgs",
+          "type": {
+            "defined": "TenantAddAdministratorArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 91
+      }
+    },
+    {
+      "name": "TenantRemoveAdministrator",
+      "accounts": [],
+      "args": [
+        {
+          "name": "tenantRemoveAdministratorArgs",
+          "type": {
+            "defined": "TenantRemoveAdministratorArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 92
+      }
+    },
+    {
+      "name": "UpdatePaymentStatus",
+      "accounts": [],
+      "args": [
+        {
+          "name": "updatePaymentStatusArgs",
+          "type": {
+            "defined": "UpdatePaymentStatusArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 93
+      }
+    },
+    {
+      "name": "SetFeatureFlags",
+      "accounts": [],
+      "args": [
+        {
+          "name": "setFeatureFlagsArgs",
+          "type": {
+            "defined": "SetFeatureFlagsArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 94
+      }
+    },
+    {
+      "name": "Deprecated95",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 95
+      }
+    },
+    {
+      "name": "Deprecated96",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 96
+      }
+    },
+    {
+      "name": "CreatePermission",
+      "accounts": [],
+      "args": [
+        {
+          "name": "permissionCreateArgs",
+          "type": {
+            "defined": "PermissionCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 97
+      }
+    },
+    {
+      "name": "UpdatePermission",
+      "accounts": [],
+      "args": [
+        {
+          "name": "permissionUpdateArgs",
+          "type": {
+            "defined": "PermissionUpdateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 98
+      }
+    },
+    {
+      "name": "SuspendPermission",
+      "accounts": [],
+      "args": [
+        {
+          "name": "permissionSuspendArgs",
+          "type": {
+            "defined": "PermissionSuspendArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 99
+      }
+    },
+    {
+      "name": "ResumePermission",
+      "accounts": [],
+      "args": [
+        {
+          "name": "permissionResumeArgs",
+          "type": {
+            "defined": "PermissionResumeArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 100
+      }
+    },
+    {
+      "name": "DeletePermission",
+      "accounts": [],
+      "args": [
+        {
+          "name": "permissionDeleteArgs",
+          "type": {
+            "defined": "PermissionDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 101
+      }
+    },
+    {
+      "name": "Deprecated102",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 102
+      }
+    },
+    {
+      "name": "Deprecated103",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 103
+      }
+    },
+    {
+      "name": "CreateIndex",
+      "accounts": [],
+      "args": [
+        {
+          "name": "indexCreateArgs",
+          "type": {
+            "defined": "IndexCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 104
+      }
+    },
+    {
+      "name": "DeleteIndex",
+      "accounts": [],
+      "args": [
+        {
+          "name": "indexDeleteArgs",
+          "type": {
+            "defined": "IndexDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 105
+      }
+    },
+    {
+      "name": "SetUserBGPStatus",
+      "accounts": [],
+      "args": [
+        {
+          "name": "setUserBgpStatusArgs",
+          "type": {
+            "defined": "SetUserBGPStatusArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 106
+      }
+    },
+    {
+      "name": "CreateTopology",
+      "accounts": [],
+      "args": [
+        {
+          "name": "topologyCreateArgs",
+          "type": {
+            "defined": "TopologyCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 107
+      }
+    },
+    {
+      "name": "DeleteTopology",
+      "accounts": [],
+      "args": [
+        {
+          "name": "topologyDeleteArgs",
+          "type": {
+            "defined": "TopologyDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 108
+      }
+    },
+    {
+      "name": "ClearTopology",
+      "accounts": [],
+      "args": [
+        {
+          "name": "topologyClearArgs",
+          "type": {
+            "defined": "TopologyClearArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 109
+      }
+    },
+    {
+      "name": "AssignTopologyNodeSegments",
+      "accounts": [],
+      "args": [
+        {
+          "name": "assignTopologyNodeSegmentsArgs",
+          "type": {
+            "defined": "AssignTopologyNodeSegmentsArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 110
+      }
+    },
+    {
+      "name": "Deprecated111",
+      "accounts": [],
+      "args": [],
+      "discriminant": {
+        "type": "u8",
+        "value": 111
+      }
+    },
+    {
+      "name": "CreateFeed",
+      "accounts": [],
+      "args": [
+        {
+          "name": "feedCreateArgs",
+          "type": {
+            "defined": "FeedCreateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 112
+      }
+    },
+    {
+      "name": "UpdateFeed",
+      "accounts": [],
+      "args": [
+        {
+          "name": "feedUpdateArgs",
+          "type": {
+            "defined": "FeedUpdateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 113
+      }
+    },
+    {
+      "name": "DeleteFeed",
+      "accounts": [],
+      "args": [
+        {
+          "name": "feedDeleteArgs",
+          "type": {
+            "defined": "FeedDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 114
+      }
+    },
+    {
+      "name": "SetAccessPassFeeds",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer. One readonly Feed account per entry in args.feeds comes before it, in the same order"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "setAccessPassFeedsArgs",
+          "type": {
+            "defined": "SetAccessPassFeedsArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 115
+      }
+    },
+    {
+      "name": "SetAccessPassFlags",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "setAccessPassFlagsArgs",
+          "type": {
+            "defined": "SetAccessPassFlagsArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 116
+      }
+    },
+    {
+      "name": "SubscribeFeed",
+      "accounts": [],
+      "args": [
+        {
+          "name": "subscribeFeedArgs",
+          "type": {
+            "defined": "SubscribeFeedArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 117
+      }
+    },
+    {
+      "name": "UnsubscribeFeed",
+      "accounts": [],
+      "args": [
+        {
+          "name": "unsubscribeFeedArgs",
+          "type": {
+            "defined": "UnsubscribeFeedArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 118
+      }
+    },
+    {
+      "name": "WriteBondMirror",
+      "accounts": [],
+      "args": [
+        {
+          "name": "bondMirrorWriteArgs",
+          "type": {
+            "defined": "BondMirrorWriteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 119
+      }
+    },
+    {
+      "name": "HaltFeed",
+      "accounts": [],
+      "args": [
+        {
+          "name": "feedHaltArgs",
+          "type": {
+            "defined": "FeedHaltArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 120
+      }
+    },
+    {
+      "name": "ResumeFeed",
+      "accounts": [],
+      "args": [
+        {
+          "name": "feedResumeArgs",
+          "type": {
+            "defined": "FeedResumeArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 121
+      }
+    },
+    {
+      "name": "RetireFeed",
+      "accounts": [],
+      "args": [
+        {
+          "name": "feedRetireArgs",
+          "type": {
+            "defined": "FeedRetireArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 122
+      }
+    },
+    {
+      "name": "FinalizeFeedRetirement",
+      "accounts": [],
+      "args": [
+        {
+          "name": "feedFinalizeRetirementArgs",
+          "type": {
+            "defined": "FeedFinalizeRetirementArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 123
+      }
+    },
+    {
+      "name": "ActivateFeed",
+      "accounts": [],
+      "args": [
+        {
+          "name": "feedActivateArgs",
+          "type": {
+            "defined": "FeedActivateArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 124
+      }
+    },
+    {
+      "name": "ClosePrepaidAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 125
+      }
+    },
+    {
+      "name": "CloseSolanaValidatorAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 126
+      }
+    },
+    {
+      "name": "CloseSolanaRPCAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 127
+      }
+    },
+    {
+      "name": "CloseOthersAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 128
+      }
+    },
+    {
+      "name": "CloseEdgeSeatAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 129
+      }
+    },
+    {
+      "name": "DeletePrepaidUser",
+      "accounts": [],
+      "args": [
+        {
+          "name": "userDeleteArgs",
+          "type": {
+            "defined": "UserDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 130
+      }
+    },
+    {
+      "name": "DeleteSolanaValidatorUser",
+      "accounts": [],
+      "args": [
+        {
+          "name": "userDeleteArgs",
+          "type": {
+            "defined": "UserDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 131
+      }
+    },
+    {
+      "name": "DeleteSolanaRPCUser",
+      "accounts": [],
+      "args": [
+        {
+          "name": "userDeleteArgs",
+          "type": {
+            "defined": "UserDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 132
+      }
+    },
+    {
+      "name": "DeleteOthersUser",
+      "accounts": [],
+      "args": [
+        {
+          "name": "userDeleteArgs",
+          "type": {
+            "defined": "UserDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 133
+      }
+    },
+    {
+      "name": "DeleteEdgeSeatUser",
+      "accounts": [],
+      "args": [
+        {
+          "name": "userDeleteArgs",
+          "type": {
+            "defined": "UserDeleteArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 134
+      }
+    },
+    {
+      "name": "SetAccessPassCounts",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "isOptional": true,
+          "docs": [
+            "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "setAccessPassCountsArgs",
+          "type": {
+            "defined": "SetAccessPassCountsArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 135
+      }
+    }
+  ],
+  "accounts": [
+    {
+      "name": "AccessPass",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "accesspassType",
+            "type": {
+              "defined": "AccessPassType"
+            }
+          },
+          {
+            "name": "clientIp",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            },
+            "attrs": [
+              "idl-type"
+            ]
+          },
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          },
+          {
+            "name": "lastAccessEpoch",
+            "type": "u64"
+          },
+          {
+            "name": "connectionCount",
+            "type": "u16"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": "AccessPassStatus"
+            }
+          },
+          {
+            "name": "mgroupPubAllowlist",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "mgroupSubAllowlist",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "flags",
+            "type": "u8"
+          },
+          {
+            "name": "tenantAllowlist",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "unicastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "maxUnicastUsers",
+            "type": "u16"
+          },
+          {
+            "name": "publicMulticastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "maxPublicMulticastUsers",
+            "type": "u16"
+          }
+        ]
+      }
+    }
+  ],
+  "types": [
+    {
+      "name": "IdAllocator",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "range",
+            "type": {
+              "tuple": [
+                "u16",
+                "u16"
+              ]
+            }
+          },
+          {
+            "name": "firstFreeIndex",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "IpAllocator",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "baseNet",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          },
+          {
+            "name": "firstFreeIndex",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CheckStatusAccessPassArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "CloseAccessPassArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "SetAccessPassArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accesspassType",
+            "type": {
+              "defined": "AccessPassType"
+            }
+          },
+          {
+            "name": "clientIp",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            },
+            "attrs": [
+              "idl-type"
+            ]
+          },
+          {
+            "name": "lastAccessEpoch",
+            "type": "u64"
+          },
+          {
+            "name": "allowMultipleIp",
+            "type": "bool"
+          },
+          {
+            "name": "maxUnicastUsers",
+            "type": "u16"
+          },
+          {
+            "name": "maxPublicMulticastUsers",
+            "type": "u16"
+          },
+          {
+            "name": "privateGroupUsers",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetAccessPassCountsArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "expectedConnectionCount",
+            "type": "u16"
+          },
+          {
+            "name": "expectedUnicastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "expectedPublicMulticastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "unicastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "publicMulticastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "privateMulticastUserCount",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeedSeatConfig",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "maxUsers",
+            "type": "u8"
+          },
+          {
+            "name": "maxFutureUsers",
+            "type": "u8"
+          },
+          {
+            "name": "anniversaryDay",
+            "type": "u8"
+          },
+          {
+            "name": "windowEnd",
+            "type": "i64"
+          },
+          {
+            "name": "terminatesAt",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetAccessPassFeedsArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "clientIp",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            },
+            "attrs": [
+              "idl-type"
+            ]
+          },
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          },
+          {
+            "name": "feeds",
+            "type": {
+              "vec": {
+                "defined": "FeedSeatConfig"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetAccessPassFlagsArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowMultipleIp",
+            "type": {
+              "option": "bool"
+            }
+          },
+          {
+            "name": "dzfLocked",
+            "type": {
+              "option": "bool"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "AddFoundationAllowlistArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pubkey",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RemoveFoundationAllowlistArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pubkey",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AddQaAllowlistArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pubkey",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RemoveQaAllowlistArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pubkey",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BondMirrorWriteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bondRef",
+            "type": "publicKey"
+          },
+          {
+            "name": "builder",
+            "type": "publicKey"
+          },
+          {
+            "name": "tier",
+            "type": {
+              "defined": "BondTier"
+            }
+          },
+          {
+            "name": "committedRateBitsPerSec",
+            "type": "u64"
+          },
+          {
+            "name": "sourceSlot",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ContributorCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ContributorDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "ContributorResumeArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "ContributorSuspendArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "ContributorUpdateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "owner",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "opsManagerPk",
+            "type": {
+              "option": "publicKey"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeviceCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "deviceType",
+            "type": {
+              "defined": "DeviceType"
+            }
+          },
+          {
+            "name": "publicIp",
+            "type": {
+              "defined": "std"
+            }
+          },
+          {
+            "name": "dzPrefixes",
+            "type": {
+              "defined": "NetworkV4List"
+            }
+          },
+          {
+            "name": "metricsPublisherPk",
+            "type": "publicKey"
+          },
+          {
+            "name": "mgmtVrf",
+            "type": "string"
+          },
+          {
+            "name": "desiredStatus",
+            "type": {
+              "option": {
+                "defined": "DeviceDesiredStatus"
+              }
+            }
+          },
+          {
+            "name": "resourceCount",
+            "type": "u8"
+          },
+          {
+            "name": "agentIp",
+            "type": {
+              "defined": "std"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeviceDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "resourceCount",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeviceInterfaceCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "loopbackType",
+            "type": {
+              "defined": "LoopbackType"
+            }
+          },
+          {
+            "name": "vlanId",
+            "type": "u16"
+          },
+          {
+            "name": "ipNet",
+            "type": {
+              "option": {
+                "defined": "NetworkV4"
+              }
+            }
+          },
+          {
+            "name": "userTunnelEndpoint",
+            "type": "bool"
+          },
+          {
+            "name": "interfaceCyoa",
+            "type": {
+              "defined": "InterfaceCYOA"
+            }
+          },
+          {
+            "name": "interfaceDia",
+            "type": {
+              "defined": "InterfaceDIA"
+            }
+          },
+          {
+            "name": "bandwidth",
+            "type": "u64"
+          },
+          {
+            "name": "cir",
+            "type": "u64"
+          },
+          {
+            "name": "mtu",
+            "type": "u16"
+          },
+          {
+            "name": "routingMode",
+            "type": {
+              "defined": "RoutingMode"
+            }
+          },
+          {
+            "name": "useOnchainAllocation",
+            "type": "bool"
+          },
+          {
+            "name": "topologyCount",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeviceInterfaceDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "useOnchainDeallocation",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeviceInterfaceUpdateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "loopbackType",
+            "type": {
+              "option": {
+                "defined": "LoopbackType"
+              }
+            }
+          },
+          {
+            "name": "vlanId",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "userTunnelEndpoint",
+            "type": {
+              "option": "bool"
+            }
+          },
+          {
+            "name": "status",
+            "type": {
+              "option": {
+                "defined": "InterfaceStatus"
+              }
+            }
+          },
+          {
+            "name": "ipNet",
+            "type": {
+              "option": {
+                "defined": "NetworkV4"
+              }
+            }
+          },
+          {
+            "name": "nodeSegmentIdx",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "interfaceCyoa",
+            "type": {
+              "option": {
+                "defined": "InterfaceCYOA"
+              }
+            }
+          },
+          {
+            "name": "interfaceDia",
+            "type": {
+              "option": {
+                "defined": "InterfaceDIA"
+              }
+            }
+          },
+          {
+            "name": "bandwidth",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "cir",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "mtu",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "routingMode",
+            "type": {
+              "option": {
+                "defined": "RoutingMode"
+              }
+            }
+          },
+          {
+            "name": "topologyCount",
+            "type": "u8"
+          },
+          {
+            "name": "updateTopologies",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeviceSetHealthArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "health",
+            "type": {
+              "defined": "DeviceHealth"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeviceUpdateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "deviceType",
+            "type": {
+              "option": {
+                "defined": "DeviceType"
+              }
+            }
+          },
+          {
+            "name": "contributorPk",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "publicIp",
+            "type": {
+              "option": {
+                "defined": "std"
+              }
+            }
+          },
+          {
+            "name": "dzPrefixes",
+            "type": {
+              "option": {
+                "defined": "NetworkV4List"
+              }
+            }
+          },
+          {
+            "name": "metricsPublisherPk",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "mgmtVrf",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "maxUsers",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "usersCount",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "status",
+            "type": {
+              "option": {
+                "defined": "DeviceStatus"
+              }
+            }
+          },
+          {
+            "name": "desiredStatus",
+            "type": {
+              "option": {
+                "defined": "DeviceDesiredStatus"
+              }
+            }
+          },
+          {
+            "name": "resourceCount",
+            "type": "u64"
+          },
+          {
+            "name": "referenceCount",
+            "type": {
+              "option": "u32"
+            }
+          },
+          {
+            "name": "maxUnicastUsers",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "maxMulticastSubscribers",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "unicastUsersCount",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "maxMulticastPublishers",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "multicastSubscribersCount",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "multicastPublishersCount",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "agentIp",
+            "type": {
+              "option": {
+                "defined": "std"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ExchangeCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "lat",
+            "type": {
+              "defined": "f64"
+            }
+          },
+          {
+            "name": "lng",
+            "type": {
+              "defined": "f64"
+            }
+          },
+          {
+            "name": "reserved",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ExchangeDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "ExchangeResumeArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "ExchangeSetDeviceArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "index",
+            "type": "u8"
+          },
+          {
+            "name": "set",
+            "type": {
+              "defined": "SetDeviceOption"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ExchangeSuspendArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "ExchangeUpdateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "lat",
+            "type": {
+              "option": {
+                "defined": "f64"
+              }
+            }
+          },
+          {
+            "name": "lng",
+            "type": {
+              "option": {
+                "defined": "f64"
+              }
+            }
+          },
+          {
+            "name": "bgpCommunity",
+            "type": {
+              "option": "u16"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeedActivateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "FeedCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "exchange",
+            "type": "publicKey"
+          },
+          {
+            "name": "groupCount",
+            "type": "u8"
+          },
+          {
+            "name": "builder",
+            "type": "publicKey"
+          },
+          {
+            "name": "bondRef",
+            "type": "publicKey"
+          },
+          {
+            "name": "specId",
+            "type": "string"
+          },
+          {
+            "name": "slaHash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "committedRateBitsPerSec",
+            "type": "u64"
+          },
+          {
+            "name": "feedChain",
+            "type": {
+              "defined": "FeedChain"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeedDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "FeedFinalizeRetirementArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "FeedHaltArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "FeedResumeArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "FeedRetireArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "FeedUpdateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "name",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "addedGroupCount",
+            "type": "u8"
+          },
+          {
+            "name": "removedGroupCount",
+            "type": "u8"
+          },
+          {
+            "name": "expectedGroupsHash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "feedChain",
+            "type": {
+              "option": {
+                "defined": "FeedChain"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetGlobalConfigArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "localAsn",
+            "type": "u32"
+          },
+          {
+            "name": "remoteAsn",
+            "type": "u32"
+          },
+          {
+            "name": "deviceTunnelBlock",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          },
+          {
+            "name": "userTunnelBlock",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          },
+          {
+            "name": "multicastgroupBlock",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          },
+          {
+            "name": "nextBgpCommunity",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "multicastPublisherBlock",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetAirdropArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contributorAirdropLamports",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "userAirdropLamports",
+            "type": {
+              "option": "u64"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetAuthorityArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "activatorAuthorityPk",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "sentinelAuthorityPk",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "healthOraclePk",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "feedAuthorityPk",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "ipVerifierAuthorityPk",
+            "type": {
+              "option": "publicKey"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetFeatureFlagsArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "featureFlags",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetVersionArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "minCompatibleVersion",
+            "type": {
+              "defined": "ProgramVersion"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "IndexCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "entitySeed",
+            "type": "string"
+          },
+          {
+            "name": "key",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "IndexDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "LinkAcceptArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sideZIfaceName",
+            "type": "string"
+          },
+          {
+            "name": "useOnchainAllocation",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LinkCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "linkType",
+            "type": {
+              "defined": "LinkLinkType"
+            }
+          },
+          {
+            "name": "bandwidth",
+            "type": "u64"
+          },
+          {
+            "name": "mtu",
+            "type": "u32"
+          },
+          {
+            "name": "delayNs",
+            "type": "u64"
+          },
+          {
+            "name": "jitterNs",
+            "type": "u64"
+          },
+          {
+            "name": "sideAIfaceName",
+            "type": "string"
+          },
+          {
+            "name": "sideZIfaceName",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "desiredStatus",
+            "type": {
+              "option": {
+                "defined": "LinkDesiredStatus"
+              }
+            }
+          },
+          {
+            "name": "useOnchainAllocation",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LinkDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "useOnchainDeallocation",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LinkSetHealthArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "health",
+            "type": {
+              "defined": "LinkHealth"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "LinkUpdateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "contributorPk",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "tunnelType",
+            "type": {
+              "option": {
+                "defined": "LinkLinkType"
+              }
+            }
+          },
+          {
+            "name": "bandwidth",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "mtu",
+            "type": {
+              "option": "u32"
+            }
+          },
+          {
+            "name": "delayNs",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "jitterNs",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "status",
+            "type": {
+              "option": {
+                "defined": "LinkStatus"
+              }
+            }
+          },
+          {
+            "name": "delayOverrideNs",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "desiredStatus",
+            "type": {
+              "option": {
+                "defined": "LinkDesiredStatus"
+              }
+            }
+          },
+          {
+            "name": "tunnelId",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "tunnelNet",
+            "type": {
+              "option": {
+                "defined": "NetworkV4"
+              }
+            }
+          },
+          {
+            "name": "useOnchainAllocation",
+            "type": "bool"
+          },
+          {
+            "name": "linkTopologies",
+            "type": {
+              "option": {
+                "vec": "publicKey"
+              }
+            }
+          },
+          {
+            "name": "unicastDrained",
+            "type": {
+              "option": "bool"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "LocationCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "country",
+            "type": "string"
+          },
+          {
+            "name": "lat",
+            "type": {
+              "defined": "f64"
+            }
+          },
+          {
+            "name": "lng",
+            "type": {
+              "defined": "f64"
+            }
+          },
+          {
+            "name": "locId",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LocationDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "LocationResumeArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "LocationSuspendArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "LocationUpdateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "country",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "lat",
+            "type": {
+              "option": {
+                "defined": "f64"
+              }
+            }
+          },
+          {
+            "name": "lng",
+            "type": {
+              "option": {
+                "defined": "f64"
+              }
+            }
+          },
+          {
+            "name": "locId",
+            "type": {
+              "option": "u32"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "MigrateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "AddMulticastGroupPubAllowlistArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "clientIp",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RemoveMulticastGroupPubAllowlistArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "clientIp",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AddMulticastGroupSubAllowlistArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "clientIp",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RemoveMulticastGroupSubAllowlistArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "clientIp",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MulticastGroupCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "maxBandwidth",
+            "type": "u64"
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "useOnchainAllocation",
+            "type": "bool"
+          },
+          {
+            "name": "bondRef",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MulticastGroupDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "useOnchainDeallocation",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MulticastGroupReactivateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "UpdateMulticastGroupRolesArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "clientIp",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "publisher",
+            "type": "bool"
+          },
+          {
+            "name": "subscriber",
+            "type": "bool"
+          },
+          {
+            "name": "useOnchainAllocation",
+            "type": "bool"
+          },
+          {
+            "name": "extraGroupCount",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SubscribeFeedArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "feedCount",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MulticastGroupSuspendArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "UnsubscribeFeedArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "feedCount",
+            "type": "u8"
+          },
+          {
+            "name": "retainedFeedCount",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeedCountUpdate",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "expected",
+            "type": "u32"
+          },
+          {
+            "name": "new",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MulticastGroupUpdateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": {
+              "option": "string"
+            }
+          },
+          {
+            "name": "multicastIp",
+            "type": {
+              "option": {
+                "defined": "std"
+              }
+            }
+          },
+          {
+            "name": "maxBandwidth",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "publisherCount",
+            "type": {
+              "option": "u32"
+            }
+          },
+          {
+            "name": "subscriberCount",
+            "type": {
+              "option": "u32"
+            }
+          },
+          {
+            "name": "useOnchainAllocation",
+            "type": "bool"
+          },
+          {
+            "name": "owner",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "private",
+            "type": {
+              "option": "bool"
+            }
+          },
+          {
+            "name": "maxPublishers",
+            "type": {
+              "option": "u32"
+            }
+          },
+          {
+            "name": "maxSubscribers",
+            "type": {
+              "option": "u32"
+            }
+          },
+          {
+            "name": "feedCount",
+            "type": {
+              "option": {
+                "defined": "FeedCountUpdate"
+              }
+            }
+          },
+          {
+            "name": "expectedPrivateCapsHash",
+            "type": {
+              "option": {
+                "array": [
+                  "u8",
+                  32
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "PermissionCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          },
+          {
+            "name": "permissions",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PermissionDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "PermissionResumeArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "PermissionSuspendArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "PermissionUpdateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "add",
+            "type": "u128"
+          },
+          {
+            "name": "remove",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ResourceAllocateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "resourceType",
+            "type": {
+              "defined": "crate"
+            }
+          },
+          {
+            "name": "requested",
+            "type": {
+              "option": {
+                "defined": "IdOrIp"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ResourceExtensionCloseAccountArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "ResourceCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "resourceType",
+            "type": {
+              "defined": "crate"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ResourceDeallocateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "resourceType",
+            "type": {
+              "defined": "ResourceType"
+            }
+          },
+          {
+            "name": "value",
+            "type": {
+              "defined": "IdOrIp"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "TenantAddAdministratorArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "administrator",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TenantCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "administrator",
+            "type": "publicKey"
+          },
+          {
+            "name": "tokenAccount",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "metroRouting",
+            "type": "bool"
+          },
+          {
+            "name": "routeLiveness",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TenantDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "TenantRemoveAdministratorArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "administrator",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TenantUpdateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vrfId",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "tokenAccount",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "metroRouting",
+            "type": {
+              "option": "bool"
+            }
+          },
+          {
+            "name": "routeLiveness",
+            "type": {
+              "option": "bool"
+            }
+          },
+          {
+            "name": "billing",
+            "type": {
+              "option": {
+                "defined": "TenantBillingConfig"
+              }
+            }
+          },
+          {
+            "name": "includeTopologies",
+            "type": {
+              "option": {
+                "vec": "publicKey"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "UpdatePaymentStatusArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "paymentStatus",
+            "type": "u8"
+          },
+          {
+            "name": "lastDeductionDzEpoch",
+            "type": {
+              "option": "u64"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "AssignTopologyNodeSegmentsArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "name",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TopologyClearArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "name",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TopologyCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "constraint",
+            "type": {
+              "defined": "TopologyConstraint"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "TopologyDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "name",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CheckUserAccessPassArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "UserCreateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "userType",
+            "type": {
+              "defined": "UserType"
+            }
+          },
+          {
+            "name": "cyoaType",
+            "type": {
+              "defined": "UserCYOA"
+            }
+          },
+          {
+            "name": "clientIp",
+            "type": {
+              "defined": "std"
+            }
+          },
+          {
+            "name": "tunnelEndpoint",
+            "type": {
+              "defined": "std"
+            }
+          },
+          {
+            "name": "dzPrefixCount",
+            "type": "u8"
+          },
+          {
+            "name": "ipProof",
+            "type": {
+              "option": {
+                "defined": "IpOwnershipProof"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "UserCreateSubscribeArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "userType",
+            "type": {
+              "defined": "UserType"
+            }
+          },
+          {
+            "name": "cyoaType",
+            "type": {
+              "defined": "UserCYOA"
+            }
+          },
+          {
+            "name": "clientIp",
+            "type": {
+              "defined": "std"
+            }
+          },
+          {
+            "name": "publisher",
+            "type": "bool"
+          },
+          {
+            "name": "subscriber",
+            "type": "bool"
+          },
+          {
+            "name": "tunnelEndpoint",
+            "type": {
+              "defined": "std"
+            }
+          },
+          {
+            "name": "dzPrefixCount",
+            "type": "u8"
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "ipProof",
+            "type": {
+              "option": {
+                "defined": "IpOwnershipProof"
+              }
+            }
+          },
+          {
+            "name": "extraGroupCount",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UserDeleteArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "dzPrefixCount",
+            "type": "u8"
+          },
+          {
+            "name": "multicastPublisherCount",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UserRequestBanArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "dzPrefixCount",
+            "type": "u8"
+          },
+          {
+            "name": "multicastPublisherCount",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetUserBGPStatusArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bgpStatus",
+            "type": {
+              "defined": "BGPStatus"
+            }
+          },
+          {
+            "name": "bgpRttNs",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UserUpdateArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "userType",
+            "type": {
+              "option": {
+                "defined": "UserType"
+              }
+            }
+          },
+          {
+            "name": "cyoaType",
+            "type": {
+              "option": {
+                "defined": "UserCYOA"
+              }
+            }
+          },
+          {
+            "name": "dzIp",
+            "type": {
+              "option": {
+                "defined": "std"
+              }
+            }
+          },
+          {
+            "name": "tunnelId",
+            "type": {
+              "option": "u16"
+            }
+          },
+          {
+            "name": "tunnelNet",
+            "type": {
+              "option": {
+                "defined": "NetworkV4"
+              }
+            }
+          },
+          {
+            "name": "validatorPubkey",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "tenantPk",
+            "type": {
+              "option": "publicKey"
+            }
+          },
+          {
+            "name": "dzPrefixCount",
+            "type": "u8"
+          },
+          {
+            "name": "multicastPublisherCount",
+            "type": "u8"
+          },
+          {
+            "name": "tunnelEndpoint",
+            "type": {
+              "option": {
+                "defined": "Ipv4Addr"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ProgramVersion",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "major",
+            "type": "u32"
+          },
+          {
+            "name": "minor",
+            "type": "u32"
+          },
+          {
+            "name": "patch",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeedSeat",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "feedKey",
+            "type": "publicKey"
+          },
+          {
+            "name": "maxUsers",
+            "type": "u8"
+          },
+          {
+            "name": "maxFutureUsers",
+            "type": "u8"
+          },
+          {
+            "name": "currentUsers",
+            "type": "u8"
+          },
+          {
+            "name": "anniversaryDay",
+            "type": "u8"
+          },
+          {
+            "name": "windowEnd",
+            "type": "i64"
+          },
+          {
+            "name": "terminatesAt",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BondMirror",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "bondRef",
+            "type": "publicKey"
+          },
+          {
+            "name": "builder",
+            "type": "publicKey"
+          },
+          {
+            "name": "tier",
+            "type": {
+              "defined": "BondTier"
+            }
+          },
+          {
+            "name": "committedRateBitsPerSec",
+            "type": "u64"
+          },
+          {
+            "name": "sourceSlot",
+            "type": "u64"
+          },
+          {
+            "name": "relayer",
+            "type": "publicKey"
+          },
+          {
+            "name": "feedKey",
+            "type": "publicKey"
+          },
+          {
+            "name": "groupsCreated",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Contributor",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "index",
+            "type": "u128"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": "ContributorStatus"
+            }
+          },
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "referenceCount",
+            "type": "u32"
+          },
+          {
+            "name": "opsManagerPk",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Exchange",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "index",
+            "type": "u128"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "lat",
+            "type": {
+              "defined": "f64"
+            }
+          },
+          {
+            "name": "lng",
+            "type": {
+              "defined": "f64"
+            }
+          },
+          {
+            "name": "bgpCommunity",
+            "type": "u16"
+          },
+          {
+            "name": "unused",
+            "type": "u16"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": "ExchangeStatus"
+            }
+          },
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "referenceCount",
+            "type": "u32"
+          },
+          {
+            "name": "device1Pk",
+            "type": "publicKey"
+          },
+          {
+            "name": "device2Pk",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Feed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "exchange",
+            "type": "publicKey"
+          },
+          {
+            "name": "groups",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "builder",
+            "type": "publicKey"
+          },
+          {
+            "name": "bondRef",
+            "type": "publicKey"
+          },
+          {
+            "name": "specId",
+            "type": "string"
+          },
+          {
+            "name": "slaHash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "committedRateBitsPerSec",
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": "FeedStatus"
+            }
+          },
+          {
+            "name": "haltedBy",
+            "type": "publicKey"
+          },
+          {
+            "name": "retiresAt",
+            "type": "i64"
+          },
+          {
+            "name": "feedChain",
+            "type": {
+              "defined": "FeedChain"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "GlobalConfig",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "localAsn",
+            "type": "u32"
+          },
+          {
+            "name": "remoteAsn",
+            "type": "u32"
+          },
+          {
+            "name": "deviceTunnelBlock",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          },
+          {
+            "name": "userTunnelBlock",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          },
+          {
+            "name": "multicastgroupBlock",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          },
+          {
+            "name": "nextBgpCommunity",
+            "type": "u16"
+          },
+          {
+            "name": "multicastPublisherBlock",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "GlobalState",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "accountIndex",
+            "type": "u128"
+          },
+          {
+            "name": "foundationAllowlist",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "deviceAllowlist",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "userAllowlist",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "activatorAuthorityPk",
+            "type": "publicKey"
+          },
+          {
+            "name": "sentinelAuthorityPk",
+            "type": "publicKey"
+          },
+          {
+            "name": "contributorAirdropLamports",
+            "type": "u64"
+          },
+          {
+            "name": "userAirdropLamports",
+            "type": "u64"
+          },
+          {
+            "name": "healthOraclePk",
+            "type": "publicKey"
+          },
+          {
+            "name": "qaAllowlist",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "featureFlags",
+            "type": "u128"
+          },
+          {
+            "name": "feedAuthorityPk",
+            "type": "publicKey"
+          },
+          {
+            "name": "ipVerifierAuthorityPk",
+            "type": "publicKey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Index",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "pk",
+            "type": "publicKey"
+          },
+          {
+            "name": "entityAccountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "key",
+            "type": "string"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InterfaceV1",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "status",
+            "type": {
+              "defined": "InterfaceStatus"
+            }
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "interfaceType",
+            "type": {
+              "defined": "InterfaceType"
+            }
+          },
+          {
+            "name": "loopbackType",
+            "type": {
+              "defined": "LoopbackType"
+            }
+          },
+          {
+            "name": "vlanId",
+            "type": "u16"
+          },
+          {
+            "name": "ipNet",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          },
+          {
+            "name": "nodeSegmentIdx",
+            "type": "u16"
+          },
+          {
+            "name": "userTunnelEndpoint",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InterfaceV2",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "status",
+            "type": {
+              "defined": "InterfaceStatus"
+            }
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "interfaceType",
+            "type": {
+              "defined": "InterfaceType"
+            }
+          },
+          {
+            "name": "interfaceCyoa",
+            "type": {
+              "defined": "InterfaceCYOA"
+            }
+          },
+          {
+            "name": "interfaceDia",
+            "type": {
+              "defined": "InterfaceDIA"
+            }
+          },
+          {
+            "name": "loopbackType",
+            "type": {
+              "defined": "LoopbackType"
+            }
+          },
+          {
+            "name": "bandwidth",
+            "type": "u64"
+          },
+          {
+            "name": "cir",
+            "type": "u64"
+          },
+          {
+            "name": "mtu",
+            "type": "u16"
+          },
+          {
+            "name": "routingMode",
+            "type": {
+              "defined": "RoutingMode"
+            }
+          },
+          {
+            "name": "vlanId",
+            "type": "u16"
+          },
+          {
+            "name": "ipNet",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          },
+          {
+            "name": "nodeSegmentIdx",
+            "type": "u16"
+          },
+          {
+            "name": "userTunnelEndpoint",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Link",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "index",
+            "type": "u128"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "sideAPk",
+            "type": "publicKey"
+          },
+          {
+            "name": "sideZPk",
+            "type": "publicKey"
+          },
+          {
+            "name": "linkType",
+            "type": {
+              "defined": "LinkLinkType"
+            }
+          },
+          {
+            "name": "bandwidth",
+            "type": "u64"
+          },
+          {
+            "name": "mtu",
+            "type": "u32"
+          },
+          {
+            "name": "delayNs",
+            "type": "u64"
+          },
+          {
+            "name": "jitterNs",
+            "type": "u64"
+          },
+          {
+            "name": "tunnelId",
+            "type": "u16"
+          },
+          {
+            "name": "tunnelNet",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": "LinkStatus"
+            }
+          },
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "contributorPk",
+            "type": "publicKey"
+          },
+          {
+            "name": "sideAIfaceName",
+            "type": "string"
+          },
+          {
+            "name": "sideZIfaceName",
+            "type": "string"
+          },
+          {
+            "name": "delayOverrideNs",
+            "type": "u64"
+          },
+          {
+            "name": "linkHealth",
+            "type": {
+              "defined": "LinkHealth"
+            }
+          },
+          {
+            "name": "desiredStatus",
+            "type": {
+              "defined": "LinkDesiredStatus"
+            }
+          },
+          {
+            "name": "linkTopologies",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "linkFlags",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Location",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "index",
+            "type": "u128"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "lat",
+            "type": {
+              "defined": "f64"
+            }
+          },
+          {
+            "name": "lng",
+            "type": {
+              "defined": "f64"
+            }
+          },
+          {
+            "name": "locId",
+            "type": "u32"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": "LocationStatus"
+            }
+          },
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "country",
+            "type": "string"
+          },
+          {
+            "name": "referenceCount",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MulticastGroup",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "index",
+            "type": "u128"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "tenantPk",
+            "type": "publicKey"
+          },
+          {
+            "name": "multicastIp",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "maxBandwidth",
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": "MulticastGroupStatus"
+            }
+          },
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "publisherCount",
+            "type": "u32"
+          },
+          {
+            "name": "subscriberCount",
+            "type": "u32"
+          },
+          {
+            "name": "bondRef",
+            "type": "publicKey"
+          },
+          {
+            "name": "private",
+            "type": "bool"
+          },
+          {
+            "name": "maxPublishers",
+            "type": "u32"
+          },
+          {
+            "name": "maxSubscribers",
+            "type": "u32"
+          },
+          {
+            "name": "feedCount",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Permission",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": "PermissionStatus"
+            }
+          },
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          },
+          {
+            "name": "permissions",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ProgramConfig",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "version",
+            "type": {
+              "defined": "ProgramVersion"
+            }
+          },
+          {
+            "name": "minCompatibleVersion",
+            "type": {
+              "defined": "ProgramVersion"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ResourceExtensionOwned",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "associatedWith",
+            "type": "publicKey"
+          },
+          {
+            "name": "allocator",
+            "type": {
+              "defined": "Allocator"
+            }
+          },
+          {
+            "name": "storage",
+            "type": "bytes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FlatPerEpochConfig",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "rate",
+            "type": "u64"
+          },
+          {
+            "name": "lastDeductionDzEpoch",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Tenant",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "code",
+            "type": "string"
+          },
+          {
+            "name": "vrfId",
+            "type": "u16"
+          },
+          {
+            "name": "referenceCount",
+            "type": "u32"
+          },
+          {
+            "name": "administrators",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "paymentStatus",
+            "type": {
+              "defined": "TenantPaymentStatus"
+            }
+          },
+          {
+            "name": "tokenAccount",
+            "type": "publicKey"
+          },
+          {
+            "name": "metroRouting",
+            "type": "bool"
+          },
+          {
+            "name": "routeLiveness",
+            "type": "bool"
+          },
+          {
+            "name": "billing",
+            "type": {
+              "defined": "TenantBillingConfig"
+            }
+          },
+          {
+            "name": "includeTopologies",
+            "type": {
+              "vec": "publicKey"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "TopologyInfo",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "adminGroupBit",
+            "type": "u8"
+          },
+          {
+            "name": "flexAlgoNumber",
+            "type": "u8"
+          },
+          {
+            "name": "constraint",
+            "type": {
+              "defined": "TopologyConstraint"
+            }
+          },
+          {
+            "name": "referenceCount",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FlexAlgoNodeSegment",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "topology",
+            "type": "publicKey"
+          },
+          {
+            "name": "nodeSegmentIdx",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "User",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "index",
+            "type": "u128"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "userType",
+            "type": {
+              "defined": "UserType"
+            }
+          },
+          {
+            "name": "tenantPk",
+            "type": "publicKey"
+          },
+          {
+            "name": "devicePk",
+            "type": "publicKey"
+          },
+          {
+            "name": "cyoaType",
+            "type": {
+              "defined": "UserCYOA"
+            }
+          },
+          {
+            "name": "clientIp",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "dzIp",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "tunnelId",
+            "type": "u16"
+          },
+          {
+            "name": "tunnelNet",
+            "type": {
+              "defined": "NetworkV4"
+            }
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": "UserStatus"
+            }
+          },
+          {
+            "name": "publishers",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "subscribers",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "validatorPubkey",
+            "type": "publicKey"
+          },
+          {
+            "name": "tunnelEndpoint",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "tunnelFlags",
+            "type": "u8"
+          },
+          {
+            "name": "bgpStatus",
+            "type": {
+              "defined": "BGPStatus"
+            }
+          },
+          {
+            "name": "lastBgpUpAt",
+            "type": "u64"
+          },
+          {
+            "name": "lastBgpReportedAt",
+            "type": "u64"
+          },
+          {
+            "name": "bgpRttNs",
+            "type": "u64"
+          },
+          {
+            "name": "feedPks",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "accesspassPk",
+            "type": "publicKey"
+          },
+          {
+            "name": "holdsPassSeat",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetDeviceOption",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Set"
+          },
+          {
+            "name": "Remove"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ResourceType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "DeviceTunnelBlock"
+          },
+          {
+            "name": "UserTunnelBlock"
+          },
+          {
+            "name": "MulticastGroupBlock"
+          },
+          {
+            "name": "MulticastPublisherBlock"
+          },
+          {
+            "name": "DzPrefixBlock",
+            "fields": [
+              "publicKey",
+              "u64"
+            ]
+          },
+          {
+            "name": "TunnelIds",
+            "fields": [
+              "publicKey",
+              "u64"
+            ]
+          },
+          {
+            "name": "LinkIds"
+          },
+          {
+            "name": "SegmentRoutingIds"
+          },
+          {
+            "name": "VrfIds"
+          },
+          {
+            "name": "AdminGroupBits"
+          }
+        ]
+      }
+    },
+    {
+      "name": "IdOrIp",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Ip",
+            "fields": [
+              {
+                "defined": "NetworkV4"
+              }
+            ]
+          },
+          {
+            "name": "Id",
+            "fields": [
+              "u16"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "AccessPassType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Prepaid"
+          },
+          {
+            "name": "SolanaValidator",
+            "fields": [
+              "publicKey"
+            ]
+          },
+          {
+            "name": "SolanaRPC",
+            "fields": [
+              "publicKey"
+            ]
+          },
+          {
+            "name": "Others",
+            "fields": [
+              "string",
+              "string"
+            ]
+          },
+          {
+            "name": "EdgeSeat",
+            "fields": [
+              {
+                "vec": {
+                  "defined": "FeedSeat"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "AccessPassStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Requested"
+          },
+          {
+            "name": "Connected"
+          },
+          {
+            "name": "Disconnected"
+          },
+          {
+            "name": "ExpiredDeprecated"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AccountType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "None"
+          },
+          {
+            "name": "GlobalState"
+          },
+          {
+            "name": "GlobalConfig"
+          },
+          {
+            "name": "Location"
+          },
+          {
+            "name": "Exchange"
+          },
+          {
+            "name": "Device"
+          },
+          {
+            "name": "Link"
+          },
+          {
+            "name": "User"
+          },
+          {
+            "name": "MulticastGroup"
+          },
+          {
+            "name": "ProgramConfig"
+          },
+          {
+            "name": "Contributor"
+          },
+          {
+            "name": "AccessPass"
+          },
+          {
+            "name": "ResourceExtension"
+          },
+          {
+            "name": "Tenant"
+          },
+          {
+            "name": "Permission"
+          },
+          {
+            "name": "Index"
+          },
+          {
+            "name": "Topology"
+          },
+          {
+            "name": "Feed"
+          },
+          {
+            "name": "BondMirror"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BondTier",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "None"
+          },
+          {
+            "name": "UpTo1Gbps"
+          },
+          {
+            "name": "UpTo5Gbps"
+          },
+          {
+            "name": "Unmetered"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ContributorType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Network"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ContributorStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "None"
+          },
+          {
+            "name": "Activated"
+          },
+          {
+            "name": "Suspended"
+          },
+          {
+            "name": "Deleting"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeviceType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Hybrid"
+          },
+          {
+            "name": "Transit"
+          },
+          {
+            "name": "Edge"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeviceStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "PendingDeprecated"
+          },
+          {
+            "name": "Activated"
+          },
+          {
+            "name": "Deleting"
+          },
+          {
+            "name": "RejectedDeprecated"
+          },
+          {
+            "name": "Drained"
+          },
+          {
+            "name": "DeviceProvisioning"
+          },
+          {
+            "name": "LinkProvisioning"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeviceHealth",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Unknown"
+          },
+          {
+            "name": "Pending"
+          },
+          {
+            "name": "ReadyForLinks"
+          },
+          {
+            "name": "ReadyForUsers"
+          },
+          {
+            "name": "Impaired"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeviceDesiredStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Pending"
+          },
+          {
+            "name": "Activated"
+          },
+          {
+            "name": "Drained"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ExchangeStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "PendingDeprecated"
+          },
+          {
+            "name": "Activated"
+          },
+          {
+            "name": "Suspended"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeedStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Pending"
+          },
+          {
+            "name": "Active"
+          },
+          {
+            "name": "Halted"
+          },
+          {
+            "name": "Retired"
+          },
+          {
+            "name": "Retiring"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeedChain",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Unspecified"
+          },
+          {
+            "name": "Solana"
+          },
+          {
+            "name": "Hyperliquid"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InterfaceStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Invalid"
+          },
+          {
+            "name": "Unmanaged"
+          },
+          {
+            "name": "Pending"
+          },
+          {
+            "name": "Activated"
+          },
+          {
+            "name": "Deleting"
+          },
+          {
+            "name": "Rejected"
+          },
+          {
+            "name": "Unlinked"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InterfaceType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Invalid"
+          },
+          {
+            "name": "Loopback"
+          },
+          {
+            "name": "Physical"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LoopbackType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "None"
+          },
+          {
+            "name": "Vpnv4"
+          },
+          {
+            "name": "Ipv4"
+          },
+          {
+            "name": "PimRpAddr"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InterfaceCYOA",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "None"
+          },
+          {
+            "name": "GREOverDIA"
+          },
+          {
+            "name": "GREOverFabric"
+          },
+          {
+            "name": "GREOverPrivatePeering"
+          },
+          {
+            "name": "GREOverPublicPeering"
+          },
+          {
+            "name": "GREOverCable"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InterfaceDIA",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "None"
+          },
+          {
+            "name": "DIA"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoutingMode",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Static"
+          },
+          {
+            "name": "BGP"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InterfaceDeprecated",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "V1",
+            "fields": [
+              {
+                "defined": "InterfaceV1"
+              }
+            ]
+          },
+          {
+            "name": "V2",
+            "fields": [
+              {
+                "defined": "InterfaceV2"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "LinkLinkType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "WAN"
+          },
+          {
+            "name": "DZX"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LinkStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "PendingDeprecated"
+          },
+          {
+            "name": "Activated"
+          },
+          {
+            "name": "Deleting"
+          },
+          {
+            "name": "RejectedDeprecated"
+          },
+          {
+            "name": "Requested"
+          },
+          {
+            "name": "HardDrained"
+          },
+          {
+            "name": "SoftDrained"
+          },
+          {
+            "name": "Provisioning"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LinkDesiredStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Pending"
+          },
+          {
+            "name": "Activated"
+          },
+          {
+            "name": "HardDrained"
+          },
+          {
+            "name": "SoftDrained"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LinkHealth",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Unknown"
+          },
+          {
+            "name": "Pending"
+          },
+          {
+            "name": "ReadyForService"
+          },
+          {
+            "name": "Impaired"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LocationStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "PendingDeprecated"
+          },
+          {
+            "name": "Activated"
+          },
+          {
+            "name": "Suspended"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MulticastGroupStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "PendingDeprecated"
+          },
+          {
+            "name": "Activated"
+          },
+          {
+            "name": "Suspended"
+          },
+          {
+            "name": "Deleting"
+          },
+          {
+            "name": "RejectedDeprecated"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PermissionStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "None"
+          },
+          {
+            "name": "Activated"
+          },
+          {
+            "name": "Suspended"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Allocator",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Ip",
+            "fields": [
+              {
+                "defined": "IpAllocator"
+              }
+            ]
+          },
+          {
+            "name": "Id",
+            "fields": [
+              {
+                "defined": "IdAllocator"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "TenantBillingConfig",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "FlatPerEpoch",
+            "fields": [
+              {
+                "defined": "FlatPerEpochConfig"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "TenantPaymentStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Delinquent"
+          },
+          {
+            "name": "Paid"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TopologyConstraint",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "IncludeAny"
+          },
+          {
+            "name": "Exclude"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UserType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "IBRL"
+          },
+          {
+            "name": "IBRLWithAllocatedIP"
+          },
+          {
+            "name": "EdgeFiltering"
+          },
+          {
+            "name": "Multicast"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UserCYOA",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "None"
+          },
+          {
+            "name": "GREOverDIA"
+          },
+          {
+            "name": "GREOverFabric"
+          },
+          {
+            "name": "GREOverPrivatePeering"
+          },
+          {
+            "name": "GREOverPublicPeering"
+          },
+          {
+            "name": "GREOverCable"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UserStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "PendingDeprecated"
+          },
+          {
+            "name": "Activated"
+          },
+          {
+            "name": "SuspendedDeprecated"
+          },
+          {
+            "name": "Deleting"
+          },
+          {
+            "name": "RejectedDeprecated"
+          },
+          {
+            "name": "PendingBanDeprecated"
+          },
+          {
+            "name": "Banned"
+          },
+          {
+            "name": "UpdatingDeprecated"
+          },
+          {
+            "name": "OutOfCredits"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BGPStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Unknown"
+          },
+          {
+            "name": "Up"
+          },
+          {
+            "name": "Down"
+          }
+        ]
+      }
+    }
+  ],
+  "errors": [
+    {
+      "code": 0,
+      "name": "Custom",
+      "msg": "Custom program error: {0:#x}"
+    },
+    {
+      "code": 1,
+      "name": "InvalidOwnerPubkey",
+      "msg": "Only the owner can perform this action"
+    },
+    {
+      "code": 2,
+      "name": "InvalidExchangePubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Exchange"
+    },
+    {
+      "code": 3,
+      "name": "InvalidDevicePubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Device"
+    },
+    {
+      "code": 4,
+      "name": "InvalidLocationPubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Location"
+    },
+    {
+      "code": 5,
+      "name": "InvalidDeviceAPubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Device A"
+    },
+    {
+      "code": 6,
+      "name": "InvalidDeviceZPubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Device Z"
+    },
+    {
+      "code": 7,
+      "name": "InvalidStatus",
+      "msg": "Invalid Status"
+    },
+    {
+      "code": 8,
+      "name": "NotAllowed",
+      "msg": "You are not allowed to execute this action"
+    },
+    {
+      "code": 9,
+      "name": "InvalidAccountType",
+      "msg": "Invalid Account Type"
+    },
+    {
+      "code": 10,
+      "name": "InvalidContributorPubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Contributor"
+    },
+    {
+      "code": 11,
+      "name": "InvalidInterfaceVersion",
+      "msg": "Invalid Interface Version"
+    },
+    {
+      "code": 12,
+      "name": "InvalidInterfaceName",
+      "msg": "Invalid Interface Name"
+    },
+    {
+      "code": 13,
+      "name": "ReferenceCountNotZero",
+      "msg": "Reference Count is not zero"
+    },
+    {
+      "code": 14,
+      "name": "InvalidContributor",
+      "msg": "Invalid Contributor"
+    },
+    {
+      "code": 15,
+      "name": "InvalidInterfaceZForExternal",
+      "msg": "Invalid External Link: Side Z interface name should be empty"
+    },
+    {
+      "code": 16,
+      "name": "InvalidIndex",
+      "msg": "Invalid index"
+    },
+    {
+      "code": 17,
+      "name": "DeviceAlreadySet",
+      "msg": "Device already set"
+    },
+    {
+      "code": 18,
+      "name": "DeviceNotSet",
+      "msg": "Device not set"
+    },
+    {
+      "code": 19,
+      "name": "InvalidAccountCode",
+      "msg": "Invalid account code"
+    },
+    {
+      "code": 20,
+      "name": "MaxUsersExceeded",
+      "msg": "Max users exceeded"
+    },
+    {
+      "code": 21,
+      "name": "InvalidLastAccessEpoch",
+      "msg": "Invalid last access epoch"
+    },
+    {
+      "code": 22,
+      "name": "Unauthorized",
+      "msg": "Unauthorized"
+    },
+    {
+      "code": 23,
+      "name": "InvalidSolanaPubkey",
+      "msg": "Invalid Solana Validator Pubkey"
+    },
+    {
+      "code": 24,
+      "name": "InterfaceNotFound",
+      "msg": "InterfaceNotFound"
+    },
+    {
+      "code": 25,
+      "name": "AccessPassUnauthorized",
+      "msg": "Invalid Access Pass"
+    },
+    {
+      "code": 26,
+      "name": "InvalidClientIp",
+      "msg": "Invalid Client IP"
+    },
+    {
+      "code": 27,
+      "name": "InvalidDzIp",
+      "msg": "Invalid DZ IP"
+    },
+    {
+      "code": 28,
+      "name": "InvalidTunnelNet",
+      "msg": "Invalid Tunnel Network"
+    },
+    {
+      "code": 29,
+      "name": "InvalidTunnelId",
+      "msg": "Invalid Tunnel ID"
+    },
+    {
+      "code": 30,
+      "name": "InvalidTunnelIp",
+      "msg": "Invalid Tunnel IP"
+    },
+    {
+      "code": 31,
+      "name": "InvalidBandwidth",
+      "msg": "Invalid Bandwidth"
+    },
+    {
+      "code": 32,
+      "name": "InvalidDelay",
+      "msg": "Invalid Delay"
+    },
+    {
+      "code": 33,
+      "name": "InvalidJitter",
+      "msg": "Invalid Jitter"
+    },
+    {
+      "code": 34,
+      "name": "CodeTooLong",
+      "msg": "Code too long"
+    },
+    {
+      "code": 35,
+      "name": "NoDzPrefixes",
+      "msg": "No DZ Prefixes"
+    },
+    {
+      "code": 36,
+      "name": "InvalidLocation",
+      "msg": "Invalid Location"
+    },
+    {
+      "code": 37,
+      "name": "InvalidExchange",
+      "msg": "Invalid Exchange"
+    },
+    {
+      "code": 38,
+      "name": "InvalidDzPrefix",
+      "msg": "Invalid DZ Prefix"
+    },
+    {
+      "code": 39,
+      "name": "NameTooLong",
+      "msg": "Name too long"
+    },
+    {
+      "code": 40,
+      "name": "InvalidLatitude",
+      "msg": "Invalid Latitude"
+    },
+    {
+      "code": 41,
+      "name": "InvalidLongitude",
+      "msg": "Invalid Longitude"
+    },
+    {
+      "code": 42,
+      "name": "InvalidLocId",
+      "msg": "Invalid Location ID"
+    },
+    {
+      "code": 43,
+      "name": "InvalidCountryCode",
+      "msg": "Invalid Country Code"
+    },
+    {
+      "code": 44,
+      "name": "InvalidLocalAsn",
+      "msg": "Invalid Local ASN"
+    },
+    {
+      "code": 45,
+      "name": "InvalidRemoteAsn",
+      "msg": "Invalid Remote ASN"
+    },
+    {
+      "code": 46,
+      "name": "InvalidMtu",
+      "msg": "Invalid MTU"
+    },
+    {
+      "code": 47,
+      "name": "InvalidInterfaceIp",
+      "msg": "Invalid Interface IP"
+    },
+    {
+      "code": 48,
+      "name": "InvalidInterfaceIpNet",
+      "msg": "Invalid Interface IP Net"
+    },
+    {
+      "code": 49,
+      "name": "InvalidVlanId",
+      "msg": "Invalid VLAN ID"
+    },
+    {
+      "code": 50,
+      "name": "InvalidMaxBandwidth",
+      "msg": "Invalid Max Bandwidth"
+    },
+    {
+      "code": 51,
+      "name": "InvalidMulticastIp",
+      "msg": "Invalid Multicast IP"
+    },
+    {
+      "code": 52,
+      "name": "InvalidAccountOwner",
+      "msg": "Invalid Account Owner"
+    },
+    {
+      "code": 53,
+      "name": "AccessPassNotFound",
+      "msg": "Access Pass not found"
+    },
+    {
+      "code": 54,
+      "name": "UserAccountNotFound",
+      "msg": "User account not found"
+    },
+    {
+      "code": 55,
+      "name": "InvalidBgpCommunity",
+      "msg": "Invalid BGP Community"
+    },
+    {
+      "code": 56,
+      "name": "InterfaceAlreadyExists",
+      "msg": "Interface already exists"
+    },
+    {
+      "code": 57,
+      "name": "InvalidInterfaceType",
+      "msg": "Invalid Interface Type"
+    },
+    {
+      "code": 58,
+      "name": "InvalidLoopbackType",
+      "msg": "Invalid Loopback Type"
+    },
+    {
+      "code": 59,
+      "name": "InvalidMinCompatibleVersion",
+      "msg": "Invalid Minimum Compatible Version"
+    },
+    {
+      "code": 60,
+      "name": "InvalidActualLocation",
+      "msg": "Invalid Actual Location"
+    },
+    {
+      "code": 61,
+      "name": "InvalidUserPubkey",
+      "msg": "Invalid User Pubkey"
+    },
+    {
+      "code": 62,
+      "name": "InvalidPublicIp",
+      "msg": "Invalid Public IP: IP conflicts with DZ prefix"
+    },
+    {
+      "code": 63,
+      "name": "AllocationFailed",
+      "msg": "Allocation failed, resource exhausted"
+    },
+    {
+      "code": 64,
+      "name": "SerializationFailure",
+      "msg": "Serialization failed"
+    },
+    {
+      "code": 65,
+      "name": "InvalidArgument",
+      "msg": "Invalid argument"
+    },
+    {
+      "code": 66,
+      "name": "InvalidFoundationAllowlist",
+      "msg": "Invalid Foundation Allowlist: cannot be empty"
+    },
+    {
+      "code": 67,
+      "name": "Deprecated",
+      "msg": "Deprecated error"
+    },
+    {
+      "code": 68,
+      "name": "ImmutableField",
+      "msg": "Immutable Field"
+    },
+    {
+      "code": 69,
+      "name": "CyoaRequiresPhysical",
+      "msg": "CYOA can only be set on physical interfaces"
+    },
+    {
+      "code": 70,
+      "name": "DeviceHasInterfaces",
+      "msg": "Device can only be removed if it has no interfaces"
+    },
+    {
+      "code": 71,
+      "name": "MulticastGroupNotEmpty",
+      "msg": "MulticastGroup can only be deleted if it has no active publishers or subscribers"
+    },
+    {
+      "code": 72,
+      "name": "AccessPassInUse",
+      "msg": "Access Pass is in use (non-zero connection_count)"
+    },
+    {
+      "code": 73,
+      "name": "InvalidTenantPubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Tenant"
+    },
+    {
+      "code": 74,
+      "name": "InvalidVrfId",
+      "msg": "Invalid VRF ID"
+    },
+    {
+      "code": 75,
+      "name": "VrfIdTooLong",
+      "msg": "VRF ID too long"
+    },
+    {
+      "code": 76,
+      "name": "AdministratorAlreadyExists",
+      "msg": "Administrator already exists"
+    },
+    {
+      "code": 77,
+      "name": "AdministratorNotFound",
+      "msg": "Administrator not found"
+    },
+    {
+      "code": 78,
+      "name": "InvalidPaymentStatus",
+      "msg": "Invalid Payment Status"
+    },
+    {
+      "code": 79,
+      "name": "TenantNotInAccessPassAllowlist",
+      "msg": "Tenant not in access-pass tenant_allowlist"
+    },
+    {
+      "code": 80,
+      "name": "InvalidTunnelEndpoint",
+      "msg": "Invalid Tunnel Endpoint"
+    },
+    {
+      "code": 81,
+      "name": "MaxUnicastUsersExceeded",
+      "msg": "Max unicast users exceeded"
+    },
+    {
+      "code": 82,
+      "name": "MaxMulticastSubscribersExceeded",
+      "msg": "Max multicast subscribers exceeded"
+    },
+    {
+      "code": 83,
+      "name": "InterfaceHasEdgeAssignment",
+      "msg": "Interface cannot have both a link and a CYOA or DIA assignment"
+    },
+    {
+      "code": 84,
+      "name": "FeatureNotEnabled",
+      "msg": "Feature not enabled"
+    },
+    {
+      "code": 85,
+      "name": "MaxMulticastPublishersExceeded",
+      "msg": "Max multicast publishers exceeded"
+    },
+    {
+      "code": 86,
+      "name": "ArithmeticOverflow",
+      "msg": "Arithmetic overflow"
+    },
+    {
+      "code": 87,
+      "name": "InvalidName",
+      "msg": "Invalid name"
+    },
+    {
+      "code": 88,
+      "name": "InvalidDeviceTunnelBlock",
+      "msg": "Device tunnel block must be a private or link-local address"
+    },
+    {
+      "code": 89,
+      "name": "AccessPassMaxUnicastUsersExceeded",
+      "msg": "Access pass max unicast users exceeded"
+    },
+    {
+      "code": 90,
+      "name": "AccessPassMaxMulticastUsersExceeded",
+      "msg": "Access pass max multicast users exceeded"
+    },
+    {
+      "code": 91,
+      "name": "MetroMismatch",
+      "msg": "Device exchange (metro) is not covered by any feed on the access pass"
+    },
+    {
+      "code": 92,
+      "name": "FeedAccountRequired",
+      "msg": "A Feed account is required for this EdgeSeat access pass"
+    },
+    {
+      "code": 93,
+      "name": "FeedNotOnAccessPass",
+      "msg": "Feed is not provisioned on the access pass"
+    },
+    {
+      "code": 94,
+      "name": "GroupNotInFeed",
+      "msg": "Target multicast group is not joinable via the feed for this exchange"
+    },
+    {
+      "code": 95,
+      "name": "FeedSeatFull",
+      "msg": "Feed seat is full (per-feed concurrent-user cap reached)"
+    },
+    {
+      "code": 96,
+      "name": "FeedMaxUsersZero",
+      "msg": "Feed max_users must be greater than zero"
+    },
+    {
+      "code": 97,
+      "name": "FeedMaxUsersBelowCurrentUsers",
+      "msg": "Feed max_users cannot be below the seat's current_users"
+    },
+    {
+      "code": 98,
+      "name": "FeedMaxFutureUsersBelowMaxUsers",
+      "msg": "Feed max_future_users cannot be below max_users"
+    },
+    {
+      "code": 99,
+      "name": "FeedInvalidAnniversaryDay",
+      "msg": "Feed anniversary_day must be in 1..=31"
+    },
+    {
+      "code": 100,
+      "name": "FeedInvalidBillingWindow",
+      "msg": "Feed billing window is invalid (window_end must be in the future and <= terminates_at)"
+    },
+    {
+      "code": 101,
+      "name": "EdgeSeatRequired",
+      "msg": "Feed subscriptions require an EdgeSeat access pass"
+    },
+    {
+      "code": 102,
+      "name": "UserDeviceMismatch",
+      "msg": "The passed Device account is not the user's device"
+    },
+    {
+      "code": 103,
+      "name": "UserFeedLimitExceeded",
+      "msg": "User would hold more feeds than an access pass may carry"
+    },
+    {
+      "code": 104,
+      "name": "EdgeSeatIsMulticastOnly",
+      "msg": "An EdgeSeat feed seat is only held by a Multicast user"
+    },
+    {
+      "code": 105,
+      "name": "IpOwnershipProofRequired",
+      "msg": "An IP ownership proof is required to create a user"
+    },
+    {
+      "code": 106,
+      "name": "IpVerifierNotConfigured",
+      "msg": "No IP verifier authority is configured in global state"
+    },
+    {
+      "code": 107,
+      "name": "IpProofPayerMismatch",
+      "msg": "IP ownership proof was issued for a different payer"
+    },
+    {
+      "code": 108,
+      "name": "IpProofClientIpMismatch",
+      "msg": "IP ownership proof was issued for a different client IP"
+    },
+    {
+      "code": 109,
+      "name": "IpProofUserTypeMismatch",
+      "msg": "IP ownership proof was issued for a different user type"
+    },
+    {
+      "code": 110,
+      "name": "IpProofEpochOutOfWindow",
+      "msg": "IP ownership proof epoch is outside the freshness window"
+    },
+    {
+      "code": 111,
+      "name": "IpProofInstructionsSysvarMissing",
+      "msg": "The Instructions sysvar account is required to validate an IP ownership proof"
+    },
+    {
+      "code": 112,
+      "name": "IpProofEd25519InstructionMissing",
+      "msg": "The transaction carries no matching Ed25519 signature verification instruction"
+    },
+    {
+      "code": 113,
+      "name": "IpProofEd25519OffsetsInvalid",
+      "msg": "The Ed25519 instruction's offsets are malformed or point outside the instruction"
+    },
+    {
+      "code": 114,
+      "name": "IpProofSignatureCountInvalid",
+      "msg": "The Ed25519 instruction must carry exactly one signature"
+    },
+    {
+      "code": 115,
+      "name": "IpProofVerifierKeyMismatch",
+      "msg": "The Ed25519 instruction verifies a key other than the IP verifier authority"
+    },
+    {
+      "code": 116,
+      "name": "IpProofSignatureMismatch",
+      "msg": "The Ed25519 instruction verifies a signature other than the proof's"
+    },
+    {
+      "code": 117,
+      "name": "IpProofMessageMismatch",
+      "msg": "The Ed25519 instruction verifies a message other than the IP ownership proof"
+    },
+    {
+      "code": 118,
+      "name": "IpProofVersionUnsupported",
+      "msg": "IP ownership proof carries an unsupported layout version"
+    },
+    {
+      "code": 119,
+      "name": "BondMirrorMissing",
+      "msg": "A bonded feed must present the builder's bond mirror account"
+    },
+    {
+      "code": 120,
+      "name": "BondDoesNotCoverRate",
+      "msg": "The builder's bond does not cover the rate this feed commits to"
+    },
+    {
+      "code": 121,
+      "name": "BondAlreadyBacksFeed",
+      "msg": "This bond already backs a feed; RFC-29 is one feed per bond"
+    },
+    {
+      "code": 122,
+      "name": "BondedFeedCannotBeDeleted",
+      "msg": "A bonded feed must be retired, not deleted; deleting it would strand its bond"
+    },
+    {
+      "code": 123,
+      "name": "FeedNotActive",
+      "msg": "This feed is not publishing, so it admits no new subscribers"
+    },
+    {
+      "code": 124,
+      "name": "FeedNotHaltable",
+      "msg": "Only an active feed can be halted"
+    },
+    {
+      "code": 125,
+      "name": "FeedNotResumable",
+      "msg": "Only a halted feed can be resumed"
+    },
+    {
+      "code": 126,
+      "name": "FeedNotRetirable",
+      "msg": "This feed is already retiring or retired"
+    },
+    {
+      "code": 127,
+      "name": "FeedNotRetiring",
+      "msg": "This feed has no retirement to finish"
+    },
+    {
+      "code": 128,
+      "name": "RetirementNoticeNotElapsed",
+      "msg": "The retirement notice has not elapsed"
+    },
+    {
+      "code": 129,
+      "name": "RetiringFeedCannotBeDeleted",
+      "msg": "A retiring feed must finish its notice before it can be deleted"
+    },
+    {
+      "code": 130,
+      "name": "FeedNotActivatable",
+      "msg": "This feed has no conformance verdict outstanding"
+    },
+    {
+      "code": 131,
+      "name": "InvalidAccessPassType",
+      "msg": "This instruction is for a different access pass type"
+    },
+    {
+      "code": 132,
+      "name": "BondGroupLimitReached",
+      "msg": "This bond has created as many multicast groups as one bond may"
+    },
+    {
+      "code": 133,
+      "name": "GroupNotOnBond",
+      "msg": "A bonded feed may list only its builder's own multicast groups, on its bond or with none"
+    },
+    {
+      "code": 134,
+      "name": "AccessPassCountsChanged",
+      "msg": "The access pass counts are not the expected current values; read the pass again and recount"
+    },
+    {
+      "code": 135,
+      "name": "InvalidAgentIp",
+      "msg": "Invalid Agent IP: not a public IPv4 address"
+    },
+    {
+      "code": 136,
+      "name": "MulticastGroupMaxPublishersExceeded",
+      "msg": "This multicast group already has as many publishers as its max_publishers allows"
+    },
+    {
+      "code": 137,
+      "name": "MulticastGroupMaxSubscribersExceeded",
+      "msg": "This multicast group already has as many subscribers as its max_subscribers allows"
+    },
+    {
+      "code": 138,
+      "name": "PrivateGroupInFeed",
+      "msg": "A feed cannot list a private multicast group"
+    },
+    {
+      "code": 139,
+      "name": "GroupListedByFeed",
+      "msg": "A multicast group that a feed lists cannot become private"
+    },
+    {
+      "code": 140,
+      "name": "FeedGroupsChanged",
+      "msg": "The feed's groups changed after the caller read them"
+    },
+    {
+      "code": 141,
+      "name": "FeedCountChanged",
+      "msg": "The group's feed count changed after the caller read it"
+    },
+    {
+      "code": 142,
+      "name": "PrivateCapsChanged",
+      "msg": "The group's private flag or caps changed after the caller read them"
+    }
+  ],
+  "metadata": {
+    "origin": "shank",
+    "address": "ser2VaTMAcYTaauMrTSfSrxBaUDq7BLNs2xfUugTAGv"
+  }
+}

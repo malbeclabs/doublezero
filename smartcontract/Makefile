@@ -93,3 +93,20 @@ build-programs: sbf-tools
 	cd programs/doublezero-serviceability && cargo build-sbf --tools-version $(SBF_TOOLS_VERSION)
 	cd programs/doublezero-telemetry && cargo build-sbf --tools-version $(SBF_TOOLS_VERSION) --features $(env)
 	cd programs/doublezero-geolocation && cargo build-sbf --tools-version $(SBF_TOOLS_VERSION) --features $(env)
+
+# Serviceability IDL, extracted by shank-cli from the #[account] and ShankType/ShankAccount
+# annotations. Install the CLI with `cargo install shank-cli --version 0.4.9 --locked`.
+# The IDL names the mainnet program; clients override the address for other environments.
+SERVICEABILITY_DIR := programs/doublezero-serviceability
+SERVICEABILITY_MAINNET_ID := ser2VaTMAcYTaauMrTSfSrxBaUDq7BLNs2xfUugTAGv
+IDL_CHECK_DIR := $(ROOT_DIR)/target/idl-check
+
+.PHONY: generate-idl
+generate-idl:
+	shank idl -r $(SERVICEABILITY_DIR) -o $(SERVICEABILITY_DIR)/idl -p $(SERVICEABILITY_MAINNET_ID)
+
+.PHONY: check-idl
+check-idl:
+	@shank idl -r $(SERVICEABILITY_DIR) -o $(IDL_CHECK_DIR) -p $(SERVICEABILITY_MAINNET_ID) >/dev/null
+	@diff -u $(SERVICEABILITY_DIR)/idl/doublezero_serviceability.json $(IDL_CHECK_DIR)/doublezero_serviceability.json \
+		|| (echo "IDL is stale: run 'make -C smartcontract generate-idl'" && exit 1)

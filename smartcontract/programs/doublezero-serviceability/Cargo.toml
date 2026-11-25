@@ -18,6 +18,7 @@ crate-type = ["cdylib", "lib"]
 [dependencies]
 borsh.workspace = true
 borsh-incremental.workspace = true
+shank.workspace = true
 bytemuck.workspace = true
 doublezero-ip-proof.workspace = true
 doublezero-program-common.workspace = true
@@ -50,6 +51,7 @@ solana-sdk-ids.workspace = true
 solana-system-interface.workspace = true
 solana-program-test.workspace = true
 base64.workspace = true
+serde_json.workspace = true
 strum = { workspace = true }
 strum_macros = { workspace = true }
 ctor.workspace = true

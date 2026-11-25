@@ -69,6 +69,7 @@ bincode = { version = "2", features = ["serde"] }
 bitvec = "1"
 borsh = { version = "1", features = ["derive"] }
 borsh-incremental = { version = "0" }
+shank = { version = "0.4.9" }
 bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
 byteorder = "1"
 chrono = { version = "0.4", features = ["serde"] }

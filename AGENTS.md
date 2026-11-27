@@ -172,6 +172,8 @@ Write the Summary of Changes and the Testing Verification in Simplified Technica
 
 The local devnet runs in Docker containers with the naming convention `dz-local-*`.
 
+To build a small two-device lab with two connected hosts and prove it carries traffic, use `dev/lab.sh` (runbook: `dev/lab.md`).
+
 ### Container Types
 
 - **Devices**: `dz-local-device-dz1`, `dz-local-device-dz2` - Arista cEOS containers

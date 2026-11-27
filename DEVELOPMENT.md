@@ -104,6 +104,8 @@ make e2e-test PARALLEL=3 TIMEOUT=2h
 
 ### Running the local devnet
 
+`dev/lab.sh up && dev/lab.sh test` builds the two-device example below with one command and checks it end to end. See [`dev/lab.md`](dev/lab.md).
+
 This starts a full DoubleZero devnet in Docker, including the controller and DZ ledger with deployed Serviceability and Telemetry programs.
 
 The example below walks through creating a small two-device network with two clients and establishing connectivity between them:

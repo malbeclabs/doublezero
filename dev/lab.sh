@@ -189,14 +189,136 @@ cmd_up() {
     echo "next: dev/lab.sh test"
 }
 
+failures=0
+
+# check <name> <cmd...>: print PASS or FAIL for one check and keep going.
+check() {
+    local name=$1; shift
+    if "$@"; then
+        echo "PASS ${name}"
+    else
+        echo "FAIL ${name}"
+        failures=$(( failures + 1 ))
+    fi
+}
+
+# route_via_tunnel <container> <peer_ip>: the host routes the peer over doublezero0,
+# on a /32 that BGP put there.
+route_via_tunnel() {
+    docker exec "$1" ip route show "$2/32" | grep -q 'dev doublezero0 proto bgp' \
+        && docker exec "$1" ip route get "$2" | grep -q 'dev doublezero0'
+}
+
+tx_bytes() { docker exec "$1" cat /sys/class/net/doublezero0/statistics/tx_bytes; }
+
+listening() { docker exec "$1" ss -ln | grep -q ":$2 "; }
+
+# irtt sends a UDP probe every 10 ms for 3 s and reports each one: round
+# trip, loss and duplicates. It is the reachability check. ping isn't used:
+# cEOS emits stray copies of some packets, and ping counts the kernel's
+# errors about them as failures.
+irtt_across() {
+    local json sent recv
+    json=$(docker exec "$1" irtt client -i 10ms -d 3s -Q -o - "$2") || return 1
+    sent=$(jq '.stats.packets_sent' <<< "${json}")
+    recv=$(jq '.stats.packets_received' <<< "${json}")
+    jq -r '.stats | "     \(.packets_received)/\(.packets_sent) probes came back, \(.duplicates) duplicates, round trip mean \(.rtt.mean / 1e6 * 100 | round / 100) ms, max \(.rtt.max / 1e6 * 100 | round / 100) ms"' <<< "${json}"
+    (( sent > 0 && recv == sent ))
+}
+
+# iperf3 sends a TCP stream for 5 s. cEOS duplicates some packets between
+# the devices, which now and then breaks a connection before it starts:
+# the copy of a handshake ACK makes host B's kernel reset the connection,
+# or host A's kernel raises "No route to host" for a stray copy. Real
+# devices don't do this, so retry: a failed attempt says nothing about the
+# DoubleZero path.
+iperf3_across() {
+    local json attempt
+    for attempt in 1 2 3; do
+        if json=$(docker exec "$1" iperf3 -c "$2" -t 5 -J 2>&1); then
+            jq -r '.end.sum_received | "     \(.bytes / 1e6 * 10 | round / 10) MB received in \(.seconds * 10 | round / 10) s, \(.bits_per_second / 1e6 * 10 | round / 10) Mbit/s"' <<< "${json}"
+            (( $(jq '.end.sum_received.bytes' <<< "${json}" | cut -d. -f1) > 1000000 ))
+            return
+        fi
+        echo "     attempt ${attempt}: $(jq -r '.error // "iperf3 failed"' <<< "${json}" 2> /dev/null || echo 'iperf3 failed'), retrying"
+    done
+    return 1
+}
+
+images_local() {
+    local bad
+    bad=$(docker ps --filter name=dz-local- --format '{{.Names}} {{.Image}}' | grep -v ' dz-local/' || true)
+    [[ -z "${bad}" ]] || { while read -r line; do echo "     ${line}"; done <<< "${bad}"; return 1; }
+}
+
 cmd_test() {
-    echo "not implemented" >&2
-    exit 1
+    local a b a_ip b_ip
+    if ! docker inspect dz-local-manager > /dev/null 2>&1 \
+        || ! a=$(lab_client_container 100) || ! b=$(lab_client_container 110); then
+        echo "lab is not up, run dev/lab.sh up" >&2
+        exit 1
+    fi
+    a_ip=$(lab_client_ip 100)
+    b_ip=$(lab_client_ip 110)
+    echo "host A ${a_ip}, host B ${b_ip}"
+
+    check "host A connected" bgp_up "$a"
+    check "host B connected" bgp_up "$b"
+    check "host A has a /32 for host B via doublezero0" route_via_tunnel "$a" "${b_ip}"
+    check "host B has a /32 for host A via doublezero0" route_via_tunnel "$b" "${a_ip}"
+
+    # Test servers on host B, bound to its DoubleZero address. Stop any left
+    # over from an earlier run first.
+    docker exec "$b" pkill -x irtt > /dev/null 2>&1 || true
+    docker exec "$b" pkill -x iperf3 > /dev/null 2>&1 || true
+    docker exec -d "$b" irtt server -b "${b_ip}:2112"
+    docker exec "$b" iperf3 -s -B "${b_ip}" -D
+    lab_step "Wait for the irtt and iperf3 servers on host B"
+    lab_wait 20 "$b" listening "$b" 2112
+    lab_wait 20 "$b" listening "$b" 5201
+
+    check "irtt A -> B: every UDP probe came back" irtt_across "$a" "${b_ip}"
+
+    # The traffic counter on host A's tunnel proves the stream went through it:
+    # the /32 makes the DoubleZero path win over the CYOA (internet) path.
+    local before after
+    before=$(tx_bytes "$a")
+    check "iperf3 A -> B over DoubleZero (the rate says nothing about performance: cEOS forwards in software)" \
+        iperf3_across "$a" "${b_ip}"
+    after=$(tx_bytes "$a")
+    echo "     doublezero0 on host A sent $(( (after - before) / 1000 )) KB during the run"
+    check "iperf3 traffic left host A through doublezero0" test $(( after - before )) -gt 1000000
+
+    docker exec "$b" pkill -x irtt > /dev/null 2>&1 || true
+    docker exec "$b" pkill -x iperf3 > /dev/null 2>&1 || true
+
+    check "every lab container runs a locally built image" images_local
+
+    echo
+    if (( failures > 0 )); then
+        echo "${failures} check(s) failed"
+        exit 1
+    fi
+    echo "all checks passed"
 }
 
 cmd_down() {
-    echo "not implemented" >&2
-    exit 1
+    local existing c
+    existing=$(docker ps -a --filter name=dz-local- --format '{{.Names}}')
+    if [[ -z "${existing}" ]]; then
+        echo "nothing to tear down"
+        return 0
+    fi
+    lab_step "Disconnect the hosts"
+    for c in $(docker ps --filter name=dz-local-client- --format '{{.Names}}'); do
+        echo "\$ docker exec $c doublezero disconnect"
+        docker exec "$c" doublezero disconnect || echo "(disconnect failed, destroying anyway)"
+    done
+    lab_step "Destroy the devnet"
+    run - "${dzctl}" destroy -y
+    [[ -z "$(docker ps -a --filter name=dz-local- --format '{{.Names}}')" ]] \
+        || lab_fail "dz-local-* containers remain after destroy"
+    echo "lab is down"
 }
 
 # Run only when executed, so tests can source the functions.

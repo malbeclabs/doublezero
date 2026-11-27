@@ -75,10 +75,118 @@ lab_fail() {
     exit 1
 }
 
+# run <container-for-logs|-> <cmd...>: echo the command, run it, fail the step if it fails.
+run() {
+    local logs=$1; shift
+    echo "\$ $*"
+    "$@" || lab_fail "command failed: $*" "${logs#-}"
+}
+
+# lab_wait <timeout_s> <container-for-logs> <cmd...>: rerun cmd every 2 s until it succeeds.
+lab_wait() {
+    local timeout=$1 logs=$2; shift 2
+    local deadline=$(( SECONDS + timeout ))
+    until "$@" > /dev/null 2>&1; do
+        (( SECONDS < deadline )) || lab_fail "not ready after ${timeout}s" "${logs}"
+        sleep 2
+    done
+}
+
+manager() { docker exec dz-local-manager doublezero "$@"; }
+
+# The CYOA network stands in for the public internet. dzctl picks its subnet,
+# so client addresses are read from Docker, never hardcoded.
+cyoa_base() {
+    docker network inspect dz-local-cyoa --format '{{(index .IPAM.Config 0).Subnet}}' | cut -d/ -f1
+}
+
+# lab_client_ip <host_id>: the CYOA address dzctl gives the client with that host id.
+lab_client_ip() {
+    local base
+    base=$(cyoa_base)
+    echo "${base%.*}.$(( ${base##*.} + $1 ))"
+}
+
+# lab_client_container <host_id>: the name of the client container on that address.
+lab_client_container() {
+    local ip c
+    ip=$(lab_client_ip "$1")
+    for c in $(docker ps --filter name=dz-local-client- --format '{{.Names}}'); do
+        if [[ "$(docker inspect "$c" --format '{{(index .NetworkSettings.Networks "dz-local-cyoa").IPAddress}}')" == "${ip}" ]]; then
+            echo "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+device_ready() { manager device list | grep -E "\| $1 " | grep -q activated; }
+link_ready() { manager link list | grep -E '\| dz1:dz2 ' | grep -q activated; }
+bgp_up() { docker exec "$1" doublezero status | grep -q 'BGP Session Up'; }
+
+lab_guard_existing() {
+    local existing
+    existing=$(docker ps -a --filter name=dz-local- --format '{{.Names}}')
+    if [[ -n "${existing}" ]]; then
+        echo "A devnet already exists. Run dev/lab.sh down first. Found:" >&2
+        while read -r c; do echo "  $c"; done <<< "${existing}" >&2
+        exit 1
+    fi
+}
+
 cmd_up() {
     lab_require_prereqs
-    echo "not implemented" >&2
-    exit 1
+    lab_guard_existing
+
+    lab_step "Start the devnet: ledger, controller, manager, ip-verifier (the first run builds every image, about 25 minutes)"
+    run - "${dzctl}" start
+
+    lab_step "Add device dz1 (Amsterdam)"
+    run - "${dzctl}" add-device --code dz1 --exchange xams --location ams --cyoa-network-host-id 8 --additional-networks dz1:dz2
+    lab_wait 240 dz-local-device-dz1 device_ready dz1
+
+    lab_step "Add device dz2 (Los Angeles)"
+    run - "${dzctl}" add-device --code dz2 --exchange xlax --location lax --cyoa-network-host-id 16 --additional-networks dz1:dz2
+    lab_wait 240 dz-local-device-dz2 device_ready dz2
+
+    lab_step "Register the dz1:dz2 link onchain (the delay is configured, not measured)"
+    run dz-local-manager docker exec dz-local-manager doublezero link create wan \
+        --code dz1:dz2 --contributor co01 \
+        --side-a dz1 --side-a-interface Ethernet2 \
+        --side-z dz2 --side-z-interface Ethernet2 \
+        --bandwidth 10Gbps --mtu 9000 --delay-ms 40 --jitter-ms 3
+    lab_wait 120 dz-local-controller link_ready
+
+    lab_step "Create tenant lab"
+    run dz-local-manager docker exec dz-local-manager doublezero tenant create --code lab
+
+    lab_step "Add two hosts"
+    run - "${dzctl}" add-client --cyoa-network-host-id 100
+    run - "${dzctl}" add-client --cyoa-network-host-id 110
+
+    local a b a_ip b_ip
+    a=$(lab_client_container 100) || lab_fail "no client container on $(lab_client_ip 100)"
+    b=$(lab_client_container 110) || lab_fail "no client container on $(lab_client_ip 110)"
+    a_ip=$(lab_client_ip 100)
+    b_ip=$(lab_client_ip 110)
+
+    lab_step "Give each host an access pass in tenant lab"
+    run dz-local-manager docker exec dz-local-manager doublezero access-pass set \
+        --accesspass-type prepaid --tenant lab --client-ip "${a_ip}" --user-payer "${a#dz-local-client-}"
+    run dz-local-manager docker exec dz-local-manager doublezero access-pass set \
+        --accesspass-type prepaid --tenant lab --client-ip "${b_ip}" --user-payer "${b#dz-local-client-}"
+
+    lab_step "Connect host A to dz1 and host B to dz2"
+    run "$a" docker exec "$a" doublezero connect ibrl lab --device dz1
+    run "$b" docker exec "$b" doublezero connect ibrl lab --device dz2
+    lab_wait 120 "$a" bgp_up "$a"
+    lab_wait 120 "$b" bgp_up "$b"
+
+    echo
+    echo "lab is up"
+    echo "  host A ${a_ip}  ${a}  -> dz1"
+    echo "  host B ${b_ip}  ${b}  -> dz2"
+    echo "next: dev/lab.sh test"
 }
 
 cmd_test() {
@@ -91,9 +199,12 @@ cmd_down() {
     exit 1
 }
 
-case "${1:-}" in
-    up) cmd_up ;;
-    test) cmd_test ;;
-    down) cmd_down ;;
-    *) usage ;;
-esac
+# Run only when executed, so tests can source the functions.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    case "${1:-}" in
+        up) cmd_up ;;
+        test) cmd_test ;;
+        down) cmd_down ;;
+        *) usage ;;
+    esac
+fi

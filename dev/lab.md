@@ -29,7 +29,7 @@ docker import cEOS64-lab-4.33.1F.tar ceos64:4.33.1F
 export ARISTA_CEOS_IMAGE=ceos64:4.33.1F   # set it again in every new shell
 ```
 
-If `ARISTA_CEOS_IMAGE` is not set, or the image is missing, `dev/lab.sh up` exits with code 2 and prints the download steps. **Agents:** do not try to download cEOS. Stop, and tell the human: "The lab needs Arista cEOS 4.33.1F, which I can't download for you. Register at arista.com, download cEOS64-lab-4.33.1F.tar from Software Download (EOS > Active Releases > 4.33 > EOS-4.33.1F > cEOS-lab), run `docker import cEOS64-lab-4.33.1F.tar ceos64:4.33.1F`, and set `ARISTA_CEOS_IMAGE=ceos64:4.33.1F`."
+If `ARISTA_CEOS_IMAGE` is not set, or the image is missing, `dev/lab.sh up` exits with code 2 and prints the download steps. **Agents:** first check `docker images` for an imported cEOS (for example `ceos64:4.33.1F`), and if it is there, set `ARISTA_CEOS_IMAGE` to it. Never try to download cEOS. If no image is there, stop and tell the human: "The lab needs Arista cEOS 4.33.1F, which I can't download for you. Register at arista.com, download cEOS64-lab-4.33.1F.tar from Software Download (EOS > Active Releases > 4.33 > EOS-4.33.1F > cEOS-lab), run `docker import cEOS64-lab-4.33.1F.tar ceos64:4.33.1F`, and set `ARISTA_CEOS_IMAGE=ceos64:4.33.1F`."
 
 ## Run it
 
@@ -65,7 +65,7 @@ Exit codes: `0` pass, `1` a step or check failed, `2` a prerequisite is missing.
 
 ## What is emulated
 
-- **Duplicate packets.** cEOS sends some packets twice on the link between the devices: ping and TCP traffic, but not irtt's UDP probes. A ping between the hosts can come back up to four times (`DUP!`), with "Destination Host Unreachable" errors from the host's own kernel. Sometimes a duplicated handshake packet breaks an iperf3 connection before it starts. `test` retries iperf3 up to three times and prints each attempt. This happens on cEOS 4.33.1F and 4.35.7.2M, not because of DoubleZero.
+- **Duplicate packets.** cEOS sends some packets twice on the link between the devices: ping and TCP traffic, but not irtt's UDP probes. A ping between the hosts can come back up to four times (`DUP!`), with "Destination Host Unreachable" errors from the host's own kernel. Sometimes a duplicated handshake packet breaks an iperf3 connection before it starts. `test` retries iperf3 up to three times and prints each attempt. This happens on cEOS 4.33.1F and 4.35.7.2M, not because of DoubleZero. (The lab also runs on 4.35.7.2M, but 4.33.1F is the version CI uses.)
 - **Link delay.** The 40 ms delay is metadata on the ledger. The real round trip between the hosts is about 2 ms.
 - **Multicast.** cEOS runs the multicast control plane but drops multicast data. See `e2e/docs/CEOS_MULTICAST_LIMITATION.md`.
 - **Topology.** One link, so there is no choice of path and no failover.

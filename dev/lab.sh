@@ -138,7 +138,7 @@ cmd_up() {
     lab_require_prereqs
     lab_guard_existing
 
-    lab_step "Start the devnet: ledger, controller, manager, ip-verifier (the first run builds every image, about 25 minutes)"
+    lab_step "Start the devnet: ledger, controller, manager, ip-verifier (a first run builds every image, about 25 minutes)"
     run - "${dzctl}" start
 
     lab_step "Add device dz1 (Amsterdam)"

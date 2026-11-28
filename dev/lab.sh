@@ -78,7 +78,8 @@ lab_fail() {
 # run <container-for-logs|-> <cmd...>: echo the command, run it, fail the step if it fails.
 run() {
     local logs=$1; shift
-    echo "\$ $*"
+    local shown="$*"
+    echo "\$ ${shown//${script_dir}/dev}"
     "$@" || lab_fail "command failed: $*" "${logs#-}"
 }
 

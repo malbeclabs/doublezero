@@ -34,6 +34,9 @@ ARG DOCKERFILE_DIR
 COPY --from=builder /doublezero/bin/doublezero-agent /mnt/flash/.
 COPY --from=builder /doublezero/bin/doublezero-telemetry /mnt/flash/.
 
+# Let the kernel forward static GRE tunnels. Etba otherwise forwards a second copy.
+RUN printf '%s\n' 'ArfaStaticTunnelInterfaces=0' >> /mnt/flash/toggle_override
+
 # Copy the twamp reflector/sender binaries from the builder stage
 COPY --from=builder /doublezero/bin/twamp-reflector /usr/local/bin/.
 COPY --from=builder /doublezero/bin/twamp-sender /usr/local/bin/.

@@ -2150,3 +2150,321 @@ async fn test_set_accesspass_refills_depleted_user_payer() {
         "second SetAccessPass should refill the depleted user_payer back to the target"
     );
 }
+
+/// Creates a tenant administered by `administrator` and returns its PDA.
+async fn create_tenant_for(
+    banks_client: &mut BanksClient,
+    program_id: Pubkey,
+    globalstate_pubkey: Pubkey,
+    payer: &Keypair,
+    code: &str,
+    administrator: Pubkey,
+) -> Pubkey {
+    let (vrf_ids_pda, _, _) = get_resource_extension_pda(&program_id, ResourceType::VrfIds);
+    let (tenant_pubkey, _) = get_tenant_pda(&program_id, code);
+    let recent_blockhash = banks_client.get_latest_blockhash().await.unwrap();
+    execute_transaction(
+        banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::CreateTenant(TenantCreateArgs {
+            code: code.to_string(),
+            administrator,
+            token_account: None,
+            metro_routing: true,
+            route_liveness: false,
+        }),
+        vec![
+            AccountMeta::new(tenant_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+            AccountMeta::new(vrf_ids_pda, false),
+        ],
+        payer,
+    )
+    .await;
+    tenant_pubkey
+}
+
+/// Sends SetAccessPass for `(client_ip, user_payer)`. `tenants` is the optional
+/// `(tenant_remove, tenant_add)` pair.
+#[allow(clippy::too_many_arguments)]
+async fn try_set_accesspass(
+    banks_client: &mut BanksClient,
+    program_id: Pubkey,
+    globalstate_pubkey: Pubkey,
+    client_ip: Ipv4Addr,
+    user_payer: Pubkey,
+    last_access_epoch: u64,
+    tenants: Option<(Pubkey, Pubkey)>,
+    signer: &Keypair,
+) -> Result<(), BanksClientError> {
+    let (accesspass_pubkey, _) = get_accesspass_pda(&program_id, &client_ip, &user_payer);
+    let mut accounts = vec![
+        AccountMeta::new(accesspass_pubkey, false),
+        AccountMeta::new(globalstate_pubkey, false),
+        AccountMeta::new(user_payer, false),
+    ];
+    if let Some((tenant_remove, tenant_add)) = tenants {
+        accounts.push(AccountMeta::new(tenant_remove, false));
+        accounts.push(AccountMeta::new(tenant_add, false));
+    }
+    let recent_blockhash = banks_client.get_latest_blockhash().await.unwrap();
+    try_execute_transaction(
+        banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::SetAccessPass(SetAccessPassArgs {
+            accesspass_type: AccessPassType::Prepaid,
+            client_ip,
+            last_access_epoch,
+            allow_multiple_ip: false,
+            max_unicast_users: 1,
+            max_public_multicast_users: 1,
+            private_group_users: 0,
+        }),
+        accounts,
+        signer,
+    )
+    .await
+}
+
+async fn tenant_reference_count(banks_client: &mut BanksClient, tenant: Pubkey) -> u32 {
+    get_account_data(banks_client, tenant)
+        .await
+        .expect("Unable to get Tenant")
+        .get_tenant()
+        .unwrap()
+        .reference_count
+}
+
+async fn get_accesspass(
+    banks_client: &mut BanksClient,
+    program_id: Pubkey,
+    client_ip: Ipv4Addr,
+    user_payer: Pubkey,
+) -> AccessPass {
+    let (accesspass_pubkey, _) = get_accesspass_pda(&program_id, &client_ip, &user_payer);
+    get_account_data(banks_client, accesspass_pubkey)
+        .await
+        .expect("Unable to get AccessPass")
+        .get_accesspass()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn test_set_accesspass_tenant_admin_updates_only_its_own_passes() {
+    let (mut banks_client, payer, program_id, globalstate_pubkey, _globalconfig_pubkey) =
+        setup_program_with_globalconfig().await;
+
+    let admin_acme = Keypair::new();
+    let admin_hyper = Keypair::new();
+    for admin in [&admin_acme, &admin_hyper] {
+        transfer(&mut banks_client, &payer, &admin.pubkey(), 10_000_000_000).await;
+    }
+    let tenant_acme = create_tenant_for(
+        &mut banks_client,
+        program_id,
+        globalstate_pubkey,
+        &payer,
+        "acme-owner",
+        admin_acme.pubkey(),
+    )
+    .await;
+    let tenant_hyper = create_tenant_for(
+        &mut banks_client,
+        program_id,
+        globalstate_pubkey,
+        &payer,
+        "hyper-owner",
+        admin_hyper.pubkey(),
+    )
+    .await;
+
+    // A pass the foundation owns, with no tenant.
+    let foundation_ip = Ipv4Addr::new(100, 0, 0, 90);
+    let foundation_user_payer = Pubkey::new_unique();
+    try_set_accesspass(
+        &mut banks_client,
+        program_id,
+        globalstate_pubkey,
+        foundation_ip,
+        foundation_user_payer,
+        u64::MAX,
+        None,
+        &payer,
+    )
+    .await
+    .unwrap();
+
+    // A pass that admin_acme owns, scoped to tenant_acme.
+    let acme_ip = Ipv4Addr::new(100, 0, 0, 91);
+    let acme_user_payer = Pubkey::new_unique();
+    try_set_accesspass(
+        &mut banks_client,
+        program_id,
+        globalstate_pubkey,
+        acme_ip,
+        acme_user_payer,
+        u64::MAX,
+        Some((Pubkey::default(), tenant_acme)),
+        &admin_acme,
+    )
+    .await
+    .unwrap();
+
+    // admin_hyper updates passes it did not create, adding its own tenant. Both are refused.
+    for (client_ip, user_payer) in [
+        (foundation_ip, foundation_user_payer),
+        (acme_ip, acme_user_payer),
+    ] {
+        let res = try_set_accesspass(
+            &mut banks_client,
+            program_id,
+            globalstate_pubkey,
+            client_ip,
+            user_payer,
+            0,
+            Some((Pubkey::default(), tenant_hyper)),
+            &admin_hyper,
+        )
+        .await;
+        let error_string = format!(
+            "{:?}",
+            res.expect_err("must refuse a pass it did not create")
+        );
+        assert!(
+            error_string.contains("Custom(8)"),
+            "Expected NotAllowed error (Custom(8)), got: {}",
+            error_string
+        );
+
+        let accesspass = get_accesspass(&mut banks_client, program_id, client_ip, user_payer).await;
+        assert_eq!(accesspass.last_access_epoch, u64::MAX);
+        assert!(!accesspass.tenant_allowlist.contains(&tenant_hyper));
+    }
+    assert_eq!(
+        tenant_reference_count(&mut banks_client, tenant_hyper).await,
+        0
+    );
+
+    // The foundation keeps its authority over a pass a tenant administrator owns.
+    try_set_accesspass(
+        &mut banks_client,
+        program_id,
+        globalstate_pubkey,
+        acme_ip,
+        acme_user_payer,
+        0,
+        None,
+        &payer,
+    )
+    .await
+    .unwrap();
+    let accesspass = get_accesspass(&mut banks_client, program_id, acme_ip, acme_user_payer).await;
+    assert_eq!(accesspass.last_access_epoch, 0);
+}
+
+#[tokio::test]
+async fn test_set_accesspass_tenant_reference_count_tracks_allowlist_membership() {
+    let (mut banks_client, payer, program_id, globalstate_pubkey, _globalconfig_pubkey) =
+        setup_program_with_globalconfig().await;
+
+    let admin = Keypair::new();
+    transfer(&mut banks_client, &payer, &admin.pubkey(), 10_000_000_000).await;
+    let tenant_a = create_tenant_for(
+        &mut banks_client,
+        program_id,
+        globalstate_pubkey,
+        &payer,
+        "refcount-a",
+        admin.pubkey(),
+    )
+    .await;
+    let tenant_b = create_tenant_for(
+        &mut banks_client,
+        program_id,
+        globalstate_pubkey,
+        &payer,
+        "refcount-b",
+        admin.pubkey(),
+    )
+    .await;
+
+    // One pass in tenant_a and one in tenant_b.
+    let ip_a = Ipv4Addr::new(100, 0, 0, 92);
+    let user_payer_a = Pubkey::new_unique();
+    let ip_b = Ipv4Addr::new(100, 0, 0, 93);
+    let user_payer_b = Pubkey::new_unique();
+    for (ip, user_payer, tenant) in [
+        (ip_a, user_payer_a, tenant_a),
+        (ip_b, user_payer_b, tenant_b),
+    ] {
+        try_set_accesspass(
+            &mut banks_client,
+            program_id,
+            globalstate_pubkey,
+            ip,
+            user_payer,
+            10,
+            Some((Pubkey::default(), tenant)),
+            &admin,
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(tenant_reference_count(&mut banks_client, tenant_a).await, 1);
+    assert_eq!(tenant_reference_count(&mut banks_client, tenant_b).await, 1);
+
+    // Re-adding a tenant the pass already holds changes nothing.
+    for epoch in [20, 30] {
+        try_set_accesspass(
+            &mut banks_client,
+            program_id,
+            globalstate_pubkey,
+            ip_a,
+            user_payer_a,
+            epoch,
+            Some((Pubkey::default(), tenant_a)),
+            &admin,
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(tenant_reference_count(&mut banks_client, tenant_a).await, 1);
+
+    // Removing tenant_b from a pass that does not hold it leaves tenant_b's count alone.
+    for epoch in [40, 50] {
+        try_set_accesspass(
+            &mut banks_client,
+            program_id,
+            globalstate_pubkey,
+            ip_a,
+            user_payer_a,
+            epoch,
+            Some((tenant_b, tenant_a)),
+            &admin,
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(tenant_reference_count(&mut banks_client, tenant_a).await, 1);
+    assert_eq!(tenant_reference_count(&mut banks_client, tenant_b).await, 1);
+
+    // A real move from tenant_b to tenant_a releases tenant_b and counts tenant_a once more.
+    try_set_accesspass(
+        &mut banks_client,
+        program_id,
+        globalstate_pubkey,
+        ip_b,
+        user_payer_b,
+        60,
+        Some((tenant_b, tenant_a)),
+        &admin,
+    )
+    .await
+    .unwrap();
+    assert_eq!(tenant_reference_count(&mut banks_client, tenant_a).await, 2);
+    assert_eq!(tenant_reference_count(&mut banks_client, tenant_b).await, 0);
+    let accesspass = get_accesspass(&mut banks_client, program_id, ip_b, user_payer_b).await;
+    assert_eq!(accesspass.tenant_allowlist, vec![tenant_a]);
+}

@@ -193,8 +193,15 @@ pub fn process_set_access_pass(
         flags |= ALLOW_MULTIPLE_IP;
     }
 
+    // Whether this call actually takes the tenant off, or puts it on, the pass's
+    // tenant_allowlist. The tenant reference counts below move only when it does, so repeating
+    // a call, or naming a tenant the pass does not hold, cannot drift them.
+    let mut tenant_removed = false;
+    let mut tenant_added = false;
+
     // If account does not exist, create it
     if *accesspass_account.owner == solana_system_interface::program::ID {
+        tenant_added = tenant_add_pre.is_some();
         let accesspass = AccessPass {
             account_type: AccountType::AccessPass,
             bump_seed,
@@ -253,6 +260,16 @@ pub fn process_set_access_pass(
                 return Err(DoubleZeroError::NotAllowed.into());
             }
 
+            // A tenant administrator manages the passes it created, as the feed authority
+            // does above.
+            if !is_privileged && ap.owner != *payer_account.key {
+                msg!(
+                    "Tenant administrator {} can only update access passes they own",
+                    payer_account.key
+                );
+                return Err(DoubleZeroError::NotAllowed.into());
+            }
+
             ap
         } else {
             AccessPass {
@@ -299,15 +316,19 @@ pub fn process_set_access_pass(
         accesspass.max_public_multicast_users = value.max_public_multicast_users;
 
         if let Some(tenant_remove) = tenant_remove_account {
+            let before = accesspass.tenant_allowlist.len();
             accesspass
                 .tenant_allowlist
                 .retain(|&x| x != *tenant_remove.key);
+            tenant_removed = tenant_remove.key != &Pubkey::default()
+                && accesspass.tenant_allowlist.len() < before;
         }
         if let Some(tenant_add) = tenant_add_account {
             if tenant_add.key != &Pubkey::default()
                 && !accesspass.tenant_allowlist.contains(tenant_add.key)
             {
                 accesspass.tenant_allowlist.push(*tenant_add.key);
+                tenant_added = true;
             }
         }
 
@@ -343,8 +364,10 @@ pub fn process_set_access_pass(
                 return Err(DoubleZeroError::NotAllowed.into());
             }
 
-            tenant_remove.reference_count = tenant_remove.reference_count.saturating_sub(1);
-            try_acc_write(&tenant_remove, tenant_remove_acc, payer_account, accounts)?;
+            if tenant_removed {
+                tenant_remove.reference_count = tenant_remove.reference_count.saturating_sub(1);
+                try_acc_write(&tenant_remove, tenant_remove_acc, payer_account, accounts)?;
+            }
         }
     }
 
@@ -370,11 +393,13 @@ pub fn process_set_access_pass(
                 return Err(DoubleZeroError::Unauthorized.into());
             }
 
-            tenant_add.reference_count = tenant_add
-                .reference_count
-                .checked_add(1)
-                .ok_or(DoubleZeroError::InvalidIndex)?;
-            try_acc_write(&tenant_add, tenant_add_acc, payer_account, accounts)?;
+            if tenant_added {
+                tenant_add.reference_count = tenant_add
+                    .reference_count
+                    .checked_add(1)
+                    .ok_or(DoubleZeroError::InvalidIndex)?;
+                try_acc_write(&tenant_add, tenant_add_acc, payer_account, accounts)?;
+            }
         }
     }
 

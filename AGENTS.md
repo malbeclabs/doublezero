@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to coding agents (Claude Code, Codex, Cursor and others) when working with code in this repository. `CLAUDE.md` imports it, so edit this file, not `CLAUDE.md`.
 
 ## Project Overview
 
@@ -128,7 +128,7 @@ make generate-fixtures   # Regenerate .bin/.json fixtures from Rust
 
 ## Pull Requests
 
-- Use the `/pr-text` skill to generate PR descriptions, then use `gh pr create`
+- Use the `/pr-text` command (`.claude/commands/pr-text.md`) to generate PR descriptions, then use `gh pr create`
 - Do not include "Generated with Claude Code" or similar footers
 - PR title format: `component: short description` (same as commit messages)
 - A PR body has a `## Summary of Changes` section and a `## Testing Verification` section, both as bullets

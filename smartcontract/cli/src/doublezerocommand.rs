@@ -2,9 +2,11 @@ use doublezero_config::Environment;
 use doublezero_sdk::{
     commands::{
         accesspass::{
+            add_feed::AddAccessPassFeedCommand,
             close::CloseAccessPassCommand,
             get::{resolve_user_accesspass, GetAccessPassCommand, ResolveAccessPassCommand},
             list::ListAccessPassCommand,
+            remove_feed::RemoveAccessPassFeedCommand,
             set::SetAccessPassCommand,
             set_counts::SetAccessPassCountsCommand,
             set_feeds::SetAccessPassFeedsCommand,
@@ -343,6 +345,8 @@ pub trait CliCommand {
     fn set_accesspass_flags(&self, cmd: SetAccessPassFlagsCommand) -> eyre::Result<Signature>;
     fn set_accesspass_counts(&self, cmd: SetAccessPassCountsCommand) -> eyre::Result<Signature>;
     fn set_accesspass_feeds(&self, cmd: SetAccessPassFeedsCommand) -> eyre::Result<Signature>;
+    fn add_accesspass_feed(&self, cmd: AddAccessPassFeedCommand) -> eyre::Result<Signature>;
+    fn remove_accesspass_feed(&self, cmd: RemoveAccessPassFeedCommand) -> eyre::Result<Signature>;
     fn resolve_accesspass(
         &self,
         cmd: ResolveAccessPassCommand,
@@ -843,6 +847,12 @@ impl CliCommand for CliCommandImpl<'_> {
         cmd.execute(self.client)
     }
     fn set_accesspass_feeds(&self, cmd: SetAccessPassFeedsCommand) -> eyre::Result<Signature> {
+        cmd.execute(self.client)
+    }
+    fn add_accesspass_feed(&self, cmd: AddAccessPassFeedCommand) -> eyre::Result<Signature> {
+        cmd.execute(self.client)
+    }
+    fn remove_accesspass_feed(&self, cmd: RemoveAccessPassFeedCommand) -> eyre::Result<Signature> {
         cmd.execute(self.client)
     }
     fn resolve_accesspass(

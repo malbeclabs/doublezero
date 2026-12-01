@@ -14,9 +14,14 @@ use doublezero_serviceability::{
     },
     processors::{
         accesspass::{
-            check_status::CheckStatusAccessPassArgs, close::CloseAccessPassArgs,
-            set::SetAccessPassArgs, set_counts::SetAccessPassCountsArgs,
-            set_feeds::SetAccessPassFeedsArgs, set_flags::SetAccessPassFlagsArgs,
+            add_feed::AddAccessPassFeedArgs,
+            check_status::CheckStatusAccessPassArgs,
+            close::CloseAccessPassArgs,
+            remove_feed::RemoveAccessPassFeedArgs,
+            set::SetAccessPassArgs,
+            set_counts::SetAccessPassCountsArgs,
+            set_feeds::{FeedSeatConfig, SetAccessPassFeedsArgs},
+            set_flags::SetAccessPassFlagsArgs,
         },
         allowlist::{
             foundation::{add::AddFoundationAllowlistArgs, remove::RemoveFoundationAllowlistArgs},
@@ -889,6 +894,66 @@ async fn set_access_pass_feeds(env: &mut Env) -> Case {
     }
 }
 
+/// Puts a feed seat on another user's EdgeSeat pass.
+async fn add_access_pass_feed(env: &mut Env) -> Case {
+    let other_user = Pubkey::new_unique();
+    let pass = env
+        .access_pass(other_user, AccessPassType::EdgeSeat(vec![]))
+        .await;
+    Case {
+        ix: DoubleZeroInstruction::AddAccessPassFeed(AddAccessPassFeedArgs {
+            client_ip: IP,
+            user_payer: other_user,
+            seat: FeedSeatConfig {
+                max_users: 1,
+                max_future_users: 1,
+                anniversary_day: 1,
+                window_end: 4_000_000_000,
+                terminates_at: 4_100_000_000,
+            },
+        }),
+        // The refusal comes before the Feed account is read, so any key stands in for it.
+        accounts: env.signed(vec![
+            AccountMeta::new(pass, false),
+            env.gs_meta(),
+            AccountMeta::new_readonly(Pubkey::new_unique(), false),
+        ]),
+        watched: vec![pass],
+        refused: DoubleZeroError::NotAllowed,
+    }
+}
+
+/// Takes a feed seat off another user's EdgeSeat pass.
+async fn remove_access_pass_feed(env: &mut Env) -> Case {
+    let other_user = Pubkey::new_unique();
+    let pass = env
+        .access_pass(other_user, AccessPassType::EdgeSeat(vec![]))
+        .await;
+    let feed_key = Pubkey::new_unique();
+    env.rewrite_access_pass(pass, |pass| {
+        pass.accesspass_type = AccessPassType::EdgeSeat(vec![FeedSeat {
+            feed_key,
+            max_users: 1,
+            max_future_users: 1,
+            current_users: 0,
+            anniversary_day: 1,
+            window_end: 4_000_000_000,
+            terminates_at: 4_100_000_000,
+        }]);
+    })
+    .await;
+    Case {
+        ix: DoubleZeroInstruction::RemoveAccessPassFeed(RemoveAccessPassFeedArgs {
+            client_ip: IP,
+            user_payer: other_user,
+            feed_key,
+        }),
+        accounts: env.signed(vec![AccountMeta::new(pass, false), env.gs_meta()]),
+        watched: vec![pass],
+        refused: DoubleZeroError::NotAllowed,
+    }
+}
+
 // --- permissions -------------------------------------------------------------------------------
 
 /// The signer grants itself FOUNDATION.
@@ -1204,6 +1269,8 @@ cases! {
     set_access_pass_flags => Expect::OwnerAsserted,
     set_access_pass_counts => Expect::OwnerAsserted,
     set_access_pass_feeds => Expect::OwnerAsserted,
+    add_access_pass_feed => Expect::OwnerAsserted,
+    remove_access_pass_feed => Expect::OwnerAsserted,
     check_status_access_pass => Expect::OwnerAsserted,
     create_permission => Expect::OwnerAsserted,
     update_permission => Expect::OwnerAsserted,

@@ -2,15 +2,13 @@ use crate::{
     doublezerocommand::CliCommand,
     requirements::{CHECK_BALANCE, CHECK_ID_JSON},
 };
-use chrono::Utc;
 use clap::Args;
 use doublezero_cli_core::{validators::validate_pubkey, CliContext};
 use doublezero_sdk::{
     commands::{
         accesspass::{
-            get::GetAccessPassCommand,
+            get::GetAccessPassCommand, remove_feed::RemoveAccessPassFeedCommand,
             set::SetAccessPassCommand,
-            set_feeds::{FeedSeatProvision, SetAccessPassFeedsCommand},
         },
         feed::list::ListFeedCommand,
         multicastgroup::unsubscribe_feed::UnsubscribeFeedCommand,
@@ -86,19 +84,9 @@ impl RemoveFeedAccessPassCliCommand {
         let feeds = client.list_feed(ListFeedCommand {})?;
         let feed_pk = resolve_feed(&self.feed, seats, &feeds)?;
         let seated = seats.iter().any(|s| s.feed_key == feed_pk);
-        let now = Utc::now().timestamp();
-        let (dead, remaining): (Vec<&FeedSeat>, Vec<&FeedSeat>) = seats
-            .iter()
-            .filter(|s| s.feed_key != feed_pk)
-            .partition(|seat| ended_or_deleted_feed_reason(seat, &feeds, now).is_some());
-        let provisions: Vec<FeedSeatProvision> =
-            remaining.iter().map(|seat| kept_seat(seat, now)).collect();
-        let max_public_multicast_users = u16::try_from(
-            provisions
-                .iter()
-                .map(|s| u32::from(s.max_users))
-                .sum::<u32>(),
-        )?;
+        // The program removes only this seat and keeps the others as they are.
+        let remaining: Vec<&FeedSeat> = seats.iter().filter(|s| s.feed_key != feed_pk).collect();
+        let max_public_multicast_users = u16::try_from(seat_caps_without(seats, feed_pk))?;
         let cap_changes = max_public_multicast_users != accesspass.max_public_multicast_users;
 
         let tenant = tenant_for_cap_change(client, &accesspass, accesspass_pk, cap_changes)?;
@@ -132,15 +120,6 @@ impl RemoveFeedAccessPassCliCommand {
         } else {
             writeln!(out, "  The seat is already off the access pass")?;
         }
-        for seat in &dead {
-            let reason = ended_or_deleted_feed_reason(seat, &feeds, now)
-                .expect("the partition keeps only seats with a reason");
-            writeln!(
-                out,
-                "  Drop the seat for feed {} because it {reason}. {} user(s) still hold the seat",
-                seat.feed_key, seat.current_users
-            )?;
-        }
         for (user_pk, user) in &holders {
             if left_with_no_feed(user, feed_pk, &remaining) {
                 writeln!(out, "  Delete user {user_pk}")?;
@@ -173,16 +152,15 @@ impl RemoveFeedAccessPassCliCommand {
 
         // Drop the seat before reading the holders, so no user can subscribe to the feed after
         // the read.
-        if seated || !dead.is_empty() {
-            let signature = client.set_accesspass_feeds(SetAccessPassFeedsCommand {
+        if seated {
+            let signature = client.remove_accesspass_feed(RemoveAccessPassFeedCommand {
                 client_ip,
                 user_payer,
-                feeds: provisions,
+                feed_key: feed_pk,
             })?;
             writeln!(
                 out,
-                "Set {} remaining feed(s) on the access pass: {signature}",
-                remaining.len()
+                "Removed feed {feed_name} from the access pass: {signature}"
             )?;
         }
 
@@ -246,41 +224,6 @@ impl RemoveFeedAccessPassCliCommand {
     }
 }
 
-/// Returns why a seat cannot stay on the pass, or `None` when it can stay. `SetAccessPassFeeds`
-/// refuses the whole request when the request holds a seat that ended or names a deleted feed.
-pub(super) fn ended_or_deleted_feed_reason(
-    seat: &FeedSeat,
-    feeds: &HashMap<Pubkey, Feed>,
-    now: i64,
-) -> Option<String> {
-    if !feeds.contains_key(&seat.feed_key) {
-        return Some("names a feed that no longer exists".to_string());
-    }
-    if seat.terminates_at <= now {
-        let end = chrono::DateTime::from_timestamp(seat.terminates_at, 0)
-            .map_or(seat.terminates_at.to_string(), |end| end.to_rfc3339());
-        return Some(format!("ended at {end}"));
-    }
-    None
-}
-
-/// `add-feed` refuses when the pass holds such a seat. `remove-feed` drops it.
-pub(super) fn refuse_ended_or_deleted_feed(
-    accesspass_pk: Pubkey,
-    seat: &FeedSeat,
-    feeds: &HashMap<Pubkey, Feed>,
-    now: i64,
-) -> eyre::Result<()> {
-    if let Some(reason) = ended_or_deleted_feed_reason(seat, feeds, now) {
-        eyre::bail!(
-            "the seat for feed {} on access pass {accesspass_pk} {reason}. Remove it first with `doublezero access-pass remove-feed --feed {}`",
-            seat.feed_key,
-            seat.feed_key
-        );
-    }
-    Ok(())
-}
-
 /// The new cap must hold the users that stay. To lower the users on a pass, the operator uses the
 /// client portal, which asks the API and the oracle to remove them.
 pub(super) fn refuse_cap_below_public_users(
@@ -296,24 +239,15 @@ pub(super) fn refuse_cap_below_public_users(
     Ok(())
 }
 
-pub(super) fn kept_seat(seat: &FeedSeat, now: i64) -> FeedSeatProvision {
-    let past_window = seat.window_end <= now;
-    FeedSeatProvision {
-        feed_key: seat.feed_key,
-        max_users: if past_window {
-            seat.max_future_users
-        } else {
-            seat.max_users
-        },
-        max_future_users: seat.max_future_users,
-        anniversary_day: seat.anniversary_day,
-        window_end: if past_window {
-            seat.terminates_at
-        } else {
-            seat.window_end
-        },
-        terminates_at: seat.terminates_at,
-    }
+/// The sum of the caps of the seats on the pass other than `feed_pk`'s. The program enforces each
+/// seat's `max_users`, so the pass-wide multicast cap is that sum plus the cap of `feed_pk`'s seat,
+/// if any.
+pub(super) fn seat_caps_without(seats: &[FeedSeat], feed_pk: Pubkey) -> u32 {
+    seats
+        .iter()
+        .filter(|s| s.feed_key != feed_pk)
+        .map(|s| u32::from(s.max_users))
+        .sum()
 }
 
 /// The tenant that `SetAccessPass` re-adds when it changes the multicast user cap. The program
@@ -431,17 +365,6 @@ mod tests {
         }
     }
 
-    fn provision(seat: &FeedSeat) -> FeedSeatProvision {
-        FeedSeatProvision {
-            feed_key: seat.feed_key,
-            max_users: seat.max_users,
-            max_future_users: seat.max_future_users,
-            anniversary_day: seat.anniversary_day,
-            window_end: seat.window_end,
-            terminates_at: seat.terminates_at,
-        }
-    }
-
     fn feed(code: &str, name: &str) -> Feed {
         Feed {
             account_type: AccountType::Feed,
@@ -549,11 +472,11 @@ mod tests {
 
         let mut seq = mockall::Sequence::new();
         client
-            .expect_set_accesspass_feeds()
-            .with(predicate::eq(SetAccessPassFeedsCommand {
+            .expect_remove_accesspass_feed()
+            .with(predicate::eq(RemoveAccessPassFeedCommand {
                 client_ip: Ipv4Addr::UNSPECIFIED,
                 user_payer,
-                feeds: vec![provision(&lon_seat)],
+                feed_key: fra_pk,
             }))
             .times(1)
             .in_sequence(&mut seq)
@@ -655,7 +578,7 @@ mod tests {
             )]))
         });
         client
-            .expect_set_accesspass_feeds()
+            .expect_remove_accesspass_feed()
             .returning(|_| Ok(Signature::new_unique()));
         client.expect_unsubscribe_feed().never();
         client
@@ -701,7 +624,7 @@ mod tests {
             .expect_list_user()
             .returning(move |_| Ok(HashMap::from([(holder_pk, holder.clone())])));
         client
-            .expect_set_accesspass_feeds()
+            .expect_remove_accesspass_feed()
             .returning(|_| Ok(Signature::new_unique()));
         client
             .expect_delete_user()
@@ -796,7 +719,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cli_accesspass_remove_feed_drops_a_seat_that_ended_and_a_deleted_feed() {
+    fn test_cli_accesspass_remove_feed_removes_only_the_named_seat() {
         let mut client = create_test_client();
         let user_payer = Pubkey::new_unique();
         let accesspass_pk = Pubkey::new_unique();
@@ -816,6 +739,8 @@ mod tests {
             .expect_check_requirements()
             .with(predicate::eq(CHECK_ID_JSON | CHECK_BALANCE))
             .returning(|_| Ok(()));
+        // The LON seat has ended and the AMS feed is deleted. Neither blocks the FRA removal, and
+        // both stay on the pass.
         let pass = AccessPass {
             public_multicast_user_count: 0,
             ..edge_seat_pass(
@@ -836,28 +761,36 @@ mod tests {
             .expect_list_user()
             .times(2)
             .returning(|_| Ok(HashMap::new()));
+        let mut seq = mockall::Sequence::new();
         client
-            .expect_set_accesspass_feeds()
-            .with(predicate::eq(SetAccessPassFeedsCommand {
+            .expect_remove_accesspass_feed()
+            .with(predicate::eq(RemoveAccessPassFeedCommand {
                 client_ip: Ipv4Addr::UNSPECIFIED,
                 user_payer,
-                feeds: vec![],
+                feed_key: fra_pk,
             }))
             .times(1)
+            .in_sequence(&mut seq)
             .returning(|_| Ok(Signature::new_unique()));
         client
             .expect_set_accesspass()
+            .with(predicate::function(|cmd: &SetAccessPassCommand| {
+                cmd.max_public_multicast_users == 4
+            }))
             .times(1)
+            .in_sequence(&mut seq)
             .returning(|_| Ok(Signature::new_unique()));
 
         let output = run(&client, remove(user_payer, "Solana Shreds FRA", false)).unwrap();
 
-        assert!(output.contains(&format!(
-            "  Drop the seat for feed {lon_pk} because it ended at 2023-11-14T22:13:20+00:00. 2 user(s) still hold the seat\n"
-        )));
-        assert!(output.contains(&format!(
-            "  Drop the seat for feed {ams_pk} because it names a feed that no longer exists. 1 user(s) still hold the seat\n"
-        )));
+        assert!(
+            output.contains("  Drop the seat and keep 2 other feed(s)\n"),
+            "{output}"
+        );
+        assert!(
+            output.contains("Set max multicast users from 5 to 4"),
+            "{output}"
+        );
     }
 
     #[test]
@@ -888,7 +821,7 @@ mod tests {
             .expect_list_user()
             .times(1)
             .returning(|_| Ok(HashMap::new()));
-        client.expect_set_accesspass_feeds().never();
+        client.expect_remove_accesspass_feed().never();
         client.expect_set_accesspass().never();
 
         let err = run(&client, remove(user_payer, "Solana Shreds FRA", false)).unwrap_err();

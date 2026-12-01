@@ -193,8 +193,15 @@ pub fn process_set_access_pass(
         flags |= ALLOW_MULTIPLE_IP;
     }
 
+    // Whether this call actually takes the tenant off, or puts it on, the pass's
+    // tenant_allowlist. The tenant reference counts below move only when it does, so repeating
+    // a call, or naming a tenant the pass does not hold, cannot drift them.
+    let mut tenant_removed = false;
+    let tenant_added;
+
     // If account does not exist, create it
     if *accesspass_account.owner == solana_system_interface::program::ID {
+        tenant_added = tenant_add_pre.is_some();
         let accesspass = AccessPass {
             account_type: AccountType::AccessPass,
             bump_seed,
@@ -253,6 +260,25 @@ pub fn process_set_access_pass(
                 return Err(DoubleZeroError::NotAllowed.into());
             }
 
+            // A tenant administrator manages the passes it created, as the feed authority
+            // does above, and only while the pass still lists one of its tenants. The
+            // administrator checks below confirm that the payer administers the tenant it names.
+            if !is_privileged {
+                let names_listed_tenant = [tenant_remove_account, tenant_add_account]
+                    .into_iter()
+                    .flatten()
+                    .any(|acc| {
+                        acc.key != &Pubkey::default() && ap.tenant_allowlist.contains(acc.key)
+                    });
+                if ap.owner != *payer_account.key || !names_listed_tenant {
+                    msg!(
+                        "Tenant administrator {} can only update its own access passes that list its tenant",
+                        payer_account.key
+                    );
+                    return Err(DoubleZeroError::NotAllowed.into());
+                }
+            }
+
             ap
         } else {
             AccessPass {
@@ -298,6 +324,7 @@ pub fn process_set_access_pass(
         accesspass.max_unicast_users = value.max_unicast_users;
         accesspass.max_public_multicast_users = value.max_public_multicast_users;
 
+        let listed_before = accesspass.tenant_allowlist.clone();
         if let Some(tenant_remove) = tenant_remove_account {
             accesspass
                 .tenant_allowlist
@@ -310,6 +337,20 @@ pub fn process_set_access_pass(
                 accesspass.tenant_allowlist.push(*tenant_add.key);
             }
         }
+        // Compare membership before and after the call. When the call names the same tenant
+        // to remove and to add, as the CLI does to keep a pass's tenant, the tenant stays
+        // listed and neither count moves.
+        let listed_after = &accesspass.tenant_allowlist;
+        tenant_removed = tenant_remove_account.is_some_and(|acc| {
+            acc.key != &Pubkey::default()
+                && listed_before.contains(acc.key)
+                && !listed_after.contains(acc.key)
+        });
+        tenant_added = tenant_add_account.is_some_and(|acc| {
+            acc.key != &Pubkey::default()
+                && !listed_before.contains(acc.key)
+                && listed_after.contains(acc.key)
+        });
 
         // Write back updated Access Pass
         try_acc_write(&accesspass, accesspass_account, payer_account, accounts)?;
@@ -343,8 +384,10 @@ pub fn process_set_access_pass(
                 return Err(DoubleZeroError::NotAllowed.into());
             }
 
-            tenant_remove.reference_count = tenant_remove.reference_count.saturating_sub(1);
-            try_acc_write(&tenant_remove, tenant_remove_acc, payer_account, accounts)?;
+            if tenant_removed {
+                tenant_remove.reference_count = tenant_remove.reference_count.saturating_sub(1);
+                try_acc_write(&tenant_remove, tenant_remove_acc, payer_account, accounts)?;
+            }
         }
     }
 
@@ -370,11 +413,13 @@ pub fn process_set_access_pass(
                 return Err(DoubleZeroError::Unauthorized.into());
             }
 
-            tenant_add.reference_count = tenant_add
-                .reference_count
-                .checked_add(1)
-                .ok_or(DoubleZeroError::InvalidIndex)?;
-            try_acc_write(&tenant_add, tenant_add_acc, payer_account, accounts)?;
+            if tenant_added {
+                tenant_add.reference_count = tenant_add
+                    .reference_count
+                    .checked_add(1)
+                    .ok_or(DoubleZeroError::InvalidIndex)?;
+                try_acc_write(&tenant_add, tenant_add_acc, payer_account, accounts)?;
+            }
         }
     }
 

@@ -215,9 +215,7 @@ tx_bytes() { docker exec "$1" cat /sys/class/net/doublezero0/statistics/tx_bytes
 listening() { docker exec "$1" ss -ln | grep -q ":$2 "; }
 
 # irtt sends a UDP probe every 10 ms for 3 s and reports each one: round
-# trip, loss and duplicates. It is the reachability check. ping isn't used:
-# cEOS emits stray copies of some packets, and ping counts the kernel's
-# errors about them as failures.
+# trip, loss and duplicates. It is the reachability check.
 irtt_across() {
     local json sent recv
     json=$(docker exec "$1" irtt client -i 10ms -d 3s -Q -o - "$2") || return 1
@@ -227,23 +225,15 @@ irtt_across() {
     (( sent > 0 && recv == sent ))
 }
 
-# iperf3 sends a TCP stream for 5 s. cEOS duplicates some packets between
-# the devices, which now and then breaks a connection before it starts:
-# the copy of a handshake ACK makes host B's kernel reset the connection,
-# or host A's kernel raises "No route to host" for a stray copy. Real
-# devices don't do this, so retry: a failed attempt says nothing about the
-# DoubleZero path.
+# iperf3 sends a TCP stream for 5 s.
 iperf3_across() {
-    local json attempt
-    for attempt in 1 2 3; do
-        if json=$(docker exec "$1" iperf3 -c "$2" -t 5 -J 2>&1); then
-            jq -r '.end.sum_received | "     \(.bytes / 1e6 * 10 | round / 10) MB received in \(.seconds * 10 | round / 10) s, \(.bits_per_second / 1e6 * 10 | round / 10) Mbit/s"' <<< "${json}"
-            (( $(jq '.end.sum_received.bytes' <<< "${json}" | cut -d. -f1) > 1000000 ))
-            return
-        fi
-        echo "     attempt ${attempt}: $(jq -r '.error // "iperf3 failed"' <<< "${json}" 2> /dev/null || echo 'iperf3 failed'), retrying"
-    done
-    return 1
+    local json
+    if ! json=$(docker exec "$1" iperf3 -c "$2" -t 5 -J 2>&1); then
+        echo "     $(jq -r '.error // "iperf3 failed"' <<< "${json}" 2> /dev/null || echo 'iperf3 failed')"
+        return 1
+    fi
+    jq -r '.end.sum_received | "     \(.bytes / 1e6 * 10 | round / 10) MB received in \(.seconds * 10 | round / 10) s, \(.bits_per_second / 1e6 * 10 | round / 10) Mbit/s"' <<< "${json}"
+    (( $(jq '.end.sum_received.bytes' <<< "${json}" | cut -d. -f1) > 1000000 ))
 }
 
 images_local() {

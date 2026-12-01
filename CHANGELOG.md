@@ -21,8 +21,9 @@ All notable changes to this project will be documented in this file.
   - `doublezero connect multicast --access-pass` creates the multicast user of a feed join on that pass. This covers `--subscribe-feed`, and a bare `connect multicast` or `doublezero connect` whose IP-lookup pass carries feeds. Before, the new user recorded the 0.0.0.0 pass of the payer when one existed, and `SubscribeFeed` then refused the named pass, so the user held a device seat for nothing. The checks before such a join read the named pass. The command refuses a pass that is not the payer's pass at the client IP or at 0.0.0.0, or that carries no feeds. Other runs use the flag as before.
   - `doublezero keygen --import` also accepts a Solana keypair JSON array of 64 bytes, as `id.json` holds, besides a `DZ_` token. The hidden prompt reads one line, so pipe multi-line JSON through stdin.
 - Serviceability
-  - `SetAccessPass` lets a tenant administrator update only the access passes it created. The feed authority already follows this rule. An `ACCESS_PASS_ADMIN` still updates any pass.
-  - `SetAccessPass` changes a tenant's reference count only when the call adds the tenant to the pass or removes it. Before, a repeated call or a tenant that the pass did not hold also changed the count.
+  - `SetAccessPass` lets a tenant administrator update only the access passes it created and that still list one of its tenants. The feed authority already follows the first rule. An `ACCESS_PASS_ADMIN` still updates any pass.
+  - `SetAccessPass` changes a tenant's reference count only when the call adds the tenant to the pass or removes it. Before, a repeated call, a call that named the same tenant to remove and to add, or a tenant that the pass did not hold also changed the count.
+  - `UpdateTenant` takes an optional reference count, and `doublezero tenant update --reference-count` sets it. Only the foundation can set it, to correct a count that does not match the passes and users that list the tenant.
 - E2E/QA
   - The e2e shards pull Prometheus and InfluxDB from copies in GHCR with the job token, not anonymously from Docker Hub and ECR Public. An anonymous pull limit failed a shard on main, and `e2e-ok` with it. InfluxDB is now pinned by digest. Local runs still pull from upstream unless `DZ_PROMETHEUS_IMAGE` or `DZ_INFLUXDB_IMAGE` is set.
 

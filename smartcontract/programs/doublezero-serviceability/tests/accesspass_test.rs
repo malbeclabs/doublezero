@@ -1,4 +1,5 @@
 use doublezero_serviceability::{
+    error::DoubleZeroError,
     instructions::*,
     pda::*,
     processors::{
@@ -2328,15 +2329,8 @@ async fn test_set_accesspass_tenant_admin_updates_only_its_own_passes() {
             &admin_hyper,
         )
         .await;
-        let error_string = format!(
-            "{:?}",
-            res.expect_err("must refuse a pass it did not create")
-        );
-        assert!(
-            error_string.contains("Custom(8)"),
-            "Expected NotAllowed error (Custom(8)), got: {}",
-            error_string
-        );
+        let err = res.expect_err("must refuse a pass it did not create");
+        assert_custom_error(&err, DoubleZeroError::NotAllowed);
 
         let accesspass = get_accesspass(&mut banks_client, program_id, client_ip, user_payer).await;
         assert_eq!(accesspass.last_access_epoch, u64::MAX);
@@ -2362,6 +2356,47 @@ async fn test_set_accesspass_tenant_admin_updates_only_its_own_passes() {
     .unwrap();
     let accesspass = get_accesspass(&mut banks_client, program_id, acme_ip, acme_user_payer).await;
     assert_eq!(accesspass.last_access_epoch, 0);
+
+    // The foundation takes tenant_acme off the pass. admin_acme created the pass, but the pass
+    // no longer lists its tenant, so admin_acme can neither update it nor add tenant_acme back.
+    try_set_accesspass(
+        &mut banks_client,
+        program_id,
+        globalstate_pubkey,
+        acme_ip,
+        acme_user_payer,
+        0,
+        Some((tenant_acme, Pubkey::default())),
+        &payer,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        tenant_reference_count(&mut banks_client, tenant_acme).await,
+        0
+    );
+    for tenants in [(Pubkey::default(), tenant_acme), (tenant_acme, tenant_acme)] {
+        let res = try_set_accesspass(
+            &mut banks_client,
+            program_id,
+            globalstate_pubkey,
+            acme_ip,
+            acme_user_payer,
+            u64::MAX,
+            Some(tenants),
+            &admin_acme,
+        )
+        .await;
+        let err = res.expect_err("must refuse a pass that does not list its tenant");
+        assert_custom_error(&err, DoubleZeroError::NotAllowed);
+    }
+    let accesspass = get_accesspass(&mut banks_client, program_id, acme_ip, acme_user_payer).await;
+    assert_eq!(accesspass.last_access_epoch, 0);
+    assert!(accesspass.tenant_allowlist.is_empty());
+    assert_eq!(
+        tenant_reference_count(&mut banks_client, tenant_acme).await,
+        0
+    );
 }
 
 #[tokio::test]
@@ -2431,6 +2466,27 @@ async fn test_set_accesspass_tenant_reference_count_tracks_allowlist_membership(
         .unwrap();
     }
     assert_eq!(tenant_reference_count(&mut banks_client, tenant_a).await, 1);
+
+    // The CLI keeps a pass's tenant by naming it to remove and to add. The tenant stays
+    // listed, so its count stays the same.
+    for epoch in [32, 34] {
+        try_set_accesspass(
+            &mut banks_client,
+            program_id,
+            globalstate_pubkey,
+            ip_a,
+            user_payer_a,
+            epoch,
+            Some((tenant_a, tenant_a)),
+            &admin,
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(tenant_reference_count(&mut banks_client, tenant_a).await, 1);
+    let accesspass = get_accesspass(&mut banks_client, program_id, ip_a, user_payer_a).await;
+    assert_eq!(accesspass.tenant_allowlist, vec![tenant_a]);
+    assert_eq!(accesspass.last_access_epoch, 34);
 
     // Removing tenant_b from a pass that does not hold it leaves tenant_b's count alone.
     for epoch in [40, 50] {

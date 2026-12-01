@@ -14,6 +14,7 @@ pub struct UpdateTenantCommand {
     pub route_liveness: Option<bool>,
     pub billing: Option<TenantBillingConfig>,
     pub include_topologies: Option<Vec<Pubkey>>,
+    pub reference_count: Option<u32>,
 }
 
 impl UpdateTenantCommand {
@@ -29,6 +30,7 @@ impl UpdateTenantCommand {
                 route_liveness: self.route_liveness,
                 billing: self.billing,
                 include_topologies: self.include_topologies.clone(),
+                reference_count: self.reference_count,
             },
         ))
     }

@@ -40,6 +40,7 @@ use doublezero_serviceability::{
         accesspass::{AccessPass, AccessPassKind, AccessPassType, FeedSeat},
         device::DeviceType,
         interface::{InterfaceCYOA, InterfaceDIA, LoopbackType, RoutingMode},
+        multicastgroup::MulticastGroup,
         permission::permission_flags,
         user::{User, UserCYOA, UserType},
     },
@@ -1858,24 +1859,159 @@ async fn test_private_group_user_joining_another_private_group_does_not_count() 
 }
 
 #[tokio::test]
-async fn test_ibrl_user_on_a_private_group_counts_against_the_pass() {
+async fn test_ibrl_user_cannot_take_a_role_in_create_subscribe_user() {
     let mut fixture = setup([100, 0, 0, 57]).await;
     let private_group = fixture.groups[0];
+    let public_group = fixture.groups[1];
     make_group_private(&mut fixture, private_group).await;
     add_group_to_subscriber_allowlist(&mut fixture, private_group).await;
+    add_group_to_subscriber_allowlist(&mut fixture, public_group).await;
+    add_group_to_publisher_allowlist(&mut fixture, public_group).await;
 
-    create_subscribe_user(&mut fixture, UserType::IBRL, &[private_group], None).await;
+    // A subscriber role in a private or a public group, and a publisher role, are all refused.
+    for (groups, publisher, subscriber) in [
+        (vec![private_group], false, true),
+        (vec![public_group], false, true),
+        (vec![public_group], true, false),
+    ] {
+        let err = try_create_subscribe_user_with_roles(
+            &mut fixture,
+            UserType::IBRL,
+            &groups,
+            None,
+            publisher,
+            subscriber,
+        )
+        .await
+        .unwrap_err();
+        assert_custom_error(
+            &err,
+            custom_code(DoubleZeroError::MulticastRoleRequiresMulticastUser),
+        );
+    }
 
     let (ibrl_user, _) = get_user_pda(&fixture.program_id, &fixture.user_ip, UserType::IBRL);
+    assert!(get_account_data(&mut fixture.banks_client, ibrl_user)
+        .await
+        .is_none());
+    let pass = read_pass(&mut fixture).await;
+    assert_eq!(pass.unicast_user_count, 0);
+    assert_eq!(
+        read_group(&mut fixture, private_group)
+            .await
+            .subscriber_count,
+        0
+    );
+    assert_eq!(
+        read_group(&mut fixture, public_group)
+            .await
+            .subscriber_count,
+        0
+    );
+    assert_eq!(
+        read_group(&mut fixture, public_group).await.publisher_count,
+        0
+    );
+}
+
+#[tokio::test]
+async fn test_ibrl_user_cannot_take_a_role_through_the_roles_instruction() {
+    let mut fixture = setup([100, 0, 0, 71]).await;
+    let group = fixture.groups[0];
+    add_group_to_subscriber_allowlist(&mut fixture, group).await;
+    add_group_to_publisher_allowlist(&mut fixture, group).await;
+    let ip = fixture.user_ip;
+    create_ibrl_user(&mut fixture, ip).await;
+    let (ibrl_user, _) = get_user_pda(&fixture.program_id, &ip, UserType::IBRL);
+
+    for (publisher, subscriber) in [(false, true), (true, false)] {
+        let err = try_set_roles_for(&mut fixture, ibrl_user, group, publisher, subscriber)
+            .await
+            .unwrap_err();
+        assert_custom_error(
+            &err,
+            custom_code(DoubleZeroError::MulticastRoleRequiresMulticastUser),
+        );
+    }
+
+    // A call that adds no role still succeeds, so an IBRL user can always leave a group.
+    try_set_roles_for(&mut fixture, ibrl_user, group, false, false)
+        .await
+        .unwrap();
+
     let user = get_account_data(&mut fixture.banks_client, ibrl_user)
         .await
         .expect("user")
         .get_user()
         .unwrap();
-    assert!(user.holds_pass_seat);
-    let pass = read_pass(&mut fixture).await;
-    assert_eq!(pass.unicast_user_count, 1);
-    assert_eq!(pass.public_multicast_user_count, 0);
+    assert!(user.publishers.is_empty());
+    assert!(user.subscribers.is_empty());
+    let mgroup = read_group(&mut fixture, group).await;
+    assert_eq!(mgroup.subscriber_count, 0);
+    assert_eq!(mgroup.publisher_count, 0);
+}
+
+async fn read_group(fixture: &mut Fixture, group: Pubkey) -> MulticastGroup {
+    get_account_data(&mut fixture.banks_client, group)
+        .await
+        .expect("group")
+        .get_multicastgroup()
+        .unwrap()
+}
+
+async fn add_group_to_publisher_allowlist(fixture: &mut Fixture, group: Pubkey) {
+    let recent_blockhash = wait_for_new_blockhash(&mut fixture.banks_client).await;
+    execute_transaction(
+        &mut fixture.banks_client,
+        recent_blockhash,
+        fixture.program_id,
+        DoubleZeroInstruction::AddMulticastGroupPubAllowlist(
+            doublezero_serviceability::processors::multicastgroup::allowlist::publisher::add::AddMulticastGroupPubAllowlistArgs {
+                client_ip: fixture.user_ip,
+                user_payer: fixture.payer.pubkey(),
+            },
+        ),
+        vec![
+            AccountMeta::new(group, false),
+            AccountMeta::new(fixture.accesspass_pubkey, false),
+            AccountMeta::new(fixture.globalstate_pubkey, false),
+            AccountMeta::new(fixture.payer.pubkey(), false),
+        ],
+        &fixture.payer,
+    )
+    .await;
+}
+
+async fn try_set_roles_for(
+    fixture: &mut Fixture,
+    user: Pubkey,
+    group: Pubkey,
+    publisher: bool,
+    subscriber: bool,
+) -> Result<(), BanksClientError> {
+    let recent_blockhash = wait_for_new_blockhash(&mut fixture.banks_client).await;
+    let accounts = vec![
+        AccountMeta::new(group, false),
+        AccountMeta::new(fixture.accesspass_pubkey, false),
+        AccountMeta::new(user, false),
+        AccountMeta::new(fixture.globalstate_pubkey, false),
+        AccountMeta::new(fixture.multicast_publisher_block, false),
+    ];
+    let mut tx = create_transaction_with_extra_accounts(
+        fixture.program_id,
+        &DoubleZeroInstruction::UpdateMulticastGroupRoles(UpdateMulticastGroupRolesArgs {
+            client_ip: fixture.user_ip,
+            publisher,
+            subscriber,
+            use_onchain_allocation: true,
+            extra_group_count: 0,
+        }),
+        &accounts,
+        &fixture.payer,
+        &[],
+    );
+    tx.try_sign(&[&fixture.payer], recent_blockhash).unwrap();
+    fixture.banks_client.process_transaction(tx).await
 }
 
 #[tokio::test]
@@ -2164,7 +2300,15 @@ async fn test_ibrl_user_leaving_its_last_public_group_keeps_its_pass_seat() {
     let user_ip = fixture.user_ip;
     create_ibrl_user(&mut fixture, user_ip).await;
     (fixture.user_pubkey, _) = get_user_pda(&fixture.program_id, &user_ip, UserType::IBRL);
-    set_subscriber_role(&mut fixture, public_group, true).await;
+    // An IBRL user cannot join the group. A call that removes the role still succeeds and
+    // keeps the user's unicast seat.
+    let err = try_set_subscriber_role(&mut fixture, public_group, true, &[])
+        .await
+        .unwrap_err();
+    assert_custom_error(
+        &err,
+        custom_code(DoubleZeroError::MulticastRoleRequiresMulticastUser),
+    );
 
     set_subscriber_role(&mut fixture, public_group, false).await;
 

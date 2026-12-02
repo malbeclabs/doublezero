@@ -477,7 +477,8 @@ func (r *sendErrRecorder) SendTransactionWithOpts(ctx context.Context, tx *solan
 }
 
 // requireNotAllowed checks that a preflight rejection is NotAllowed (custom error 8) from the
-// only instruction in the transaction.
+// serviceability instruction. The executor sends it after the compute-unit limit and the heap
+// frame instructions, so it is instruction 2 of the transaction.
 func requireNotAllowed(t *testing.T, err error) {
 	t.Helper()
 	var rpcErr *jsonrpc.RPCError
@@ -491,7 +492,7 @@ func requireNotAllowed(t *testing.T, err error) {
 	}
 	require.NoError(t, json.Unmarshal(data, &sim), "unexpected RPC error data: %s", data)
 	require.Len(t, sim.Err.InstructionError, 2, "not an instruction error: %s", data)
-	require.JSONEq(t, `0`, string(sim.Err.InstructionError[0]))
+	require.JSONEq(t, `2`, string(sim.Err.InstructionError[0]))
 	require.JSONEq(t, `{"Custom": 8}`, string(sim.Err.InstructionError[1]))
 	require.True(t, slices.ContainsFunc(sim.Logs, func(l string) bool {
 		return strings.HasSuffix(l, "failed: custom program error: 0x8")

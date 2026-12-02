@@ -12,6 +12,9 @@ set -euo pipefail
 
 script_dir="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
 dzctl="${script_dir}/dzctl"
+# dzctl names its containers after DZ_DEPLOY_ID, and this script looks for
+# dz-local-*, so pin it in case the caller exported another deployment.
+export DZ_DEPLOY_ID=dz-local
 
 mem_floor_gib=${LAB_MEM_FLOOR_GIB:-8}
 current_step=""
@@ -237,8 +240,10 @@ iperf3_across() {
 }
 
 images_local() {
-    local bad
-    bad=$(docker ps --filter name=dz-local- --format '{{.Names}} {{.Image}}' | grep -v ' dz-local/' || true)
+    local running bad
+    running=$(docker ps --filter name=dz-local- --format '{{.Names}} {{.Image}}') || return 1
+    [[ -n "${running}" ]] || { echo "     no dz-local-* containers are running"; return 1; }
+    bad=$(grep -v ' dz-local/' <<< "${running}" || true)
     [[ -z "${bad}" ]] || { while read -r line; do echo "     ${line}"; done <<< "${bad}"; return 1; }
 }
 
@@ -294,17 +299,14 @@ cmd_test() {
 }
 
 cmd_down() {
-    local existing c
-    existing=$(docker ps -a --filter name=dz-local- --format '{{.Names}}')
-    if [[ -z "${existing}" ]]; then
-        echo "nothing to tear down"
-        return 0
-    fi
+    local c
     lab_step "Disconnect the hosts"
     for c in $(docker ps --filter name=dz-local-client- --format '{{.Names}}'); do
         echo "\$ docker exec $c doublezero disconnect"
         docker exec "$c" doublezero disconnect || echo "(disconnect failed, destroying anyway)"
     done
+    # Destroy even when no container is left: a failed up can leave the
+    # devnet network behind.
     lab_step "Destroy the devnet"
     run - "${dzctl}" destroy -y
     [[ -z "$(docker ps -a --filter name=dz-local- --format '{{.Names}}')" ]] \

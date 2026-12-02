@@ -16,7 +16,13 @@ use doublezero_serviceability::{
     pda::*,
     processors::{
         accesspass::{
-            close::CloseAccessPassArgs, set::SetAccessPassArgs, set_flags::SetAccessPassFlagsArgs,
+            add_feed::AddAccessPassFeedArgs,
+            close::CloseAccessPassArgs,
+            remove_feed::RemoveAccessPassFeedArgs,
+            set::SetAccessPassArgs,
+            set_feed_caps::SetAccessPassFeedCapsArgs,
+            set_feeds::{FeedSeatConfig, SetAccessPassFeedsArgs},
+            set_flags::SetAccessPassFlagsArgs,
         },
         allowlist::foundation::add::AddFoundationAllowlistArgs,
         globalstate::setfeatureflags::SetFeatureFlagsArgs,
@@ -503,4 +509,106 @@ async fn test_feed_authority_permission_does_not_limit_a_foundation_member() {
     .await
     .expect("a foundation member closes a pass it does not own");
     assert!(account_is_closed(&mut s.banks_client, pass).await);
+}
+
+/// The four instructions that change feed seats. A Prepaid pass carries no seats, so an
+/// instruction that gets past the ownership check stops at the EdgeSeat check instead.
+fn feed_seat_instructions(
+    pass: Pubkey,
+    gs: Pubkey,
+    client_ip: Ipv4Addr,
+    user_payer: Pubkey,
+) -> Vec<(DoubleZeroInstruction, Vec<AccountMeta>)> {
+    let seat = FeedSeatConfig {
+        max_users: 1,
+        max_future_users: 1,
+        anniversary_day: 1,
+        window_end: 4_000_000_000,
+        terminates_at: 4_100_000_000,
+    };
+    vec![
+        (
+            DoubleZeroInstruction::SetAccessPassFeeds(SetAccessPassFeedsArgs {
+                client_ip,
+                user_payer,
+                feeds: vec![],
+            }),
+            vec![
+                AccountMeta::new(pass, false),
+                AccountMeta::new_readonly(gs, false),
+            ],
+        ),
+        (
+            DoubleZeroInstruction::AddAccessPassFeed(AddAccessPassFeedArgs {
+                client_ip,
+                user_payer,
+                seat,
+            }),
+            vec![
+                AccountMeta::new(pass, false),
+                AccountMeta::new_readonly(gs, false),
+                AccountMeta::new_readonly(Pubkey::new_unique(), false),
+            ],
+        ),
+        (
+            DoubleZeroInstruction::RemoveAccessPassFeed(RemoveAccessPassFeedArgs {
+                client_ip,
+                user_payer,
+                feed_key: Pubkey::new_unique(),
+            }),
+            vec![
+                AccountMeta::new(pass, false),
+                AccountMeta::new_readonly(gs, false),
+            ],
+        ),
+        (
+            DoubleZeroInstruction::SetAccessPassFeedCaps(SetAccessPassFeedCapsArgs {
+                client_ip,
+                user_payer,
+                feed_key: Pubkey::new_unique(),
+                max_users: 1,
+                max_future_users: 1,
+            }),
+            vec![
+                AccountMeta::new(pass, false),
+                AccountMeta::new_readonly(gs, false),
+            ],
+        ),
+    ]
+}
+
+/// The feed authority changes the feed seats only of the passes it owns, as with the other pass
+/// instructions.
+#[tokio::test]
+async fn test_feed_authority_permission_changes_feed_seats_only_on_its_own_passes() {
+    let mut s = setup().await;
+
+    let foreign = feed_seat_instructions(
+        s.foreign_pass,
+        s.globalstate,
+        s.foreign_ip,
+        s.foreign_user_payer,
+    );
+    for (instruction, accounts) in foreign {
+        let err = s.as_oracle(instruction, accounts).await.unwrap_err();
+        assert_custom_error(&err, DoubleZeroError::NotAllowed);
+    }
+
+    let own = feed_seat_instructions(s.own_pass, s.globalstate, s.own_ip, s.own_user_payer);
+    for (instruction, accounts) in own {
+        let err = s.as_oracle(instruction, accounts).await.unwrap_err();
+        assert_custom_error(&err, DoubleZeroError::InvalidArgument);
+    }
+
+    // A foundation member is not limited to its own passes.
+    let foreign = feed_seat_instructions(
+        s.foreign_pass,
+        s.globalstate,
+        s.foreign_ip,
+        s.foreign_user_payer,
+    );
+    for (instruction, accounts) in foreign {
+        let err = s.as_foundation(instruction, accounts).await.unwrap_err();
+        assert_custom_error(&err, DoubleZeroError::InvalidArgument);
+    }
 }

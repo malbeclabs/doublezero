@@ -1,7 +1,8 @@
 use crate::processors::{
     accesspass::{
-        check_status::CheckStatusAccessPassArgs, close::CloseAccessPassArgs,
-        set::SetAccessPassArgs, set_counts::SetAccessPassCountsArgs,
+        add_feed::AddAccessPassFeedArgs, check_status::CheckStatusAccessPassArgs,
+        close::CloseAccessPassArgs, remove_feed::RemoveAccessPassFeedArgs, set::SetAccessPassArgs,
+        set_counts::SetAccessPassCountsArgs, set_feed_caps::SetAccessPassFeedCapsArgs,
         set_feeds::SetAccessPassFeedsArgs, set_flags::SetAccessPassFlagsArgs,
     },
     allowlist::{
@@ -296,6 +297,9 @@ pub enum DoubleZeroInstruction {
     DeleteEdgeSeatUser(UserDeleteArgs),        // variant 134
 
     SetAccessPassCounts(SetAccessPassCountsArgs), // variant 135
+    AddAccessPassFeed(AddAccessPassFeedArgs),     // variant 136
+    RemoveAccessPassFeed(RemoveAccessPassFeedArgs), // variant 137
+    SetAccessPassFeedCaps(SetAccessPassFeedCapsArgs), // variant 138
 }
 
 impl DoubleZeroInstruction {
@@ -474,6 +478,15 @@ impl DoubleZeroInstruction {
             135 => Ok(Self::SetAccessPassCounts(
                 SetAccessPassCountsArgs::try_from(rest).map_err(ProgramError::from)?,
             )),
+            136 => Ok(Self::AddAccessPassFeed(
+                AddAccessPassFeedArgs::try_from(rest).map_err(ProgramError::from)?,
+            )),
+            137 => Ok(Self::RemoveAccessPassFeed(
+                RemoveAccessPassFeedArgs::try_from(rest).map_err(ProgramError::from)?,
+            )),
+            138 => Ok(Self::SetAccessPassFeedCaps(
+                SetAccessPassFeedCapsArgs::try_from(rest).map_err(ProgramError::from)?,
+            )),
 
             _ => Err(ProgramError::InvalidInstructionData),
         }
@@ -645,6 +658,9 @@ impl DoubleZeroInstruction {
             Self::DeleteOthersUser(_) => "DeleteOthersUser".to_string(),       // variant 133
             Self::DeleteEdgeSeatUser(_) => "DeleteEdgeSeatUser".to_string(),   // variant 134
             Self::SetAccessPassCounts(_) => "SetAccessPassCounts".to_string(), // variant 135
+            Self::AddAccessPassFeed(_) => "AddAccessPassFeed".to_string(),     // variant 136
+            Self::RemoveAccessPassFeed(_) => "RemoveAccessPassFeed".to_string(), // variant 137
+            Self::SetAccessPassFeedCaps(_) => "SetAccessPassFeedCaps".to_string(), // variant 138
         }
     }
 
@@ -808,6 +824,9 @@ impl DoubleZeroInstruction {
             Self::DeleteOthersUser(args) => format!("{args:?}"),  // variant 133
             Self::DeleteEdgeSeatUser(args) => format!("{args:?}"), // variant 134
             Self::SetAccessPassCounts(args) => format!("{args:?}"), // variant 135
+            Self::AddAccessPassFeed(args) => format!("{args:?}"), // variant 136
+            Self::RemoveAccessPassFeed(args) => format!("{args:?}"), // variant 137
+            Self::SetAccessPassFeedCaps(args) => format!("{args:?}"), // variant 138
         }
     }
 }
@@ -1361,6 +1380,38 @@ mod tests {
                 private_multicast_user_count: 0,
             }),
             "SetAccessPassCounts",
+        );
+        test_instruction(
+            DoubleZeroInstruction::AddAccessPassFeed(AddAccessPassFeedArgs {
+                client_ip: [1, 2, 3, 4].into(),
+                user_payer: Pubkey::new_unique(),
+                seat: crate::processors::accesspass::set_feeds::FeedSeatConfig {
+                    max_users: 2,
+                    max_future_users: 3,
+                    anniversary_day: 15,
+                    window_end: 1_900_000_000,
+                    terminates_at: 1_900_000_000,
+                },
+            }),
+            "AddAccessPassFeed",
+        );
+        test_instruction(
+            DoubleZeroInstruction::RemoveAccessPassFeed(RemoveAccessPassFeedArgs {
+                client_ip: [1, 2, 3, 4].into(),
+                user_payer: Pubkey::new_unique(),
+                feed_key: Pubkey::new_unique(),
+            }),
+            "RemoveAccessPassFeed",
+        );
+        test_instruction(
+            DoubleZeroInstruction::SetAccessPassFeedCaps(SetAccessPassFeedCapsArgs {
+                client_ip: [1, 2, 3, 4].into(),
+                user_payer: Pubkey::new_unique(),
+                feed_key: Pubkey::new_unique(),
+                max_users: 3,
+                max_future_users: 5,
+            }),
+            "SetAccessPassFeedCaps",
         );
         test_instruction(
             DoubleZeroInstruction::CheckStatusAccessPass(CheckStatusAccessPassArgs {}),

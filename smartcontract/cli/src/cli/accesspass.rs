@@ -10,6 +10,7 @@ use crate::accesspass::{
     remove_feed::RemoveFeedAccessPassCliCommand,
     set::SetAccessPassCliCommand,
     set_counts::SetCountsAccessPassCliCommand,
+    set_feed_caps::SetFeedCapsAccessPassCliCommand,
     user_balances::UserBalancesAccessPassCliCommand,
 };
 use clap::{Args, Subcommand};
@@ -58,6 +59,9 @@ pub enum AccessPassCommands {
     /// Remove one feed from an EdgeSeat access pass and unsubscribe its users
     #[clap()]
     RemoveFeed(RemoveFeedAccessPassCliCommand),
+    /// Change how many users one feed admits on an EdgeSeat access pass, for testing only
+    #[clap()]
+    SetFeedCaps(SetFeedCapsAccessPassCliCommand),
     /// Overwrite the user counts of an access pass with the users you counted on it
     #[clap()]
     SetCounts(SetCountsAccessPassCliCommand),

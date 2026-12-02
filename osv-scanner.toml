@@ -17,26 +17,6 @@ ignoreUntil = 2027-01-17
 reason = "github.com/docker/docker: docker/docker comes in through testcontainers-go in the e2e harness only. The fix is the moby v2 module, which testcontainers has not moved to."
 
 [[IgnoredVulns]]
-id = "GHSA-w88c-9vg8-cmq8"
-ignoreUntil = 2027-01-17
-reason = "github.com/osrg/gobgp: doublezerod decodes BGP UPDATEs with gobgp v2.0.0+incompatible. Upgrade tracked in #4424."
-
-[[IgnoredVulns]]
-id = "GO-2025-3630"
-ignoreUntil = 2027-01-17
-reason = "github.com/osrg/gobgp: doublezerod decodes BGP UPDATEs with gobgp v2.0.0+incompatible. Upgrade tracked in #4424."
-
-[[IgnoredVulns]]
-id = "GO-2025-3632"
-ignoreUntil = 2027-01-17
-reason = "github.com/osrg/gobgp: doublezerod decodes BGP UPDATEs with gobgp v2.0.0+incompatible. Upgrade tracked in #4424."
-
-[[IgnoredVulns]]
-id = "GO-2025-3633"
-ignoreUntil = 2027-01-17
-reason = "github.com/osrg/gobgp: doublezerod decodes BGP UPDATEs with gobgp v2.0.0+incompatible. Upgrade tracked in #4424."
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2026-0340"
 ignoreUntil = 2027-01-17
 reason = "quinn-proto: quinn-proto in solana/ is held at 0.11.15 by solana-client 3.0 (its portable-atomic requirement blocks 0.11.17+). It moves when the Solana crates move."

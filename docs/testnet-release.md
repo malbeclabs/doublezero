@@ -6,7 +6,7 @@ everything that can be automated and pauses at two human gates: one before tags
 are pushed, and one around the Solana program deploy (which stays manual).
 
 Beyond the two gates, several jobs run in approval-protected environments, so a
-full release is roughly 6 approval interactions across the two repos: merge
+full release is 7 approval interactions across the two repos: merge
 both version PRs, approve gate 1 (**one** approval — it confirms the merges and
 authorizes pushing the 9 tags; the tag workflow carries no environment of its
 own, so it does not prompt again), approve infra's `testnet` environment three

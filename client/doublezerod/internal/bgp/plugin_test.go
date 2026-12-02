@@ -28,10 +28,12 @@ func nextHopAttr(t *testing.T, addr string) *gobgp.PathAttributeNextHop {
 }
 
 type mockUpdateWriter struct {
+	calls   int
 	updates []*gobgp.BGPUpdate
 }
 
 func (m *mockUpdateWriter) WriteUpdate(u []byte) error {
+	m.calls++
 	upd := &gobgp.BGPUpdate{}
 	if err := upd.DecodeFromBytes(u); err != nil {
 		return err
@@ -770,18 +772,64 @@ func TestClient_BGPPlugin_BuildUpdateRejectsInvalidAddresses(t *testing.T) {
 	p := &Plugin{}
 
 	tests := []struct {
-		name string
-		nlri NLRI
+		name    string
+		nlri    NLRI
+		wantErr string
 	}{
-		{"bad nexthop", NLRI{Prefix: "198.51.100.0", PrefixLength: 24, NextHop: "not-an-ip"}},
-		{"bad prefix", NLRI{Prefix: "not-an-ip", PrefixLength: 24, NextHop: "192.0.2.254"}},
-		{"ipv6 prefix", NLRI{Prefix: "2001:db8::", PrefixLength: 24, NextHop: "192.0.2.254"}},
+		{
+			"bad nexthop",
+			NLRI{Prefix: "198.51.100.0", PrefixLength: 24, NextHop: "not-an-ip"},
+			`invalid nexthop "not-an-ip": ParseAddr("not-an-ip"): unable to parse IP`,
+		},
+		{
+			"bad prefix",
+			NLRI{Prefix: "not-an-ip", PrefixLength: 24, NextHop: "192.0.2.254"},
+			`invalid prefix "not-an-ip": ParseAddr("not-an-ip"): unable to parse IP`,
+		},
+		{
+			"ipv6 prefix",
+			NLRI{Prefix: "2001:db8::", PrefixLength: 24, NextHop: "192.0.2.254"},
+			`prefix "2001:db8::" is not an IPv4 address`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			_, err := p.buildUpdate(tt.nlri)
-			require.Error(t, err)
+			require.EqualError(t, err, tt.wantErr)
 		})
+	}
+}
+
+func TestClient_BGPPlugin_OnEstablishedSkipsAnInvalidNLRI(t *testing.T) {
+	t.Parallel()
+
+	peerStatus := make(chan SessionEvent, 1)
+	writer := &mockUpdateWriter{}
+	valid := NLRI{Prefix: "10.0.0.0", PrefixLength: 24, NextHop: "192.0.2.254", AsPath: []uint32{64512}}
+	p := &Plugin{
+		AdvertisedNLRI: []NLRI{
+			{Prefix: "not-an-ip", PrefixLength: 24, NextHop: "192.0.2.254", AsPath: []uint32{64512}},
+			valid,
+		},
+		PeerStatusChan: peerStatus,
+	}
+
+	handler := p.OnEstablished(corebgp.PeerConfig{RemoteAddress: netip.MustParseAddr("192.0.2.2")}, writer)
+	require.NotNil(t, handler)
+
+	// Only the valid NLRI is sent. A write of the invalid one would count as a call.
+	require.Equal(t, 1, writer.calls)
+	raw, err := p.buildUpdate(valid)
+	require.NoError(t, err)
+	want := &gobgp.BGPUpdate{}
+	require.NoError(t, want.DecodeFromBytes(raw))
+	require.Equal(t, []*gobgp.BGPUpdate{want}, writer.updates)
+
+	select {
+	case ev := <-peerStatus:
+		require.Equal(t, SessionStatusUp, ev.Session.SessionStatus)
+	default:
+		require.Fail(t, "expected a SessionEvent on PeerStatusChan")
 	}
 }

@@ -48,8 +48,10 @@ use doublezero_serviceability::{
 use doublezero_serviceability_instruction as dzi;
 use solana_program_test::*;
 use solana_sdk::{
+    account::AccountSharedData,
     instruction::{AccountMeta, Instruction, InstructionError},
     pubkey::Pubkey,
+    rent::Rent,
     signature::{Keypair, Signer},
     transaction::{Transaction, TransactionError},
 };
@@ -84,8 +86,43 @@ struct Fixture {
 /// GlobalState/Config, Location, Exchange, Contributor, an Activated Device, five Activated
 /// MulticastGroups, and an EdgeSeat access pass with no feeds yet.
 async fn setup(client_ip: [u8; 4]) -> Fixture {
-    let (mut banks_client, payer, program_id, globalstate_pubkey, globalconfig_pubkey) =
+    let (banks_client, payer, program_id, globalstate_pubkey, globalconfig_pubkey) =
         setup_program_with_globalconfig().await;
+    setup_on(
+        banks_client,
+        payer,
+        program_id,
+        globalstate_pubkey,
+        globalconfig_pubkey,
+        client_ip,
+    )
+    .await
+}
+
+/// Same as `setup`, and also returns the test context, so a test can write an account directly.
+async fn setup_with_context(client_ip: [u8; 4]) -> (Fixture, ProgramTestContext) {
+    let (context, program_id, globalstate_pubkey, globalconfig_pubkey) =
+        setup_program_with_globalconfig_context().await;
+    let fixture = setup_on(
+        context.banks_client.clone(),
+        context.payer.insecure_clone(),
+        program_id,
+        globalstate_pubkey,
+        globalconfig_pubkey,
+        client_ip,
+    )
+    .await;
+    (fixture, context)
+}
+
+async fn setup_on(
+    mut banks_client: BanksClient,
+    payer: Keypair,
+    program_id: Pubkey,
+    globalstate_pubkey: Pubkey,
+    globalconfig_pubkey: Pubkey,
+    client_ip: [u8; 4],
+) -> Fixture {
     let recent_blockhash = banks_client.get_latest_blockhash().await.unwrap();
 
     let (user_tunnel_block, _, _) =
@@ -2315,6 +2352,59 @@ async fn test_ibrl_user_leaving_its_last_public_group_keeps_its_pass_seat() {
     let user = read_user(&mut fixture).await;
     assert!(user.subscribers.is_empty());
     assert!(user.holds_pass_seat);
+    let pass = read_pass(&mut fixture).await;
+    assert_eq!(pass.connection_count, 1);
+    assert_eq!(pass.unicast_user_count, 1);
+}
+
+// A user created before the IBRL refusal can still hold a group. Removing that role keeps working,
+// lowers the group's count and keeps the user's unicast seat.
+#[tokio::test]
+async fn test_ibrl_user_with_an_older_membership_can_leave_the_group() {
+    let (mut fixture, mut context) = setup_with_context([100, 0, 0, 72]).await;
+    let public_group = fixture.groups[0];
+    add_group_to_subscriber_allowlist(&mut fixture, public_group).await;
+    let user_ip = fixture.user_ip;
+    create_ibrl_user(&mut fixture, user_ip).await;
+    (fixture.user_pubkey, _) = get_user_pda(&fixture.program_id, &user_ip, UserType::IBRL);
+
+    // Write the membership that UpdateMulticastGroupRoles created before the refusal.
+    let mut account = context
+        .banks_client
+        .get_account(fixture.user_pubkey)
+        .await
+        .unwrap()
+        .expect("user");
+    let mut user = User::try_from(&account.data[..]).unwrap();
+    user.subscribers.push(public_group);
+    account.data = borsh::to_vec(&user).unwrap();
+    account.lamports = Rent::default().minimum_balance(account.data.len());
+    context.set_account(&fixture.user_pubkey, &AccountSharedData::from(account));
+    let mut account = context
+        .banks_client
+        .get_account(public_group)
+        .await
+        .unwrap()
+        .expect("group");
+    let mut group = MulticastGroup::try_from(&account.data[..]).unwrap();
+    group.subscriber_count += 1;
+    account.data = borsh::to_vec(&group).unwrap();
+    context.set_account(&public_group, &AccountSharedData::from(account));
+    let subscribers_before = read_group(&mut fixture, public_group)
+        .await
+        .subscriber_count;
+
+    set_subscriber_role(&mut fixture, public_group, false).await;
+
+    let user = read_user(&mut fixture).await;
+    assert!(user.subscribers.is_empty());
+    assert!(user.holds_pass_seat);
+    assert_eq!(
+        read_group(&mut fixture, public_group)
+            .await
+            .subscriber_count,
+        subscribers_before - 1
+    );
     let pass = read_pass(&mut fixture).await;
     assert_eq!(pass.connection_count, 1);
     assert_eq!(pass.unicast_user_count, 1);

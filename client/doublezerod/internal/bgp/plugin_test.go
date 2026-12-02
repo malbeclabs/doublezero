@@ -8,10 +8,24 @@ import (
 
 	"github.com/jwhited/corebgp"
 	"github.com/malbeclabs/doublezero/client/doublezerod/internal/routing"
-	gobgp "github.com/osrg/gobgp/pkg/packet/bgp"
+	gobgp "github.com/osrg/gobgp/v4/pkg/packet/bgp"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
+
+func prefixNLRI(t *testing.T, prefix string) gobgp.PathNLRI {
+	t.Helper()
+	p, err := gobgp.NewIPAddrPrefix(netip.MustParsePrefix(prefix))
+	require.NoError(t, err)
+	return gobgp.PathNLRI{NLRI: p}
+}
+
+func nextHopAttr(t *testing.T, addr string) *gobgp.PathAttributeNextHop {
+	t.Helper()
+	nh, err := gobgp.NewPathAttributeNextHop(netip.MustParseAddr(addr))
+	require.NoError(t, err)
+	return nh
+}
 
 type mockUpdateWriter struct {
 	updates []*gobgp.BGPUpdate
@@ -228,8 +242,8 @@ func TestClient_BGPPlugin_HandleUpdateWithdrawDeletesRouteWithPeerAsNextHop(t *t
 		RemoteAddress: netip.MustParseAddr("192.0.2.10"),
 	}
 
-	withdraw := gobgp.NewIPAddrPrefix(32, "10.10.10.10")
-	msg := gobgp.NewBGPUpdateMessage([]*gobgp.IPAddrPrefix{withdraw}, nil, nil)
+	withdraw := prefixNLRI(t, "10.10.10.10/32")
+	msg := gobgp.NewBGPUpdateMessage([]gobgp.PathNLRI{withdraw}, nil, nil)
 	body, err := msg.Body.Serialize()
 	require.NoError(t, err)
 
@@ -270,10 +284,10 @@ func TestClient_BGPPlugin_HandleUpdateInstallRouteFromNlriAndNextHop(t *testing.
 	}
 
 	nexthop := "192.0.2.254"
-	attrNH := gobgp.NewPathAttributeNextHop(nexthop)
-	nlri := gobgp.NewIPAddrPrefix(24, "203.0.113.0")
+	attrNH := nextHopAttr(t, nexthop)
+	nlri := prefixNLRI(t, "203.0.113.0/24")
 
-	msg := gobgp.NewBGPUpdateMessage(nil, []gobgp.PathAttributeInterface{attrNH}, []*gobgp.IPAddrPrefix{nlri})
+	msg := gobgp.NewBGPUpdateMessage(nil, []gobgp.PathAttributeInterface{attrNH}, []gobgp.PathNLRI{nlri})
 	body, err := msg.Body.Serialize()
 	require.NoError(t, err)
 
@@ -320,10 +334,10 @@ func TestClient_BGPPlugin_HandleUpdateNoInstallSkipsRouteChanges(t *testing.T) {
 	}
 
 	nexthop := "192.0.2.254"
-	attrNH := gobgp.NewPathAttributeNextHop(nexthop)
-	nlri := gobgp.NewIPAddrPrefix(24, "198.51.100.0")
+	attrNH := nextHopAttr(t, nexthop)
+	nlri := prefixNLRI(t, "198.51.100.0/24")
 
-	msg := gobgp.NewBGPUpdateMessage(nil, []gobgp.PathAttributeInterface{attrNH}, []*gobgp.IPAddrPrefix{nlri})
+	msg := gobgp.NewBGPUpdateMessage(nil, []gobgp.PathAttributeInterface{attrNH}, []gobgp.PathNLRI{nlri})
 	body, err := msg.Body.Serialize()
 	require.NoError(t, err)
 
@@ -352,8 +366,10 @@ func TestClient_BGPPlugin_BuildUpdateRoundTrip(t *testing.T) {
 	require.NoError(t, upd.DecodeFromBytes(body))
 
 	require.Len(t, upd.NLRI, 1)
-	require.Equal(t, nlri.Prefix, upd.NLRI[0].Prefix.String())
-	require.Equal(t, int(nlri.PrefixLength), int(upd.NLRI[0].Length))
+	gotPrefix, ok := upd.NLRI[0].NLRI.(*gobgp.IPAddrPrefix)
+	require.True(t, ok, "unexpected nlri type %T", upd.NLRI[0].NLRI)
+	require.Equal(t, nlri.Prefix, gotPrefix.Prefix.Addr().String())
+	require.Equal(t, int(nlri.PrefixLength), gotPrefix.Prefix.Bits())
 
 	var gotNextHop net.IP
 	var gotAsPath []uint32
@@ -361,7 +377,7 @@ func TestClient_BGPPlugin_BuildUpdateRoundTrip(t *testing.T) {
 	for _, attr := range upd.PathAttributes {
 		switch attr.GetType() {
 		case gobgp.BGP_ATTR_TYPE_NEXT_HOP:
-			gotNextHop = attr.(*gobgp.PathAttributeNextHop).Value
+			gotNextHop = attr.(*gobgp.PathAttributeNextHop).Value.AsSlice()
 		case gobgp.BGP_ATTR_TYPE_AS4_PATH, gobgp.BGP_ATTR_TYPE_AS_PATH:
 			asAttr := attr.(*gobgp.PathAttributeAsPath)
 			for _, pth := range asAttr.Value {
@@ -745,5 +761,27 @@ func TestPlugin_emitTimeoutStatus_RespectsEstablishedFlag(t *testing.T) {
 		t.Fatal("unexpected status event when session is established")
 	default:
 		// Expected: no event
+	}
+}
+
+func TestClient_BGPPlugin_BuildUpdateRejectsInvalidAddresses(t *testing.T) {
+	t.Parallel()
+
+	p := &Plugin{}
+
+	tests := []struct {
+		name string
+		nlri NLRI
+	}{
+		{"bad nexthop", NLRI{Prefix: "198.51.100.0", PrefixLength: 24, NextHop: "not-an-ip"}},
+		{"bad prefix", NLRI{Prefix: "not-an-ip", PrefixLength: 24, NextHop: "192.0.2.254"}},
+		{"ipv6 prefix", NLRI{Prefix: "2001:db8::", PrefixLength: 24, NextHop: "192.0.2.254"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := p.buildUpdate(tt.nlri)
+			require.Error(t, err)
+		})
 	}
 }

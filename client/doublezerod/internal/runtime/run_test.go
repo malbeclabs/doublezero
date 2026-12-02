@@ -43,7 +43,7 @@ import (
 	nl "github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
 
-	gobgp "github.com/osrg/gobgp/pkg/packet/bgp"
+	gobgp "github.com/osrg/gobgp/v4/pkg/packet/bgp"
 )
 
 type dummyPlugin struct{}
@@ -59,16 +59,24 @@ func (p *dummyPlugin) OnOpenMessage(peer corebgp.PeerConfig, routerID netip.Addr
 
 func (p *dummyPlugin) OnEstablished(peer corebgp.PeerConfig, writer corebgp.UpdateMessageWriter) corebgp.UpdateMessageHandler {
 	origin := gobgp.NewPathAttributeOrigin(0)
-	nexthop := gobgp.NewPathAttributeNextHop("169.254.0.0")
+	nexthop, err := gobgp.NewPathAttributeNextHop(netip.MustParseAddr("169.254.0.0"))
+	if err != nil {
+		log.Printf("error building nexthop: %v", err)
+	}
 	param := gobgp.NewAs4PathParam(2, []uint32{65001})
 	aspath := gobgp.NewPathAttributeAsPath([]gobgp.AsPathParamInterface{param})
+	var nlri []gobgp.PathNLRI
+	for _, prefix := range []string{"5.5.5.5/32", "4.4.4.4/32"} {
+		p, err := gobgp.NewIPAddrPrefix(netip.MustParsePrefix(prefix))
+		if err != nil {
+			log.Printf("error building nlri prefix: %v", err)
+		}
+		nlri = append(nlri, gobgp.PathNLRI{NLRI: p})
+	}
 	update := gobgp.NewBGPUpdateMessage(
-		[]*gobgp.IPAddrPrefix{},
+		[]gobgp.PathNLRI{},
 		[]gobgp.PathAttributeInterface{origin, nexthop, aspath},
-		[]*gobgp.IPAddrPrefix{
-			gobgp.NewIPAddrPrefix(32, "5.5.5.5"),
-			gobgp.NewIPAddrPrefix(32, "4.4.4.4"),
-		},
+		nlri,
 	)
 	buf, err := update.Body.Serialize()
 	if err != nil {

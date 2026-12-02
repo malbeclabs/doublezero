@@ -51,7 +51,7 @@ require (
 	github.com/openconfig/grpctunnel v0.2.0
 	github.com/openconfig/ygot v0.36.0
 	github.com/oschwald/geoip2-golang v1.13.0
-	github.com/osrg/gobgp v2.0.0+incompatible
+	github.com/osrg/gobgp/v4 v4.12.0
 	github.com/pressly/goose/v3 v3.29.0
 	github.com/prometheus-community/pro-bing v0.9.1
 	github.com/prometheus/client_golang v1.25.0
@@ -125,7 +125,6 @@ require (
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
-	github.com/go-test/deep v1.1.1 // indirect
 	github.com/golang/glog v1.2.5 // indirect
 	github.com/google/flatbuffers v25.12.19+incompatible // indirect
 	github.com/google/uuid v1.6.0 // indirect

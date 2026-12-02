@@ -2,6 +2,7 @@ package bgp
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -11,7 +12,7 @@ import (
 
 	"github.com/jwhited/corebgp"
 	"github.com/malbeclabs/doublezero/client/doublezerod/internal/routing"
-	gobgp "github.com/osrg/gobgp/pkg/packet/bgp"
+	gobgp "github.com/osrg/gobgp/v4/pkg/packet/bgp"
 	"golang.org/x/sys/unix"
 )
 
@@ -162,6 +163,7 @@ func (p *Plugin) OnEstablished(peer corebgp.PeerConfig, writer corebgp.UpdateMes
 		update, err := p.buildUpdate(nlri)
 		if err != nil {
 			slog.Error("bgp: error building update message", "error", err)
+			continue
 		}
 		// TODO: check if the generated update is malformed
 		if err := writer.WriteUpdate(update); err != nil {
@@ -253,13 +255,18 @@ func (p *Plugin) handleUpdate(peer corebgp.PeerConfig, u []byte) *corebgp.Notifi
 	}
 	var nexthop net.IP
 	slog.Info("bgp: processing update", "peer", peer.RemoteAddress, "withdrawals", len(update.WithdrawnRoutes), "nlri", len(update.NLRI))
-	for _, route := range update.WithdrawnRoutes {
-		slog.Info("bgp: got withdraw for prefix", "route", route.String(), "next_hop", peer.RemoteAddress.String())
+	for _, withdrawn := range update.WithdrawnRoutes {
+		prefix, ok := withdrawn.NLRI.(*gobgp.IPAddrPrefix)
+		if !ok {
+			slog.Error("bgp: unexpected withdrawn route type", "remote address", peer.RemoteAddress, "route", withdrawn.String())
+			continue
+		}
+		slog.Info("bgp: got withdraw for prefix", "route", prefix.String(), "next_hop", peer.RemoteAddress.String())
 		// Nexthop is not included on a withdraw so we need to use the peer address upstream when writing to netlink.
 		// If we don't include a nexthop/gw to netlink, and there are multiple routes, the kernel will remove
 		// the first it finds.
 
-		route := &routing.Route{Src: p.RouteSrc, Dst: &net.IPNet{IP: route.Prefix, Mask: net.CIDRMask(int(route.Length), 32)}, Table: p.RouteTable, NextHop: peer.RemoteAddress.AsSlice()}
+		route := &routing.Route{Src: p.RouteSrc, Dst: prefixToIPNet(prefix.Prefix), Table: p.RouteTable, NextHop: peer.RemoteAddress.AsSlice()}
 		slog.Info("routes: removing route from table", "table", p.RouteTable, "dz route", route.String())
 		err := p.RouteReaderWriter.RouteDelete(route)
 		if err != nil {
@@ -271,19 +278,25 @@ func (p *Plugin) handleUpdate(peer corebgp.PeerConfig, u []byte) *corebgp.Notifi
 		switch attr.GetType() {
 		case gobgp.BGP_ATTR_TYPE_NEXT_HOP:
 
-			nexthop = attr.(*gobgp.PathAttributeNextHop).Value
+			// AsSlice returns nil for the zero Addr, so a missing value still leaves nexthop nil.
+			nexthop = attr.(*gobgp.PathAttributeNextHop).Value.AsSlice()
 			if nexthop == nil {
 				slog.Info("bgp: no nexthop found in update message")
 			}
 		}
 	}
 
-	for _, prefix := range update.NLRI {
+	for _, n := range update.NLRI {
+		prefix, ok := n.NLRI.(*gobgp.IPAddrPrefix)
+		if !ok {
+			slog.Error("bgp: unexpected nlri type", "remote address", peer.RemoteAddress, "nlri", n.String())
+			continue
+		}
 		// If we get a prefix, we should write it to the kernel RIB
 		slog.Info("bgp: got nlri prefix", "prefix", prefix.String(), "nexthop", nexthop.String())
 		route := &routing.Route{
 			Src:      p.RouteSrc,
-			Dst:      &net.IPNet{IP: prefix.Prefix, Mask: net.CIDRMask(int(prefix.Length), 32)},
+			Dst:      prefixToIPNet(prefix.Prefix),
 			Table:    p.RouteTable,
 			NextHop:  nexthop,
 			Protocol: unix.RTPROT_BGP}
@@ -295,15 +308,40 @@ func (p *Plugin) handleUpdate(peer corebgp.PeerConfig, u []byte) *corebgp.Notifi
 	return nil
 }
 
+// prefixToIPNet converts an IPv4 prefix decoded by gobgp into the 4-byte
+// net.IPNet form that the routing package writes to netlink.
+func prefixToIPNet(prefix netip.Prefix) *net.IPNet {
+	return &net.IPNet{IP: prefix.Addr().AsSlice(), Mask: net.CIDRMask(prefix.Bits(), 32)}
+}
+
 func (p *Plugin) buildUpdate(nlri NLRI) ([]byte, error) {
+	nexthopAddr, err := netip.ParseAddr(nlri.NextHop)
+	if err != nil {
+		return nil, fmt.Errorf("invalid nexthop %q: %w", nlri.NextHop, err)
+	}
+	prefixAddr, err := netip.ParseAddr(nlri.Prefix)
+	if err != nil {
+		return nil, fmt.Errorf("invalid prefix %q: %w", nlri.Prefix, err)
+	}
+	prefixAddr = prefixAddr.Unmap()
+	if !prefixAddr.Is4() {
+		return nil, fmt.Errorf("prefix %q is not an IPv4 address", nlri.Prefix)
+	}
 	origin := gobgp.NewPathAttributeOrigin(0)
 	// med := gobgp.NewPathAttributeMultiExitDisc(0)
-	nexthop := gobgp.NewPathAttributeNextHop(nlri.NextHop)
+	nexthop, err := gobgp.NewPathAttributeNextHop(nexthopAddr.Unmap())
+	if err != nil {
+		return nil, err
+	}
 	param := gobgp.NewAs4PathParam(2, nlri.AsPath)
 	aspath := gobgp.NewPathAttributeAsPath([]gobgp.AsPathParamInterface{param})
+	prefix, err := gobgp.NewIPAddrPrefix(netip.PrefixFrom(prefixAddr, int(nlri.PrefixLength)))
+	if err != nil {
+		return nil, err
+	}
 	update := gobgp.NewBGPUpdateMessage(
-		[]*gobgp.IPAddrPrefix{},
+		[]gobgp.PathNLRI{},
 		[]gobgp.PathAttributeInterface{origin, nexthop, aspath},
-		[]*gobgp.IPAddrPrefix{gobgp.NewIPAddrPrefix(nlri.PrefixLength, nlri.Prefix)})
+		[]gobgp.PathNLRI{{NLRI: prefix}})
 	return update.Body.Serialize()
 }

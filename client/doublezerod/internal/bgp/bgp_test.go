@@ -18,7 +18,7 @@ import (
 	"github.com/malbeclabs/doublezero/client/doublezerod/internal/bgp"
 	"github.com/malbeclabs/doublezero/client/doublezerod/internal/liveness"
 	"github.com/malbeclabs/doublezero/client/doublezerod/internal/routing"
-	gobgp "github.com/osrg/gobgp/pkg/packet/bgp"
+	gobgp "github.com/osrg/gobgp/v4/pkg/packet/bgp"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -92,13 +92,24 @@ func (p *dummyPlugin) OnOpenMessage(peer corebgp.PeerConfig, routerID netip.Addr
 
 func (p *dummyPlugin) OnEstablished(peer corebgp.PeerConfig, writer corebgp.UpdateMessageWriter) corebgp.UpdateMessageHandler {
 	origin := gobgp.NewPathAttributeOrigin(0)
-	nexthop := gobgp.NewPathAttributeNextHop("2.2.2.2")
+	nexthop, err := gobgp.NewPathAttributeNextHop(netip.MustParseAddr("2.2.2.2"))
+	if err != nil {
+		log.Printf("error building nexthop: %v", err)
+	}
 	param := gobgp.NewAs4PathParam(2, []uint32{65001})
 	aspath := gobgp.NewPathAttributeAsPath([]gobgp.AsPathParamInterface{param})
+	withdrawn, err := gobgp.NewIPAddrPrefix(netip.MustParsePrefix("4.4.4.4/32"))
+	if err != nil {
+		log.Printf("error building withdrawn prefix: %v", err)
+	}
+	nlri, err := gobgp.NewIPAddrPrefix(netip.MustParsePrefix("3.3.3.3/32"))
+	if err != nil {
+		log.Printf("error building nlri prefix: %v", err)
+	}
 	update := gobgp.NewBGPUpdateMessage(
-		[]*gobgp.IPAddrPrefix{gobgp.NewIPAddrPrefix(32, "4.4.4.4")},
+		[]gobgp.PathNLRI{{NLRI: withdrawn}},
 		[]gobgp.PathAttributeInterface{origin, nexthop, aspath},
-		[]*gobgp.IPAddrPrefix{gobgp.NewIPAddrPrefix(32, "3.3.3.3")})
+		[]gobgp.PathNLRI{{NLRI: nlri}})
 	buf, err := update.Body.Serialize()
 	if err != nil {
 		log.Printf("error serializing: %v", err)

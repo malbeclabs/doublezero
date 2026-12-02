@@ -1491,6 +1491,7 @@ mod tests {
                 route_liveness: Some(false),
                 billing: None,
                 include_topologies: None,
+                reference_count: None,
             }),
             "UpdateTenant",
         );

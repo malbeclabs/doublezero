@@ -32,6 +32,10 @@ pub struct UpdateTenantCliCommand {
     /// Comma-separated topology names to assign to this tenant (foundation-only). Use "default" to clear.
     #[arg(long)]
     pub include_topologies: Option<String>,
+    /// Set the tenant's reference count (foundation-only). Use it only to correct a count
+    /// that does not match the access passes and users that list the tenant.
+    #[arg(long)]
+    pub reference_count: Option<u32>,
 }
 
 impl UpdateTenantCliCommand {
@@ -97,6 +101,7 @@ impl UpdateTenantCliCommand {
             route_liveness: self.route_liveness,
             billing,
             include_topologies,
+            reference_count: self.reference_count,
         })?;
 
         print_signature(out, &signature)
@@ -170,6 +175,7 @@ mod tests {
                 route_liveness: None,
                 billing: None,
                 include_topologies: None,
+                reference_count: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -184,6 +190,7 @@ mod tests {
                 route_liveness: None,
                 billing_rate: None,
                 include_topologies: None,
+                reference_count: None,
             }
             .execute(&ctx, &client, &mut output),
         );

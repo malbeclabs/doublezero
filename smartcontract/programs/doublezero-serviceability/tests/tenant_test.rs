@@ -94,6 +94,7 @@ async fn test_tenant() {
             route_liveness: Some(true),
             billing: None,
             include_topologies: None,
+            reference_count: None,
         }),
         vec![
             AccountMeta::new(tenant_pubkey, false),
@@ -136,6 +137,7 @@ async fn test_tenant() {
             route_liveness: None,
             billing: Some(billing_config),
             include_topologies: None,
+            reference_count: None,
         }),
         vec![
             AccountMeta::new(tenant_pubkey, false),
@@ -662,6 +664,7 @@ async fn test_tenant_include_topologies_foundation_can_set() {
             route_liveness: None,
             billing: None,
             include_topologies: Some(vec![topology_pubkey]),
+            reference_count: None,
         }),
         vec![
             AccountMeta::new(tenant_pubkey, false),
@@ -735,6 +738,7 @@ async fn test_tenant_include_topologies_non_foundation_rejected() {
             route_liveness: None,
             billing: None,
             include_topologies: Some(vec![Pubkey::new_unique()]),
+            reference_count: None,
         }),
         vec![
             AccountMeta::new(tenant_pubkey, false),
@@ -801,6 +805,7 @@ async fn test_tenant_include_topologies_reset_to_empty() {
             route_liveness: None,
             billing: None,
             include_topologies: Some(vec![topology_pubkey]),
+            reference_count: None,
         }),
         vec![
             AccountMeta::new(tenant_pubkey, false),
@@ -829,6 +834,7 @@ async fn test_tenant_include_topologies_reset_to_empty() {
             route_liveness: None,
             billing: None,
             include_topologies: Some(vec![]),
+            reference_count: None,
         }),
         vec![
             AccountMeta::new(tenant_pubkey, false),
@@ -923,4 +929,91 @@ async fn test_tenant_create_with_permission_account_allowed() {
     assert_eq!(tenant.code, tenant_code.to_string());
 
     println!("✅ CreateTenant with TENANT_ADMIN permission succeeded");
+}
+
+#[tokio::test]
+async fn test_tenant_reference_count_only_foundation_can_set() {
+    let (mut banks_client, payer, program_id, globalstate_pubkey, _globalconfig_pubkey) =
+        setup_program_with_globalconfig().await;
+
+    let recent_blockhash = banks_client.get_latest_blockhash().await.unwrap();
+    let (vrf_ids_pda, _, _) = get_resource_extension_pda(&program_id, ResourceType::VrfIds);
+
+    // The tenant administrator is not on the foundation allowlist.
+    let administrator = Keypair::new();
+    transfer(
+        &mut banks_client,
+        &payer,
+        &administrator.pubkey(),
+        10_000_000,
+    )
+    .await;
+
+    let tenant_code = "refcount-repair";
+    let (tenant_pubkey, _) = get_tenant_pda(&program_id, tenant_code);
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::CreateTenant(TenantCreateArgs {
+            code: tenant_code.to_string(),
+            administrator: administrator.pubkey(),
+            token_account: None,
+            metro_routing: false,
+            route_liveness: false,
+        }),
+        vec![
+            AccountMeta::new(tenant_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+            AccountMeta::new(vrf_ids_pda, false),
+        ],
+        &payer,
+    )
+    .await;
+
+    let set_count = |reference_count| {
+        DoubleZeroInstruction::UpdateTenant(TenantUpdateArgs {
+            reference_count: Some(reference_count),
+            ..Default::default()
+        })
+    };
+    let accounts = vec![
+        AccountMeta::new(tenant_pubkey, false),
+        AccountMeta::new_readonly(globalstate_pubkey, false),
+    ];
+
+    let recent_blockhash = banks_client.get_latest_blockhash().await.unwrap();
+    let result = execute_transaction_expect_failure(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        set_count(5),
+        accounts.clone(),
+        &administrator,
+    )
+    .await;
+    let err = result.expect_err("a tenant administrator must not set the count");
+    assert_custom_error(
+        &err,
+        doublezero_serviceability::error::DoubleZeroError::NotAllowed,
+    );
+
+    let recent_blockhash = banks_client.get_latest_blockhash().await.unwrap();
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        set_count(3),
+        accounts,
+        &payer,
+    )
+    .await;
+
+    let tenant = get_account_data(&mut banks_client, tenant_pubkey)
+        .await
+        .expect("Unable to get Account")
+        .get_tenant()
+        .unwrap();
+    assert_eq!(tenant.reference_count, 3);
+    assert_eq!(tenant.administrators, vec![administrator.pubkey()]);
 }

@@ -1186,13 +1186,13 @@ func runWriteWorkflows(
 				" --client-ip " + userClientIP + " --user-payer me", noCascade: true},
 		}},
 		// `user create` makes an IBRL user, and the program refuses a multicast role for it with
-		// MulticastRoleRequiresMulticastUser (0x8f). The step passes when the subscribe fails
+		// MulticastRoleRequiresMulticastUser (0x90). The step passes when the subscribe fails
 		// with that code.
 		{name: "multicast_subscribe", parallel: false, steps: []writeStep{
 			{name: "user_subscribe_refused", cmd: "out=$(" + cli + " user subscribe --user " +
 				fmt.Sprintf("$(doublezero user list 2>/dev/null | grep '%s' | awk '{print $1}')", userClientIP) +
 				" --group " + multicastCode + " --subscriber 2>&1); rc=$?; echo \"$out\"; " +
-				`[ "$rc" -ne 0 ] && echo "$out" | grep -q 'custom program error: 0x8f'`, noCascade: true},
+				`[ "$rc" -ne 0 ] && echo "$out" | grep -q 'custom program error: 0x90'`, noCascade: true},
 		}},
 		{name: "multicast_sub_remove", parallel: false, steps: []writeStep{
 			{name: "multicast_group_sub_allowlist_remove", cmd: cli + " multicast group allowlist subscriber remove --code " + multicastCode +

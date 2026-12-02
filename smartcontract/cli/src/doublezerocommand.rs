@@ -9,6 +9,7 @@ use doublezero_sdk::{
             remove_feed::RemoveAccessPassFeedCommand,
             set::SetAccessPassCommand,
             set_counts::SetAccessPassCountsCommand,
+            set_feed_caps::SetAccessPassFeedCapsCommand,
             set_feeds::SetAccessPassFeedsCommand,
             set_flags::SetAccessPassFlagsCommand,
         },
@@ -347,6 +348,10 @@ pub trait CliCommand {
     fn set_accesspass_feeds(&self, cmd: SetAccessPassFeedsCommand) -> eyre::Result<Signature>;
     fn add_accesspass_feed(&self, cmd: AddAccessPassFeedCommand) -> eyre::Result<Signature>;
     fn remove_accesspass_feed(&self, cmd: RemoveAccessPassFeedCommand) -> eyre::Result<Signature>;
+    fn set_accesspass_feed_caps(
+        &self,
+        cmd: SetAccessPassFeedCapsCommand,
+    ) -> eyre::Result<Signature>;
     fn resolve_accesspass(
         &self,
         cmd: ResolveAccessPassCommand,
@@ -853,6 +858,12 @@ impl CliCommand for CliCommandImpl<'_> {
         cmd.execute(self.client)
     }
     fn remove_accesspass_feed(&self, cmd: RemoveAccessPassFeedCommand) -> eyre::Result<Signature> {
+        cmd.execute(self.client)
+    }
+    fn set_accesspass_feed_caps(
+        &self,
+        cmd: SetAccessPassFeedCapsCommand,
+    ) -> eyre::Result<Signature> {
         cmd.execute(self.client)
     }
     fn resolve_accesspass(

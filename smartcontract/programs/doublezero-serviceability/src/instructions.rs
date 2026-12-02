@@ -2,8 +2,8 @@ use crate::processors::{
     accesspass::{
         add_feed::AddAccessPassFeedArgs, check_status::CheckStatusAccessPassArgs,
         close::CloseAccessPassArgs, remove_feed::RemoveAccessPassFeedArgs, set::SetAccessPassArgs,
-        set_counts::SetAccessPassCountsArgs, set_feeds::SetAccessPassFeedsArgs,
-        set_flags::SetAccessPassFlagsArgs,
+        set_counts::SetAccessPassCountsArgs, set_feed_caps::SetAccessPassFeedCapsArgs,
+        set_feeds::SetAccessPassFeedsArgs, set_flags::SetAccessPassFlagsArgs,
     },
     allowlist::{
         foundation::{add::AddFoundationAllowlistArgs, remove::RemoveFoundationAllowlistArgs},
@@ -299,6 +299,7 @@ pub enum DoubleZeroInstruction {
     SetAccessPassCounts(SetAccessPassCountsArgs), // variant 135
     AddAccessPassFeed(AddAccessPassFeedArgs),     // variant 136
     RemoveAccessPassFeed(RemoveAccessPassFeedArgs), // variant 137
+    SetAccessPassFeedCaps(SetAccessPassFeedCapsArgs), // variant 138
 }
 
 impl DoubleZeroInstruction {
@@ -483,6 +484,9 @@ impl DoubleZeroInstruction {
             137 => Ok(Self::RemoveAccessPassFeed(
                 RemoveAccessPassFeedArgs::try_from(rest).map_err(ProgramError::from)?,
             )),
+            138 => Ok(Self::SetAccessPassFeedCaps(
+                SetAccessPassFeedCapsArgs::try_from(rest).map_err(ProgramError::from)?,
+            )),
 
             _ => Err(ProgramError::InvalidInstructionData),
         }
@@ -656,6 +660,7 @@ impl DoubleZeroInstruction {
             Self::SetAccessPassCounts(_) => "SetAccessPassCounts".to_string(), // variant 135
             Self::AddAccessPassFeed(_) => "AddAccessPassFeed".to_string(),     // variant 136
             Self::RemoveAccessPassFeed(_) => "RemoveAccessPassFeed".to_string(), // variant 137
+            Self::SetAccessPassFeedCaps(_) => "SetAccessPassFeedCaps".to_string(), // variant 138
         }
     }
 
@@ -821,6 +826,7 @@ impl DoubleZeroInstruction {
             Self::SetAccessPassCounts(args) => format!("{args:?}"), // variant 135
             Self::AddAccessPassFeed(args) => format!("{args:?}"), // variant 136
             Self::RemoveAccessPassFeed(args) => format!("{args:?}"), // variant 137
+            Self::SetAccessPassFeedCaps(args) => format!("{args:?}"), // variant 138
         }
     }
 }
@@ -1396,6 +1402,16 @@ mod tests {
                 feed_key: Pubkey::new_unique(),
             }),
             "RemoveAccessPassFeed",
+        );
+        test_instruction(
+            DoubleZeroInstruction::SetAccessPassFeedCaps(SetAccessPassFeedCapsArgs {
+                client_ip: [1, 2, 3, 4].into(),
+                user_payer: Pubkey::new_unique(),
+                feed_key: Pubkey::new_unique(),
+                max_users: 3,
+                max_future_users: 5,
+            }),
+            "SetAccessPassFeedCaps",
         );
         test_instruction(
             DoubleZeroInstruction::CheckStatusAccessPass(CheckStatusAccessPassArgs {}),

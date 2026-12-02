@@ -1,5 +1,6 @@
-//! `AddAccessPassFeed` and `RemoveAccessPassFeed` change one feed seat on an EdgeSeat access pass
-//! and keep every other seat as it is.
+//! `AddAccessPassFeed`, `RemoveAccessPassFeed` and `SetAccessPassFeedCaps` change one feed seat on
+//! an EdgeSeat access pass, keep every other seat as it is, and set the multicast user cap of the
+//! pass to the sum of the seat caps.
 
 use doublezero_serviceability::{
     error::DoubleZeroError,
@@ -10,6 +11,7 @@ use doublezero_serviceability::{
             add_feed::AddAccessPassFeedArgs,
             remove_feed::RemoveAccessPassFeedArgs,
             set::SetAccessPassArgs,
+            set_feed_caps::SetAccessPassFeedCapsArgs,
             set_feeds::{FeedSeatConfig, MAX_ACCESS_PASS_FEEDS},
         },
         feed::create::FeedCreateArgs,
@@ -158,14 +160,47 @@ impl Setup {
         .await
     }
 
-    async fn seats(&mut self) -> Vec<FeedSeat> {
+    async fn set_caps(
+        &mut self,
+        feed_key: Pubkey,
+        max_users: u8,
+        max_future_users: u8,
+    ) -> Result<(), BanksClientError> {
+        let blockhash = self.ctx.banks_client.get_latest_blockhash().await.unwrap();
+        try_execute_transaction(
+            &mut self.ctx.banks_client,
+            blockhash,
+            self.program_id,
+            DoubleZeroInstruction::SetAccessPassFeedCaps(SetAccessPassFeedCapsArgs {
+                client_ip: self.client_ip,
+                user_payer: self.user_payer,
+                feed_key,
+                max_users,
+                max_future_users,
+            }),
+            vec![
+                AccountMeta::new(self.pass, false),
+                AccountMeta::new_readonly(self.globalstate, false),
+            ],
+            &self.payer,
+        )
+        .await
+    }
+
+    async fn read_pass(&mut self) -> AccessPass {
         get_account_data(&mut self.ctx.banks_client, self.pass)
             .await
             .expect("access pass")
             .get_accesspass()
             .unwrap()
-            .feed_seats()
-            .to_vec()
+    }
+
+    async fn seats(&mut self) -> Vec<FeedSeat> {
+        self.read_pass().await.feed_seats().to_vec()
+    }
+
+    async fn cap(&mut self) -> u16 {
+        self.read_pass().await.max_public_multicast_users
     }
 
     /// Writes `seats` onto the pass directly, for seats no instruction can write today: a seat
@@ -213,7 +248,7 @@ fn ended_seat(current_users: u8) -> FeedSeat {
 }
 
 #[tokio::test]
-async fn test_add_access_pass_feed_adds_and_changes_one_seat() {
+async fn test_add_access_pass_feed_adds_one_seat_and_sets_the_cap() {
     let mut s = setup().await;
     let lon = s.create_feed("lon").await;
     let fra = s.create_feed("fra").await;
@@ -221,10 +256,61 @@ async fn test_add_access_pass_feed_adds_and_changes_one_seat() {
     s.add(lon, 5).await.unwrap();
     s.add(fra, 3).await.unwrap();
     assert_eq!(s.seats().await, vec![seat(lon, 5), seat(fra, 3)]);
+    assert_eq!(s.cap().await, 8);
+}
 
-    // A second add of a seated feed changes that seat in place and leaves the other one alone.
-    s.add(lon, 7).await.unwrap();
-    assert_eq!(s.seats().await, vec![seat(lon, 7), seat(fra, 3)]);
+#[tokio::test]
+async fn test_add_access_pass_feed_refuses_a_feed_the_pass_holds() {
+    let mut s = setup().await;
+    let lon = s.create_feed("lon").await;
+    let sold = FeedSeat {
+        max_future_users: 5,
+        window_end: WINDOW_END,
+        ..seat(lon, 3)
+    };
+    s.seed_seats(vec![sold.clone()]).await;
+
+    // A second add would overwrite the caps and dates of the live seat, so it is refused.
+    let err = s.add(lon, 4).await.unwrap_err();
+    assert_custom_error(&err, DoubleZeroError::FeedAlreadyOnAccessPass);
+    assert_eq!(s.seats().await, vec![sold]);
+}
+
+#[tokio::test]
+async fn test_set_access_pass_feed_caps_keeps_the_dates_and_the_users() {
+    let mut s = setup().await;
+    let lon = s.create_feed("lon").await;
+    let fra = s.create_feed("fra").await;
+    let lon_seat = FeedSeat {
+        max_future_users: 5,
+        current_users: 2,
+        anniversary_day: 1,
+        window_end: WINDOW_END,
+        terminates_at: TERMINATES_AT,
+        ..seat(lon, 3)
+    };
+    s.seed_seats(vec![lon_seat.clone(), seat(fra, 2)]).await;
+
+    s.set_caps(lon, 4, 6).await.unwrap();
+    let changed = FeedSeat {
+        max_users: 4,
+        max_future_users: 6,
+        ..lon_seat
+    };
+    assert_eq!(s.seats().await, vec![changed.clone(), seat(fra, 2)]);
+    assert_eq!(s.cap().await, 6);
+
+    // The caps follow the rules of SetAccessPassFeeds, and a refused change writes nothing.
+    let err = s.set_caps(lon, 1, 6).await.unwrap_err();
+    assert_custom_error(&err, DoubleZeroError::FeedMaxUsersBelowCurrentUsers);
+    let err = s.set_caps(lon, 4, 3).await.unwrap_err();
+    assert_custom_error(&err, DoubleZeroError::FeedMaxFutureUsersBelowMaxUsers);
+    let err = s.set_caps(lon, 0, 6).await.unwrap_err();
+    assert_custom_error(&err, DoubleZeroError::FeedMaxUsersZero);
+    let err = s.set_caps(Pubkey::new_unique(), 4, 6).await.unwrap_err();
+    assert_custom_error(&err, DoubleZeroError::FeedNotOnAccessPass);
+    assert_eq!(s.seats().await, vec![changed, seat(fra, 2)]);
+    assert_eq!(s.cap().await, 6);
 }
 
 #[tokio::test]
@@ -262,6 +348,7 @@ async fn test_remove_access_pass_feed_removes_one_seat() {
     // The ended seat's feed has no account and its dates have passed. Neither blocks the removal.
     s.remove(ended.feed_key).await.unwrap();
     assert_eq!(s.seats().await, vec![seat(lon, 5)]);
+    assert_eq!(s.cap().await, 5);
 
     let err = s.remove(ended.feed_key).await.unwrap_err();
     assert_custom_error(&err, DoubleZeroError::FeedNotOnAccessPass);
@@ -291,6 +378,28 @@ async fn test_single_feed_instructions_require_access_pass_admin() {
             client_ip: s.client_ip,
             user_payer: s.user_payer,
             feed_key: lon,
+        }),
+        vec![
+            AccountMeta::new(s.pass, false),
+            AccountMeta::new_readonly(s.globalstate, false),
+        ],
+        &outsider,
+    )
+    .await
+    .unwrap_err();
+    assert_custom_error(&err, DoubleZeroError::NotAllowed);
+
+    let blockhash = s.ctx.banks_client.get_latest_blockhash().await.unwrap();
+    let err = try_execute_transaction(
+        &mut s.ctx.banks_client,
+        blockhash,
+        s.program_id,
+        DoubleZeroInstruction::SetAccessPassFeedCaps(SetAccessPassFeedCapsArgs {
+            client_ip: s.client_ip,
+            user_payer: s.user_payer,
+            feed_key: lon,
+            max_users: 9,
+            max_future_users: 9,
         }),
         vec![
             AccountMeta::new(s.pass, false),

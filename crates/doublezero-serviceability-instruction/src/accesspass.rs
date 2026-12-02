@@ -10,8 +10,8 @@ use doublezero_serviceability::{
     processors::accesspass::{
         add_feed::AddAccessPassFeedArgs, check_status::CheckStatusAccessPassArgs,
         close::CloseAccessPassArgs, remove_feed::RemoveAccessPassFeedArgs, set::SetAccessPassArgs,
-        set_counts::SetAccessPassCountsArgs, set_feeds::SetAccessPassFeedsArgs,
-        set_flags::SetAccessPassFlagsArgs,
+        set_counts::SetAccessPassCountsArgs, set_feed_caps::SetAccessPassFeedCapsArgs,
+        set_feeds::SetAccessPassFeedsArgs, set_flags::SetAccessPassFlagsArgs,
     },
     state::accesspass::AccessPassKind,
 };
@@ -242,6 +242,29 @@ pub fn remove_access_pass_feed(
     common::build_with_permission(
         program_id,
         DoubleZeroInstruction::RemoveAccessPassFeed(args),
+        vec![
+            AccountMeta::new(accesspass, false),
+            AccountMeta::new_readonly(globalstate, false),
+        ],
+        payer,
+    )
+}
+
+/// `SetAccessPassFeedCaps` (variant 138).
+/// Accounts: `[accesspass, globalstate(readonly)]`.
+///
+/// The seat is named by `args.feed_key`. The access-pass PDA is derived from `args.client_ip` and
+/// `args.user_payer`.
+pub fn set_access_pass_feed_caps(
+    program_id: &Pubkey,
+    payer: &Pubkey,
+    args: SetAccessPassFeedCapsArgs,
+) -> Instruction {
+    let (accesspass, _) = get_accesspass_pda(program_id, &args.client_ip, &args.user_payer);
+    let (globalstate, _) = get_globalstate_pda(program_id);
+    common::build_with_permission(
+        program_id,
+        DoubleZeroInstruction::SetAccessPassFeedCaps(args),
         vec![
             AccountMeta::new(accesspass, false),
             AccountMeta::new_readonly(globalstate, false),
@@ -497,6 +520,38 @@ mod tests {
             },
         );
         assert_eq!(ix.data[0], 137);
+        let (accesspass, _) = get_accesspass_pda(&pid, &client_ip, &user_payer);
+        let (globalstate, _) = get_globalstate_pda(&pid);
+        assert_eq!(
+            ix.accounts,
+            vec![
+                AccountMeta::new(accesspass, false),
+                AccountMeta::new_readonly(globalstate, false),
+                AccountMeta::new(payer, true),
+                AccountMeta::new(system_program::ID, false),
+                common::permission_meta(&pid, &payer),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_set_access_pass_feed_caps() {
+        let pid = Pubkey::new_unique();
+        let payer = Pubkey::new_unique();
+        let user_payer = Pubkey::new_unique();
+        let client_ip = Ipv4Addr::new(10, 0, 0, 1);
+        let ix = set_access_pass_feed_caps(
+            &pid,
+            &payer,
+            SetAccessPassFeedCapsArgs {
+                client_ip,
+                user_payer,
+                feed_key: Pubkey::new_unique(),
+                max_users: 3,
+                max_future_users: 5,
+            },
+        );
+        assert_eq!(ix.data[0], 138);
         let (accesspass, _) = get_accesspass_pda(&pid, &client_ip, &user_payer);
         let (globalstate, _) = get_globalstate_pda(&pid);
         assert_eq!(

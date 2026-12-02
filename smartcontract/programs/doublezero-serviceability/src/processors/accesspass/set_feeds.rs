@@ -240,37 +240,12 @@ pub(crate) fn build_feed_seat(
         .map(|s| s.current_users)
         .unwrap_or(0);
 
-    // A zero current cap admits no users, which is not a meaningful seat to provision.
-    if config.max_users == 0 {
-        msg!("max_users must be > 0 for feed {}", feed_key);
-        return Err(DoubleZeroError::FeedMaxUsersZero.into());
-    }
-
-    // A re-provision must not set the current cap below the live count carried over from the
-    // prior seat, or the seat would start over its cap.
-    if config.max_users < current_users {
-        msg!(
-            "max_users {} below current_users {} for feed {}",
-            config.max_users,
-            current_users,
-            feed_key
-        );
-        return Err(DoubleZeroError::FeedMaxUsersBelowCurrentUsers.into());
-    }
-
-    // For now the future cap may only grow (or hold) relative to the current cap. Shrinking it
-    // would force a decision about which live users to drop when the cap flips at window_end,
-    // which is unspecified; requiring max_future_users >= max_users keeps the flip a no-op for
-    // existing users. (Stricter than #1907; revisit if attrition-based reduction is wanted.)
-    if config.max_future_users < config.max_users {
-        msg!(
-            "max_future_users {} below max_users {} for feed {}",
-            config.max_future_users,
-            config.max_users,
-            feed_key
-        );
-        return Err(DoubleZeroError::FeedMaxFutureUsersBelowMaxUsers.into());
-    }
+    check_seat_caps(
+        &feed_key,
+        config.max_users,
+        config.max_future_users,
+        current_users,
+    )?;
 
     // anniversary_day is a calendar day-of-month; the granter clamps to the shortest month.
     if !(1..=31).contains(&config.anniversary_day) {
@@ -306,4 +281,53 @@ pub(crate) fn build_feed_seat(
         window_end: config.window_end,
         terminates_at: config.terminates_at,
     })
+}
+
+/// Checks the caps of one seat. The current cap must admit at least one user and hold the live
+/// count, and the future cap may not be below the current cap.
+pub(crate) fn check_seat_caps(
+    feed_key: &Pubkey,
+    max_users: u8,
+    max_future_users: u8,
+    current_users: u8,
+) -> ProgramResult {
+    // A zero current cap admits no users, which is not a meaningful seat to provision.
+    if max_users == 0 {
+        msg!("max_users must be > 0 for feed {}", feed_key);
+        return Err(DoubleZeroError::FeedMaxUsersZero.into());
+    }
+
+    // A re-provision must not set the current cap below the live count carried over from the
+    // prior seat, or the seat would start over its cap.
+    if max_users < current_users {
+        msg!(
+            "max_users {} below current_users {} for feed {}",
+            max_users,
+            current_users,
+            feed_key
+        );
+        return Err(DoubleZeroError::FeedMaxUsersBelowCurrentUsers.into());
+    }
+
+    // For now the future cap may only grow (or hold) relative to the current cap. Shrinking it
+    // would force a decision about which live users to drop when the cap flips at window_end,
+    // which is unspecified; requiring max_future_users >= max_users keeps the flip a no-op for
+    // existing users. (Stricter than #1907; revisit if attrition-based reduction is wanted.)
+    if max_future_users < max_users {
+        msg!(
+            "max_future_users {} below max_users {} for feed {}",
+            max_future_users,
+            max_users,
+            feed_key
+        );
+        return Err(DoubleZeroError::FeedMaxFutureUsersBelowMaxUsers.into());
+    }
+
+    Ok(())
+}
+
+/// The multicast user cap of an EdgeSeat pass: the sum of the current caps of its seats. A pass
+/// holds at most `MAX_ACCESS_PASS_FEEDS` seats of at most 255 users each, so the sum fits a u16.
+pub(crate) fn seat_cap_total(seats: &[FeedSeat]) -> u16 {
+    seats.iter().map(|s| u16::from(s.max_users)).sum()
 }

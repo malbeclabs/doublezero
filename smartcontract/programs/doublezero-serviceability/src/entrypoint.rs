@@ -6,6 +6,7 @@ use crate::{
             add_feed::process_add_access_pass_feed, check_status::process_check_status_access_pass,
             close::process_close_access_pass, remove_feed::process_remove_access_pass_feed,
             set::process_set_access_pass, set_counts::process_set_access_pass_counts,
+            set_feed_caps::process_set_access_pass_feed_caps,
             set_feeds::process_set_access_pass_feeds, set_flags::process_set_access_pass_flags,
         },
         allowlist::{
@@ -501,6 +502,9 @@ pub fn process_instruction(
         }
         DoubleZeroInstruction::RemoveAccessPassFeed(value) => {
             process_remove_access_pass_feed(program_id, accounts, &value)?
+        }
+        DoubleZeroInstruction::SetAccessPassFeedCaps(value) => {
+            process_set_access_pass_feed_caps(program_id, accounts, &value)?
         }
         DoubleZeroInstruction::SubscribeFeed(value) => {
             process_subscribe_feed(program_id, accounts, &value)?

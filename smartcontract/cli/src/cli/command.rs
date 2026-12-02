@@ -285,6 +285,10 @@ impl ServiceabilityCommand {
                     args.execute(ctx, client, out, &mut std::io::stdin().lock())
                         .await
                 }
+                AccessPassCommands::SetFeedCaps(args) => {
+                    args.execute(ctx, client, out, &mut std::io::stdin().lock())
+                        .await
+                }
                 AccessPassCommands::SetCounts(args) => args.execute(ctx, client, out).await,
             },
             Self::User(cmd) => match cmd.command {

@@ -13,6 +13,7 @@ use doublezero_serviceability::{
     },
     processors::{
         accesspass::{
+            remove_feed::RemoveAccessPassFeedArgs,
             set::SetAccessPassArgs,
             set_feeds::{FeedSeatConfig, SetAccessPassFeedsArgs},
         },
@@ -1093,6 +1094,91 @@ async fn test_leave_succeeds_after_the_pass_drops_a_held_feed() {
     // The stale feed's group stays subscribed until reconciled (or feed2 is named as a target).
     assert_eq!(user.subscribers, vec![groups[1]]);
     assert_eq!(seat_users(&read_pass(&mut fixture).await, &feed1), 0);
+}
+
+// RemoveAccessPassFeed takes a seat off the pass while users still hold it. The holders keep the
+// feed and their place in the pass's count until UnsubscribeFeed prunes the feed from them.
+#[tokio::test]
+async fn test_remove_access_pass_feed_keeps_holders_until_they_leave() {
+    let mut fixture = setup([100, 0, 0, 43]).await;
+    let (exchange, groups) = (fixture.exchange_pubkey, fixture.groups.clone());
+    let feed1 = create_feed(&mut fixture, "feed1", exchange, vec![groups[0]]).await;
+    let feed2 = create_feed(&mut fixture, "feed2", exchange, vec![groups[1]]).await;
+    set_accesspass_feeds(&mut fixture, vec![seat(feed1, 2), seat(feed2, 1)]).await;
+
+    // The first user holds feed1 and feed2. The second user holds feed1 only.
+    create_user_on(&mut fixture, feed1, groups[0]).await;
+    join(&mut fixture, &[feed2], &[groups[1]]).await.unwrap();
+    let second_ip: Ipv4Addr = [100, 0, 0, 61].into();
+    let (second_user, _) = get_user_pda(&fixture.program_id, &second_ip, UserType::Multicast);
+    create_user_at(&mut fixture, second_ip, feed1, groups[0]).await;
+    let before = read_pass(&mut fixture).await;
+    assert_eq!(seat_users(&before, &feed1), 2);
+    assert_eq!(before.public_multicast_user_count, 2);
+
+    let recent_blockhash = wait_for_new_blockhash(&mut fixture.banks_client).await;
+    let mut tx = create_transaction(
+        fixture.program_id,
+        &DoubleZeroInstruction::RemoveAccessPassFeed(RemoveAccessPassFeedArgs {
+            client_ip: Ipv4Addr::UNSPECIFIED,
+            user_payer: fixture.payer.pubkey(),
+            feed_key: feed1,
+        }),
+        &vec![
+            AccountMeta::new(fixture.accesspass_pubkey, false),
+            AccountMeta::new_readonly(fixture.globalstate_pubkey, false),
+        ],
+        &fixture.payer,
+    );
+    tx.try_sign(&[&fixture.payer], recent_blockhash).unwrap();
+    fixture.banks_client.process_transaction(tx).await.unwrap();
+
+    // The seat is gone and the cap drops to feed2's seat. The count and the users stay the same.
+    let pass = read_pass(&mut fixture).await;
+    assert_eq!(
+        pass.feed_seats(),
+        &[FeedSeat {
+            current_users: 1,
+            ..seat(feed2, 1)
+        }]
+    );
+    assert_eq!(pass.max_public_multicast_users, 1);
+    assert_eq!(pass.public_multicast_user_count, 2);
+    assert_eq!(read_user(&mut fixture).await.feed_pks, vec![feed1, feed2]);
+    let second = get_account_data(&mut fixture.banks_client, second_user)
+        .await
+        .expect("second user")
+        .get_user()
+        .unwrap();
+    assert_eq!(second.feed_pks, vec![feed1]);
+
+    // The first user leaves feed1 and keeps feed2, so it keeps its place in the count.
+    leave(&mut fixture, &[feed1], &[feed2], &[groups[0]])
+        .await
+        .unwrap();
+    assert_eq!(read_user(&mut fixture).await.feed_pks, vec![feed2]);
+    assert_eq!(read_pass(&mut fixture).await.public_multicast_user_count, 2);
+
+    // The second user leaves its last feed, so the count drops by one.
+    let device = fixture.device_pubkey;
+    try_leave_as(
+        &mut fixture,
+        second_user,
+        device,
+        &[feed1],
+        &[],
+        &[groups[0]],
+    )
+    .await
+    .unwrap();
+    let second = get_account_data(&mut fixture.banks_client, second_user)
+        .await
+        .expect("second user")
+        .get_user()
+        .unwrap();
+    assert!(second.feed_pks.is_empty());
+    assert!(second.subscribers.is_empty());
+    assert_eq!(read_pass(&mut fixture).await.public_multicast_user_count, 1);
 }
 
 // A stale feed named as a target unsubscribes its groups, still honoring retained coverage, and

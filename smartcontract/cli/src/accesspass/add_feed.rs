@@ -1,7 +1,5 @@
 use crate::{
-    accesspass::remove_feed::{
-        refuse_cap_below_public_users, resolve_feed, seat_caps_without, tenant_for_cap_change,
-    },
+    accesspass::remove_feed::{resolve_feed, seat_caps_without},
     doublezerocommand::CliCommand,
     requirements::{CHECK_BALANCE, CHECK_ID_JSON},
 };
@@ -10,13 +8,11 @@ use clap::Args;
 use doublezero_cli_core::{validators::validate_pubkey, CliContext};
 use doublezero_sdk::commands::{
     accesspass::{
-        add_feed::AddAccessPassFeedCommand, get::GetAccessPassCommand, set::SetAccessPassCommand,
-        set_feeds::FeedSeatProvision,
+        add_feed::AddAccessPassFeedCommand, get::GetAccessPassCommand, set_feeds::FeedSeatProvision,
     },
     feed::list::ListFeedCommand,
 };
 use doublezero_serviceability::state::{accesspass::AccessPassType, feed::FeedStatus};
-use eyre::WrapErr;
 use solana_sdk::pubkey::Pubkey;
 use std::{
     io::{BufRead, Write},
@@ -24,9 +20,9 @@ use std::{
     str::FromStr,
 };
 
-/// Add one feed to an EdgeSeat access pass, or change the seat of a feed it already holds, and
-/// set the multicast user cap to the total of its seats. Requires `ACCESS_PASS_ADMIN`, or
-/// foundation allowlist membership.
+/// Add one feed to an EdgeSeat access pass. The program sets the multicast user cap to the total of
+/// the seats. A feed that the pass already holds is refused, and `set-feed-caps` changes its caps.
+/// Requires `ACCESS_PASS_ADMIN`, or foundation allowlist membership.
 ///
 /// Use this command only for testing, such as in the e2e suite or on devnet. On mainnet-beta, a
 /// customer gets a feed through the frontend, with a normal subscription or a trial, and the
@@ -108,20 +104,18 @@ impl AddFeedAccessPassCliCommand {
         let feed = feeds
             .get(&feed_pk)
             .ok_or_else(|| eyre::eyre!("feed {feed_pk} not found"))?;
-        let seated = seats.iter().find(|s| s.feed_key == feed_pk);
-        match seated {
-            Some(seat) if self.max_users < seat.current_users => eyre::bail!(
-                "feed {} has {} user(s) on access pass {accesspass_pk}, so --max-users must be at least {}",
-                feed.name,
-                seat.current_users,
-                seat.current_users
-            ),
-            None if feed.status != FeedStatus::Active => eyre::bail!(
+        if seats.iter().any(|s| s.feed_key == feed_pk) {
+            eyre::bail!(
+                "feed {} is already on access pass {accesspass_pk}. Run `doublezero access-pass set-feed-caps` to change its caps",
+                feed.name
+            );
+        }
+        if feed.status != FeedStatus::Active {
+            eyre::bail!(
                 "feed {} is {}, so it takes no new seat",
                 feed.name,
                 feed.status
-            ),
-            _ => {}
+            );
         }
         let new_seat = FeedSeatProvision {
             feed_key: feed_pk,
@@ -131,34 +125,19 @@ impl AddFeedAccessPassCliCommand {
             window_end: terminates_at,
             terminates_at,
         };
-        let seated = seated.is_some();
-        // Only this seat changes. The program keeps the other seats as they are, so the cap is
-        // their caps plus the new one.
+        // The program keeps the other seats as they are and sets the cap to the total of the seats.
         let max_public_multicast_users =
-            u16::try_from(seat_caps_without(seats, feed_pk) + u32::from(self.max_users))?;
-        let cap_changes = max_public_multicast_users != accesspass.max_public_multicast_users;
-        if cap_changes {
-            refuse_cap_below_public_users(
-                accesspass_pk,
-                max_public_multicast_users,
-                u32::from(accesspass.public_multicast_user_count),
-            )?;
-        }
-        let tenant = tenant_for_cap_change(client, &accesspass, accesspass_pk, cap_changes)?;
+            seat_caps_without(seats, feed_pk) + u32::from(self.max_users);
 
         let feed_name = feed.name.as_str();
         writeln!(out, "AccessPass PDA: {accesspass_pk}")?;
-        if seated {
-            writeln!(out, "Changing feed {feed_name} ({feed_pk})")?;
-        } else {
-            writeln!(out, "Adding feed {feed_name} ({feed_pk})")?;
-        }
+        writeln!(out, "Adding feed {feed_name} ({feed_pk})")?;
         writeln!(
             out,
             "  Admit {} user(s) until {}",
             self.max_users, self.terminates_at
         )?;
-        if cap_changes {
+        if max_public_multicast_users != u32::from(accesspass.max_public_multicast_users) {
             writeln!(
                 out,
                 "  Set max multicast users from {} to {max_public_multicast_users}",
@@ -186,36 +165,10 @@ impl AddFeedAccessPassCliCommand {
             user_payer,
             seat: new_seat,
         })?;
-        if seated {
-            writeln!(
-                out,
-                "Changed feed {feed_name} on the access pass: {signature}"
-            )?;
-        } else {
-            writeln!(
-                out,
-                "Added feed {feed_name} to the access pass: {signature}"
-            )?;
-        }
-
-        if cap_changes {
-            let signature = client.set_accesspass(SetAccessPassCommand {
-                accesspass_type: AccessPassType::EdgeSeat(vec![]),
-                client_ip,
-                user_payer,
-                last_access_epoch: accesspass.last_access_epoch,
-                allow_multiple_ip: accesspass.allow_multiple_ip(),
-                tenant,
-                max_unicast_users: accesspass.max_unicast_users,
-                max_public_multicast_users,
-            })
-            .wrap_err("add-feed set the feed on the access pass but not the multicast user cap. Run add-feed again with the same arguments to set the cap")?;
-            writeln!(
-                out,
-                "Set max multicast users from {} to {max_public_multicast_users}: {signature}",
-                accesspass.max_public_multicast_users
-            )?;
-        }
+        writeln!(
+            out,
+            "Added feed {feed_name} to the access pass: {signature}"
+        )?;
 
         Ok(())
     }
@@ -360,29 +313,6 @@ mod tests {
             .returning(|_| Ok(Signature::new_unique()));
     }
 
-    fn expect_cap(
-        client: &mut crate::doublezerocommand::MockCliCommand,
-        user_payer: Pubkey,
-        max_public_multicast_users: u16,
-        seq: &mut mockall::Sequence,
-    ) {
-        client
-            .expect_set_accesspass()
-            .with(predicate::eq(SetAccessPassCommand {
-                accesspass_type: AccessPassType::EdgeSeat(vec![]),
-                client_ip: Ipv4Addr::UNSPECIFIED,
-                user_payer,
-                last_access_epoch: u64::MAX,
-                allow_multiple_ip: false,
-                tenant: Pubkey::default(),
-                max_unicast_users: 0,
-                max_public_multicast_users,
-            }))
-            .times(1)
-            .in_sequence(seq)
-            .returning(|_| Ok(Signature::new_unique()));
-    }
-
     #[test]
     fn test_cli_accesspass_add_feed_adds_a_feed_and_raises_the_cap() {
         let mut client = create_test_client();
@@ -408,7 +338,6 @@ mod tests {
         // Only the AMS seat is sent. The program keeps the LON seat as it is.
         let mut seq = mockall::Sequence::new();
         expect_add(&mut client, user_payer, new_provision(ams_pk, 2), &mut seq);
-        expect_cap(&mut client, user_payer, 5, &mut seq);
 
         let output = run(&client, add(user_payer, "solana-shreds-full-ams", 2, false)).unwrap();
         assert!(
@@ -422,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cli_accesspass_add_feed_changes_the_seat_of_a_held_feed() {
+    fn test_cli_accesspass_add_feed_refuses_a_feed_the_pass_already_holds() {
         let mut client = create_test_client();
         let user_payer = Pubkey::new_unique();
         let accesspass_pk = Pubkey::new_unique();
@@ -438,15 +367,12 @@ mod tests {
             ),
             HashMap::from([(ams_pk, feed("solana-shreds-full-ams"))]),
         );
+        client.expect_add_accesspass_feed().never();
 
-        let mut seq = mockall::Sequence::new();
-        expect_add(&mut client, user_payer, new_provision(ams_pk, 4), &mut seq);
-        expect_cap(&mut client, user_payer, 4, &mut seq);
-
-        let output = run(&client, add(user_payer, &ams_pk.to_string(), 4, false)).unwrap();
-        assert!(
-            output.contains(&format!("Changing feed solana-shreds-full-ams ({ams_pk})")),
-            "{output}"
+        let err = run(&client, add(user_payer, &ams_pk.to_string(), 4, false)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("feed solana-shreds-full-ams is already on access pass {accesspass_pk}. Run `doublezero access-pass set-feed-caps` to change its caps")
         );
     }
 
@@ -571,7 +497,6 @@ mod tests {
 
         let mut seq = mockall::Sequence::new();
         expect_add(&mut client, user_payer, new_provision(ams_pk, 2), &mut seq);
-        expect_cap(&mut client, user_payer, 5, &mut seq);
 
         let output = run(&client, add(user_payer, "solana-shreds-full-ams", 2, false)).unwrap();
         assert!(
@@ -614,7 +539,6 @@ mod tests {
 
         let mut seq = mockall::Sequence::new();
         expect_add(&mut client, user_payer, new_provision(ams_pk, 2), &mut seq);
-        expect_cap(&mut client, user_payer, 6, &mut seq);
 
         let output = run(&client, add(user_payer, "solana-shreds-full-ams", 2, false)).unwrap();
         assert!(
@@ -624,7 +548,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cli_accesspass_add_feed_refuses_a_feed_that_is_not_active_or_a_cap_below_its_users() {
+    fn test_cli_accesspass_add_feed_refuses_a_feed_that_is_not_active() {
         let user_payer = Pubkey::new_unique();
         let accesspass_pk = Pubkey::new_unique();
         let ams_pk = Pubkey::new_unique();
@@ -651,51 +575,6 @@ mod tests {
                 FeedStatus::Retiring
             )
         );
-
-        let mut client = create_test_client();
-        let held = FeedSeat {
-            current_users: 3,
-            ..seat(ams_pk, 4)
-        };
-        expect_pass_and_feeds(
-            &mut client,
-            user_payer,
-            accesspass_pk,
-            pass(user_payer, AccessPassType::EdgeSeat(vec![held]), 4),
-            HashMap::from([(ams_pk, feed("solana-shreds-full-ams"))]),
-        );
-        let err = run(&client, add(user_payer, "solana-shreds-full-ams", 2, true)).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            format!("feed solana-shreds-full-ams has 3 user(s) on access pass {accesspass_pk}, so --max-users must be at least 3")
-        );
-    }
-
-    #[test]
-    fn test_cli_accesspass_add_feed_refuses_a_cap_below_the_public_users() {
-        let user_payer = Pubkey::new_unique();
-        let accesspass_pk = Pubkey::new_unique();
-        let ams_pk = Pubkey::new_unique();
-
-        let mut client = create_test_client();
-        let crowded = AccessPass {
-            public_multicast_user_count: 4,
-            ..pass(user_payer, AccessPassType::EdgeSeat(vec![]), 5)
-        };
-        expect_pass_and_feeds(
-            &mut client,
-            user_payer,
-            accesspass_pk,
-            crowded,
-            HashMap::from([(ams_pk, feed("solana-shreds-full-ams"))]),
-        );
-
-        let err = run(&client, add(user_payer, "solana-shreds-full-ams", 2, true)).unwrap_err();
-
-        assert_eq!(
-            err.to_string(),
-            format!("access pass {accesspass_pk} has 4 public multicast users, which is more than the new cap of 2. Reduce the users through the client portal first")
-        );
     }
 
     #[test]
@@ -713,7 +592,6 @@ mod tests {
             HashMap::from([(ams_pk, feed("solana-shreds-full-ams"))]),
         );
         client.expect_add_accesspass_feed().never();
-        client.expect_set_accesspass().never();
 
         let mut output = Vec::new();
         let err = block_on(add(user_payer, "solana-shreds-full-ams", 2, false).execute(

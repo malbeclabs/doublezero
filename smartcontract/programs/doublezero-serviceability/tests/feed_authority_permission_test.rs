@@ -20,6 +20,7 @@ use doublezero_serviceability::{
             close::CloseAccessPassArgs,
             remove_feed::RemoveAccessPassFeedArgs,
             set::SetAccessPassArgs,
+            set_feed_caps::SetAccessPassFeedCapsArgs,
             set_feeds::{FeedSeatConfig, SetAccessPassFeedsArgs},
             set_flags::SetAccessPassFlagsArgs,
         },
@@ -510,7 +511,7 @@ async fn test_feed_authority_permission_does_not_limit_a_foundation_member() {
     assert!(account_is_closed(&mut s.banks_client, pass).await);
 }
 
-/// The three instructions that change feed seats. A Prepaid pass carries no seats, so an
+/// The four instructions that change feed seats. A Prepaid pass carries no seats, so an
 /// instruction that gets past the ownership check stops at the EdgeSeat check instead.
 fn feed_seat_instructions(
     pass: Pubkey,
@@ -554,6 +555,19 @@ fn feed_seat_instructions(
                 client_ip,
                 user_payer,
                 feed_key: Pubkey::new_unique(),
+            }),
+            vec![
+                AccountMeta::new(pass, false),
+                AccountMeta::new_readonly(gs, false),
+            ],
+        ),
+        (
+            DoubleZeroInstruction::SetAccessPassFeedCaps(SetAccessPassFeedCapsArgs {
+                client_ip,
+                user_payer,
+                feed_key: Pubkey::new_unique(),
+                max_users: 1,
+                max_future_users: 1,
             }),
             vec![
                 AccountMeta::new(pass, false),

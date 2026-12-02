@@ -299,6 +299,8 @@ pub enum DoubleZeroError {
     FeedCountChanged, // variant 141
     #[error("The group's private flag or caps changed after the caller read them")]
     PrivateCapsChanged, // variant 142
+    #[error("The feed is already on the access pass")]
+    FeedAlreadyOnAccessPass, // variant 143
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -447,6 +449,7 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::FeedGroupsChanged => ProgramError::Custom(140),
             DoubleZeroError::FeedCountChanged => ProgramError::Custom(141),
             DoubleZeroError::PrivateCapsChanged => ProgramError::Custom(142),
+            DoubleZeroError::FeedAlreadyOnAccessPass => ProgramError::Custom(143),
         }
     }
 }
@@ -596,6 +599,7 @@ impl From<u32> for DoubleZeroError {
             140 => DoubleZeroError::FeedGroupsChanged,
             141 => DoubleZeroError::FeedCountChanged,
             142 => DoubleZeroError::PrivateCapsChanged,
+            143 => DoubleZeroError::FeedAlreadyOnAccessPass,
             _ => DoubleZeroError::Custom(e),
         }
     }

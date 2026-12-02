@@ -1,6 +1,8 @@
 use crate::{
-    error::DoubleZeroError, processors::accesspass::set_feeds::load_edgeseat_pass_for_feed_change,
-    serializer::try_acc_write, state::accesspass::AccessPassType,
+    error::DoubleZeroError,
+    processors::accesspass::set_feeds::{load_edgeseat_pass_for_feed_change, seat_cap_total},
+    serializer::try_acc_write,
+    state::accesspass::AccessPassType,
 };
 use borsh::{BorshDeserialize, BorshSerialize};
 use solana_program::{
@@ -35,6 +37,9 @@ impl TryFrom<&[u8]> for RemoveAccessPassFeedArgs {
 /// The feed is named by its key, not passed as an account, so a seat can be removed after its
 /// `Feed` account is gone. The program reads no dates, so a seat whose window has passed never
 /// blocks the removal. As with `SetAccessPassFeeds`, a seat is removed even while users hold it.
+/// Those users keep the feed and their place in the pass's live count until `UnsubscribeFeed` or
+/// `DeleteUser` releases them. The program sets the multicast user cap of the pass to the sum of the
+/// caps of the seats that stay.
 ///
 /// Account layout: `[accesspass, globalstate, payer, system, (permission)]`.
 pub fn process_remove_access_pass_feed(
@@ -70,6 +75,7 @@ pub fn process_remove_access_pass_feed(
         return Err(DoubleZeroError::FeedNotOnAccessPass.into());
     }
 
+    accesspass.max_public_multicast_users = seat_cap_total(&seats);
     accesspass.accesspass_type = AccessPassType::EdgeSeat(seats);
     try_acc_write(&accesspass, accesspass_account, payer_account, accounts)?;
 

@@ -1,7 +1,8 @@
 use crate::{
     error::DoubleZeroError,
     processors::accesspass::set_feeds::{
-        build_feed_seat, load_edgeseat_pass_for_feed_change, FeedSeatConfig, MAX_ACCESS_PASS_FEEDS,
+        build_feed_seat, load_edgeseat_pass_for_feed_change, seat_cap_total, FeedSeatConfig,
+        MAX_ACCESS_PASS_FEEDS,
     },
     serializer::try_acc_write,
     state::accesspass::AccessPassType,
@@ -17,8 +18,7 @@ use solana_program::{
 };
 use std::net::Ipv4Addr;
 
-/// Adds one feed seat to an EdgeSeat access pass, or replaces the seat of a feed the pass already
-/// holds.
+/// Adds one feed seat to an EdgeSeat access pass. The feed must not be on the pass yet.
 ///
 /// Decoded strictly. A short payload is refused instead of reading missing fields as defaults.
 #[derive(BorshSerialize, BorshDeserialize, Debug, PartialEq, Clone)]
@@ -36,9 +36,13 @@ impl TryFrom<&[u8]> for AddAccessPassFeedArgs {
     }
 }
 
-/// Writes one feed seat and keeps every other seat on the pass as it is. Unlike
+/// Adds one feed seat and keeps every other seat on the pass as it is. Unlike
 /// `SetAccessPassFeeds`, the caller does not resend the other seats, so a seat whose window has
 /// passed cannot block the change.
+///
+/// A feed that the pass already lists is refused, so a second add by mistake cannot overwrite the
+/// caps and dates of a live seat. `SetAccessPassFeedCaps` changes the caps of a seat. The program
+/// sets the multicast user cap of the pass to the sum of the seat caps it wrote.
 ///
 /// Account layout: `[accesspass, globalstate, feed, payer, system, (permission)]`.
 pub fn process_add_access_pass_feed(
@@ -68,27 +72,29 @@ pub fn process_add_access_pass_feed(
     )?;
     let mut seats = accesspass.feed_seats().to_vec();
 
-    let now = Clock::get()?.unix_timestamp;
-    let seat = build_feed_seat(program_id, &value.seat, feed_account, &seats, now)?;
-
-    if let Some(existing) = seats.iter_mut().find(|s| s.feed_key == seat.feed_key) {
-        *existing = seat;
+    if seats.iter().any(|s| s.feed_key == *feed_account.key) {
+        msg!("Feed {} is already on the access pass", feed_account.key);
+        return Err(DoubleZeroError::FeedAlreadyOnAccessPass.into());
+    }
+    if seats.len() >= MAX_ACCESS_PASS_FEEDS {
         msg!(
-            "Changed the seat of feed {} on access pass",
-            feed_account.key
+            "An access pass holds at most {} feeds",
+            MAX_ACCESS_PASS_FEEDS
         );
-    } else {
-        if seats.len() >= MAX_ACCESS_PASS_FEEDS {
-            msg!(
-                "An access pass holds at most {} feeds",
-                MAX_ACCESS_PASS_FEEDS
-            );
-            return Err(DoubleZeroError::InvalidArgument.into());
-        }
-        seats.push(seat);
-        msg!("Added feed {} to access pass", feed_account.key);
+        return Err(DoubleZeroError::InvalidArgument.into());
     }
 
+    let now = Clock::get()?.unix_timestamp;
+    seats.push(build_feed_seat(
+        program_id,
+        &value.seat,
+        feed_account,
+        &[],
+        now,
+    )?);
+    msg!("Added feed {} to access pass", feed_account.key);
+
+    accesspass.max_public_multicast_users = seat_cap_total(&seats);
     accesspass.accesspass_type = AccessPassType::EdgeSeat(seats);
     try_acc_write(&accesspass, accesspass_account, payer_account, accounts)?;
 

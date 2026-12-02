@@ -305,7 +305,7 @@ pub enum DoubleZeroError {
         "Device account must stay within {max} bytes, the most the telemetry and geolocation programs can load",
         max = crate::state::device::MAX_DEVICE_ACCOUNT_SIZE
     )]
-    DeviceAccountTooLarge, // variant 144
+    DeviceAccountTooLarge, // variant 145
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -455,7 +455,7 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::FeedCountChanged => ProgramError::Custom(141),
             DoubleZeroError::PrivateCapsChanged => ProgramError::Custom(142),
             DoubleZeroError::FeedAlreadyOnAccessPass => ProgramError::Custom(143),
-            DoubleZeroError::DeviceAccountTooLarge => ProgramError::Custom(144),
+            DoubleZeroError::DeviceAccountTooLarge => ProgramError::Custom(145),
         }
     }
 }
@@ -606,7 +606,7 @@ impl From<u32> for DoubleZeroError {
             141 => DoubleZeroError::FeedCountChanged,
             142 => DoubleZeroError::PrivateCapsChanged,
             143 => DoubleZeroError::FeedAlreadyOnAccessPass,
-            144 => DoubleZeroError::DeviceAccountTooLarge,
+            145 => DoubleZeroError::DeviceAccountTooLarge,
             _ => DoubleZeroError::Custom(e),
         }
     }
@@ -663,7 +663,7 @@ mod tests {
         }
 
         // EnumIter generates Custom(0) by default, so we explicitly test values
-        // outside the known variant range (currently 0-144) to ensure the conversion
+        // outside the known variant range (currently 0-145) to ensure the conversion
         // logic handles arbitrary custom codes correctly.
         for code in [1000u32, 100_000, u32::MAX] {
             let err = DoubleZeroError::Custom(code);

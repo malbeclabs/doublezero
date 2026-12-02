@@ -536,11 +536,18 @@ func TestInternetLatency_Submitter(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 
-		require.Equal(t, 23, calls, "expected 23 submission calls for 5500 samples with max 245 per call")
-		for i := range 22 {
-			assert.Equal(t, sdktelemetry.MaxInternetLatencySamplesPerBatch, samplesPerCall[i])
+		// The buffer blocks Add at capacity, so the producer and the ticks interleave. A tick can
+		// flush a partial buffer, which makes the number of calls and their sizes depend on
+		// scheduling. Check what the submitter guarantees: every sample is sent, and no call
+		// exceeds the batch limit.
+		require.GreaterOrEqual(t, calls, 23, "5500 samples need at least 23 calls of at most 245")
+		total := 0
+		for i, n := range samplesPerCall {
+			assert.Positive(t, n, "call %d sent no samples", i)
+			assert.LessOrEqual(t, n, sdktelemetry.MaxInternetLatencySamplesPerBatch, "call %d exceeds the batch limit", i)
+			total += n
 		}
-		assert.Equal(t, 110, samplesPerCall[22], "last call should contain 110 samples")
+		assert.Equal(t, totalSamples, total, "every sample should be submitted exactly once")
 	})
 
 	t.Run("drops_samples_on_account_full", func(t *testing.T) {

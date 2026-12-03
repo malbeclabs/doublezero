@@ -109,6 +109,20 @@ pub fn update_user_multicastgroup_roles(
         return Err(DoubleZeroError::InvalidStatus.into());
     }
 
+    // The controller puts groups only on a multicast user's tunnel, so a role on any other user
+    // carries no traffic and still takes a place in a private group. Removing a role stays
+    // allowed for every user type, so a user that holds a group today can still leave it.
+    let adds_publisher = publisher && !user.publishers.contains(mgroup_account.key);
+    let adds_subscriber = subscriber && !user.subscribers.contains(mgroup_account.key);
+    if (adds_publisher || adds_subscriber) && user.user_type != UserType::Multicast {
+        msg!(
+            "A {} user cannot take a role in multicast group {}",
+            user.user_type,
+            mgroup_account.key
+        );
+        return Err(DoubleZeroError::MulticastRoleRequiresMulticastUser.into());
+    }
+
     let mut publisher_list_transitioned = false;
 
     // Manage the publisher list

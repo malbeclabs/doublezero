@@ -301,6 +301,8 @@ pub enum DoubleZeroError {
     PrivateCapsChanged, // variant 142
     #[error("The feed is already on the access pass")]
     FeedAlreadyOnAccessPass, // variant 143
+    #[error("Only a Multicast user can take a publisher or subscriber role in a multicast group")]
+    MulticastRoleRequiresMulticastUser, // variant 144
     #[error(
         "Device account must stay within {max} bytes, the most the telemetry and geolocation programs can load",
         max = crate::state::device::MAX_DEVICE_ACCOUNT_SIZE
@@ -455,6 +457,7 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::FeedCountChanged => ProgramError::Custom(141),
             DoubleZeroError::PrivateCapsChanged => ProgramError::Custom(142),
             DoubleZeroError::FeedAlreadyOnAccessPass => ProgramError::Custom(143),
+            DoubleZeroError::MulticastRoleRequiresMulticastUser => ProgramError::Custom(144),
             DoubleZeroError::DeviceAccountTooLarge => ProgramError::Custom(145),
         }
     }
@@ -606,6 +609,7 @@ impl From<u32> for DoubleZeroError {
             141 => DoubleZeroError::FeedCountChanged,
             142 => DoubleZeroError::PrivateCapsChanged,
             143 => DoubleZeroError::FeedAlreadyOnAccessPass,
+            144 => DoubleZeroError::MulticastRoleRequiresMulticastUser,
             145 => DoubleZeroError::DeviceAccountTooLarge,
             _ => DoubleZeroError::Custom(e),
         }

@@ -1,4 +1,5 @@
 use doublezero_serviceability::{
+    error::DoubleZeroError,
     instructions::*,
     pda::*,
     processors::{
@@ -737,6 +738,15 @@ async fn try_create_user(
     .await
 }
 
+fn assert_create_error(err: BanksClientError, expected: DoubleZeroError) {
+    match err {
+        BanksClientError::TransactionError(err) => {
+            assert_custom_at_ix0(&Err(err), custom_code(expected))
+        }
+        other => panic!("expected a transaction error, got {other:?}"),
+    }
+}
+
 /// EdgeSeat passes admit at most `max_unicast_users` unicast and `max_public_multicast_users` multicast
 /// users. The (N+1)th of either is rejected with the per-category error. A multicast user needs a
 /// pass that lists a multicast group or a feed, and it counts against the multicast cap. The pass
@@ -801,10 +811,7 @@ async fn test_edge_seat_user_caps_enforced() {
     let err = try_create_user(&mut env, mcast_ip, UserType::Multicast, accesspass_pubkey)
         .await
         .expect_err("a multicast user on a pass with no group and no feed should be refused");
-    assert!(
-        format!("{err:?}").contains("Custom(146)"),
-        "expected AccessPassGrantsNoMulticast (Custom(146)), got: {err:?}"
-    );
+    assert_create_error(err, DoubleZeroError::AccessPassGrantsNoMulticast);
 
     add_sub_allowlist(&mut env, Ipv4Addr::UNSPECIFIED, accesspass_pubkey).await;
 
@@ -833,10 +840,7 @@ async fn test_edge_seat_user_caps_enforced() {
     )
     .await
     .expect_err("second multicast user should exceed the cap");
-    assert!(
-        format!("{err:?}").contains("Custom(90)"),
-        "expected AccessPassMaxMulticastUsersExceeded (Custom(90)), got: {err:?}"
-    );
+    assert_create_error(err, DoubleZeroError::AccessPassMaxMulticastUsersExceeded);
 
     let pass = get_account_data(&mut env.banks_client, accesspass_pubkey)
         .await

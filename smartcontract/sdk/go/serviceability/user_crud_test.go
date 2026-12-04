@@ -690,3 +690,73 @@ func makeMinimalUserBytes(owner, device solana.PublicKey, clientIP [4]byte) []by
 	b = append(b, make([]byte, 8)...)  // BgpRttNs
 	return b
 }
+
+// CreateUser sends the signer's Permission PDA only when the program owns an
+// account there. A signer without one, which is every ordinary user, keeps the
+// account list that ends with the system program, so it works with a program
+// that predates the Permission account on CreateUser.
+func TestCreateUserSendsPermissionOnlyForPermissionHolders(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		permission   func(programID solana.PublicKey) *solanarpc.Account
+		wantLastPerm bool
+	}{
+		{name: "no permission account", permission: func(solana.PublicKey) *solanarpc.Account { return nil }},
+		{
+			name: "pre-funded address the program does not own",
+			permission: func(solana.PublicKey) *solanarpc.Account {
+				return &solanarpc.Account{Owner: solana.SystemProgramID}
+			},
+		},
+		{
+			name: "permission account",
+			permission: func(programID solana.PublicKey) *solanarpc.Account {
+				return &solanarpc.Account{Owner: programID}
+			},
+			wantLastPerm: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			signer := solana.NewWallet().PrivateKey
+			programID := solana.NewWallet().PublicKey()
+			args := UserCreateArgs{
+				UserType:      UserTypeIBRL,
+				CyoaType:      CyoaTypeGREOverDIA,
+				ClientIP:      [4]byte{10, 0, 0, 7},
+				DzPrefixCount: 1,
+				DevicePubkey:  solana.NewWallet().PublicKey(),
+			}
+			permissionPDA, _, err := GetPermissionPDA(programID, signer.PublicKey())
+			require.NoError(t, err)
+
+			rpc := &mockRPCClient{
+				getAccountInfoFunc: func(ctx context.Context, account solana.PublicKey) (*solanarpc.GetAccountInfoResult, error) {
+					if account.Equals(permissionPDA) {
+						return &solanarpc.GetAccountInfoResult{Value: tt.permission(programID)}, nil
+					}
+					return &solanarpc.GetAccountInfoResult{Value: &solanarpc.Account{Owner: programID}}, nil
+				},
+			}
+			executor := NewExecutor(slog.Default(), rpc, &signer, programID)
+
+			_, _, err = executor.CreateUser(context.Background(), args)
+			require.NoError(t, err)
+			require.Len(t, rpc.sentTransactions, 1)
+
+			msg := rpc.sentTransactions[0].Message
+			ix := msg.Instructions[len(msg.Instructions)-1]
+			last := msg.AccountKeys[ix.Accounts[len(ix.Accounts)-1]]
+			if tt.wantLastPerm {
+				assert.Equal(t, permissionPDA, last)
+				assert.Equal(t, solana.SystemProgramID, msg.AccountKeys[ix.Accounts[len(ix.Accounts)-2]])
+			} else {
+				assert.Equal(t, solana.SystemProgramID, last)
+			}
+		})
+	}
+}

@@ -263,6 +263,15 @@ func (e *Executor) CreateUser(ctx context.Context, args UserCreateArgs) (solana.
 	if err != nil {
 		return solana.Signature{}, solana.PublicKey{}, fmt.Errorf("build CreateUser instruction: %w", err)
 	}
+	holdsPermission, err := e.signerHoldsPermission(ctx)
+	if err != nil {
+		return solana.Signature{}, userPDA, err
+	}
+	if holdsPermission {
+		if instr.accounts, err = e.appendPermission(instr.accounts); err != nil {
+			return solana.Signature{}, userPDA, err
+		}
+	}
 
 	sig, _, err := e.executeTransaction(ctx, []solana.Instruction{instr})
 	if err != nil {
@@ -345,7 +354,7 @@ func (e *Executor) DeleteUser(ctx context.Context, userPubkey solana.PublicKey, 
 //	[user_pda, device, accesspass, globalstate,
 //	 user_tunnel_block, multicast_publisher_block, device_tunnel_ids,
 //	 dz_prefix_block[0..N], optional_tenant, payer, system]
-func (e *Executor) buildCreateUserInstruction(args UserCreateArgs) (solana.Instruction, solana.PublicKey, error) {
+func (e *Executor) buildCreateUserInstruction(args UserCreateArgs) (*genericInstruction, solana.PublicKey, error) {
 	data := make([]byte, 12)
 	data[0] = instructionCreateUser
 	data[1] = byte(args.UserType)
@@ -403,8 +412,10 @@ func (e *Executor) buildCreateUserInstruction(args UserCreateArgs) (solana.Instr
 		solana.Meta(solana.SystemProgramID),
 	)
 
-	// CreateUser never calls authorize() and detects the optional tenant from
-	// accounts.len(), so it must not carry the Permission PDA.
+	// CreateUser detects the optional tenant from accounts.len(). The program
+	// peels a trailing Permission PDA by address before it counts, but a program
+	// that predates that reads it as the tenant, so CreateUser adds it only for a
+	// signer that holds a Permission account (see signerHoldsPermission).
 	return &genericInstruction{
 		programID: e.programID,
 		accounts:  accounts,
@@ -595,6 +606,26 @@ func (i *genericInstruction) Data() ([]byte, error) {
 //
 // Older serviceability programs reject an uninitialized trailing PDA with
 // InvalidAccountData, so the program that tolerates it must be deployed first.
+// signerHoldsPermission reports whether the signer's Permission account exists
+// and the program owns it. CreateUser sends the Permission PDA only in that case:
+// the program reads the signer's FOUNDATION, QA and SENTINEL grants from it, and a
+// signer without one, which is every ordinary user, keeps the account list that
+// every program version accepts.
+func (e *Executor) signerHoldsPermission(ctx context.Context) (bool, error) {
+	pda, _, err := GetPermissionPDA(e.programID, e.signer.PublicKey())
+	if err != nil {
+		return false, fmt.Errorf("derive permission PDA: %w", err)
+	}
+	info, err := e.rpc.GetAccountInfo(ctx, pda)
+	if errors.Is(err, solanarpc.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("fetch permission account %s: %w", pda, err)
+	}
+	return info != nil && info.Value != nil && info.Value.Owner.Equals(e.programID), nil
+}
+
 func (e *Executor) appendPermission(accounts solana.AccountMetaSlice) (solana.AccountMetaSlice, error) {
 	pda, _, err := GetPermissionPDA(e.programID, e.signer.PublicKey())
 	if err != nil {

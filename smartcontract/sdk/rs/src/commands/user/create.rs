@@ -7,13 +7,49 @@ use crate::{
 };
 use doublezero_ip_proof::IpOwnershipProof;
 use doublezero_serviceability::{
-    pda::get_user_pda,
+    pda::{get_permission_pda, get_user_pda},
     processors::user::create::UserCreateArgs,
     state::user::{UserCYOA, UserType},
 };
 use doublezero_serviceability_instruction::user::create_user;
-use solana_sdk::{pubkey::Pubkey, signature::Signature};
+use solana_sdk::{
+    instruction::{AccountMeta, Instruction},
+    pubkey::Pubkey,
+    signature::Signature,
+};
 use std::net::Ipv4Addr;
+
+/// Adds the payer's Permission PDA to a `CreateUser` instruction when the payer holds a
+/// Permission account, and leaves the instruction as built otherwise.
+///
+/// The program checks the payer's FOUNDATION, QA and SENTINEL grants on user creation through
+/// this account, so a payer that holds one must send it once `RequirePermissionAccounts` is set.
+/// A payer without a Permission account, which is every ordinary user, sends the layout it has
+/// always sent. That layout works with every program version, while a program that predates the
+/// Permission account on `CreateUser` reads the extra account as the optional tenant.
+///
+/// The account goes after `[payer, system]` and before the Instructions sysvar that an RFC-27
+/// proof adds, because the program peels the sysvar first and then the Permission account.
+fn with_payer_permission(
+    client: &dyn DoubleZeroClient,
+    mut ix: Instruction,
+    has_ip_proof: bool,
+) -> eyre::Result<Instruction> {
+    let program_id = client.get_program_id();
+    let (permission_pk, _) = get_permission_pda(&program_id, &client.get_payer());
+    let holds_permission = client
+        .get_multiple_accounts(vec![permission_pk])?
+        .into_iter()
+        .next()
+        .flatten()
+        .is_some_and(|account| account.owner == program_id);
+    if holds_permission {
+        let at = ix.accounts.len() - usize::from(has_ip_proof);
+        ix.accounts
+            .insert(at, AccountMeta::new_readonly(permission_pk, false));
+    }
+    Ok(ix)
+}
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct CreateUserCommand {
@@ -91,15 +127,22 @@ impl CreateUserCommand {
         );
 
         let signature = match &self.ip_proof {
-            Some(proof) => client.send_instructions(instructions_with_ip_proof(
-                client,
-                proof,
-                &client.get_payer(),
-                &self.client_ip,
-                self.user_type as u8,
-                ix,
-            )?)?,
-            None => client.send_transaction(ix)?,
+            Some(proof) => {
+                let mut instructions = instructions_with_ip_proof(
+                    client,
+                    proof,
+                    &client.get_payer(),
+                    &self.client_ip,
+                    self.user_type as u8,
+                    ix,
+                )?;
+                // The Ed25519 verification comes first and `CreateUser` last.
+                if let Some(create) = instructions.pop() {
+                    instructions.push(with_payer_permission(client, create, true)?);
+                }
+                client.send_instructions(instructions)?
+            }
+            None => client.send_transaction(with_payer_permission(client, ix, false)?)?,
         };
 
         Ok((signature, pda_pubkey))
@@ -115,7 +158,7 @@ mod tests {
     };
     use doublezero_ip_proof::IpOwnershipProof;
     use doublezero_serviceability::{
-        pda::get_accesspass_pda,
+        pda::{get_accesspass_pda, get_permission_pda},
         processors::user::create::UserCreateArgs,
         state::{
             accesspass::{AccessPass, AccessPassStatus, AccessPassType},
@@ -130,6 +173,8 @@ mod tests {
     };
     use mockall::predicate;
     use solana_sdk::{
+        account::Account,
+        instruction::AccountMeta,
         pubkey::Pubkey,
         signature::{Keypair, Signature},
         signer::Signer,
@@ -205,6 +250,7 @@ mod tests {
                 ip_proof: None,
             },
         );
+        expect_permission_account(&mut client, false);
         client
             .expect_send_transaction()
             .with(predicate::eq(expected))
@@ -262,6 +308,7 @@ mod tests {
                 ip_proof: None,
             },
         );
+        expect_permission_account(&mut client, false);
         client
             .expect_send_transaction()
             .with(predicate::eq(expected))
@@ -309,6 +356,7 @@ mod tests {
         );
         let expected =
             with_ed25519_verification(&verifier.pubkey(), &proof, expected_create.clone()).to_vec();
+        expect_permission_account(&mut client, false);
         client
             .expect_send_instructions()
             .with(predicate::eq(expected))
@@ -381,6 +429,113 @@ mod tests {
         assert_proof_rejected(client_ip, |proof| {
             proof.user_type = UserType::Multicast as u8
         });
+    }
+
+    /// Mocks the lookup of the payer's Permission account: an account the program owns when
+    /// `present`, no account otherwise.
+    fn expect_permission_account(client: &mut crate::MockDoubleZeroClient, present: bool) {
+        let program_id = client.get_program_id();
+        let (permission_pk, _) = get_permission_pda(&program_id, &client.get_payer());
+        client
+            .expect_get_multiple_accounts()
+            .with(predicate::eq(vec![permission_pk]))
+            .returning(move |_| {
+                Ok(vec![present.then(|| Account {
+                    lamports: 1,
+                    data: vec![0; 8],
+                    owner: program_id,
+                    executable: false,
+                    rent_epoch: 0,
+                })])
+            });
+    }
+
+    fn create_args(client_ip: Ipv4Addr, ip_proof: Option<IpOwnershipProof>) -> UserCreateArgs {
+        UserCreateArgs {
+            user_type: UserType::IBRLWithAllocatedIP,
+            cyoa_type: UserCYOA::GREOverDIA,
+            client_ip,
+            tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
+            dz_prefix_count: 1,
+            ip_proof,
+        }
+    }
+
+    /// A payer that holds a Permission account sends it after `[payer, system]`, so the program
+    /// can read its FOUNDATION, QA and SENTINEL grants.
+    #[test]
+    fn test_commands_user_create_permission_holder_sends_permission_account() {
+        let mut client = create_test_client();
+
+        let program_id = client.get_program_id();
+        let payer = client.get_payer();
+        let device_pk = Pubkey::new_unique();
+        let client_ip = Ipv4Addr::new(192, 168, 1, 10);
+        seed_accesspass_and_device(&mut client, program_id, payer, device_pk, client_ip);
+        expect_permission_account(&mut client, true);
+
+        let mut expected = create_user(
+            &program_id,
+            &payer,
+            &device_pk,
+            &get_accesspass_pda(&program_id, &client_ip, &payer).0,
+            1,
+            None,
+            create_args(client_ip, None),
+        );
+        expected.accounts.push(AccountMeta::new_readonly(
+            get_permission_pda(&program_id, &payer).0,
+            false,
+        ));
+        client
+            .expect_send_transaction()
+            .with(predicate::eq(expected))
+            .returning(|_| Ok(Signature::new_unique()));
+
+        let res = command(client_ip, device_pk, None).execute(&client);
+        assert!(res.is_ok(), "{res:?}");
+    }
+
+    /// With an RFC-27 proof the Permission account goes before the Instructions sysvar, because
+    /// the program peels the sysvar first.
+    #[test]
+    fn test_commands_user_create_permission_holder_with_ip_proof() {
+        let verifier = Keypair::new();
+        let mut client = create_test_client_with_ip_verifier(verifier.pubkey());
+
+        let program_id = client.get_program_id();
+        let payer = client.get_payer();
+        let device_pk = Pubkey::new_unique();
+        let client_ip = Ipv4Addr::new(192, 168, 1, 10);
+        seed_accesspass_and_device(&mut client, program_id, payer, device_pk, client_ip);
+        expect_permission_account(&mut client, true);
+
+        let proof = proof_for(&verifier, payer, client_ip);
+        let mut expected_create = create_user(
+            &program_id,
+            &payer,
+            &device_pk,
+            &get_accesspass_pda(&program_id, &client_ip, &payer).0,
+            1,
+            None,
+            create_args(client_ip, Some(proof)),
+        );
+        let sysvar = expected_create.accounts.pop().unwrap();
+        assert_eq!(sysvar.pubkey, solana_program::sysvar::instructions::ID);
+        expected_create.accounts.push(AccountMeta::new_readonly(
+            get_permission_pda(&program_id, &payer).0,
+            false,
+        ));
+        expected_create.accounts.push(sysvar);
+        let expected =
+            with_ed25519_verification(&verifier.pubkey(), &proof, expected_create).to_vec();
+        client
+            .expect_send_instructions()
+            .with(predicate::eq(expected))
+            .returning(|_| Ok(Signature::new_unique()));
+
+        let res = command(client_ip, device_pk, Some(proof)).execute(&client);
+        assert!(res.is_ok(), "{res:?}");
     }
 
     /// Builds an otherwise valid request whose proof has been bent by `mutate`, and asserts the

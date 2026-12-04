@@ -576,13 +576,9 @@ pub fn split_trailing_permission<'a, 'r, 'info>(
         msg!("expected at least payer and system_program accounts");
         return Err(DoubleZeroError::InvalidArgument.into());
     }
-    let permission = if n >= 3 {
-        let candidate_payer = remaining[n - 3];
-        let (perm_pda, _) = get_permission_pda(program_id, candidate_payer.key);
-        (remaining[n - 1].key == &perm_pda).then_some(remaining[n - 1])
-    } else {
-        None
-    };
+    let permission = (n >= 3
+        && is_payer_permission_pda(program_id, remaining[n - 3].key, remaining[n - 1].key))
+    .then_some(remaining[n - 1]);
     Ok(if permission.is_some() {
         (
             remaining[n - 3],
@@ -600,6 +596,12 @@ pub fn split_trailing_permission<'a, 'r, 'info>(
     })
 }
 
+/// Whether `candidate` is `payer`'s Permission PDA. Both splitters recognize the trailing
+/// Permission account through this check alone, by address and never by owner or contents.
+fn is_payer_permission_pda(program_id: &Pubkey, payer: &Pubkey, candidate: &Pubkey) -> bool {
+    candidate == &get_permission_pda(program_id, payer).0
+}
+
 /// Peels the payer's optional trailing Permission PDA off a fixed-layout account list that ends
 /// `[.., payer, system_program]`, returning the list without it.
 ///
@@ -615,8 +617,7 @@ pub fn split_trailing_payer_permission<'a, 'info>(
     if n < 3 || accounts[n - 1].key == &solana_system_interface::program::ID {
         return (accounts, None);
     }
-    let (perm_pda, _) = get_permission_pda(program_id, accounts[n - 3].key);
-    if accounts[n - 1].key == &perm_pda {
+    if is_payer_permission_pda(program_id, accounts[n - 3].key, accounts[n - 1].key) {
         (&accounts[..n - 1], Some(&accounts[n - 1]))
     } else {
         (accounts, None)

@@ -343,6 +343,39 @@ impl Fixture {
         .await;
     }
 
+    async fn set_device_caps(&mut self, caps: DeviceUpdateArgs) {
+        let (device, contributor, globalstate) = (self.device, self.contributor, self.globalstate);
+        self.send(
+            DoubleZeroInstruction::UpdateDevice(caps),
+            vec![
+                AccountMeta::new(device, false),
+                AccountMeta::new(contributor, false),
+                AccountMeta::new(globalstate, false),
+            ],
+        )
+        .await;
+    }
+
+    /// Puts `client_ip` on the multicast group's publisher allowlist for `owner`'s pass.
+    async fn allow_publisher(&mut self, owner: Pubkey, client_ip: Ipv4Addr, accesspass: Pubkey) {
+        let (mgroup, globalstate) = (self.mgroup, self.globalstate);
+        self.send(
+            DoubleZeroInstruction::AddMulticastGroupPubAllowlist(
+                AddMulticastGroupPubAllowlistArgs {
+                    client_ip,
+                    user_payer: owner,
+                },
+            ),
+            vec![
+                AccountMeta::new(mgroup, false),
+                AccountMeta::new(accesspass, false),
+                AccountMeta::new(globalstate, false),
+                AccountMeta::new(owner, false),
+            ],
+        )
+        .await;
+    }
+
     async fn add_qa(&mut self, key: Pubkey) {
         let globalstate = self.globalstate;
         self.send(
@@ -762,5 +795,118 @@ async fn test_sentinel_proof_waiver_needs_permission_in_strict_mode() {
         fx.create_user(&user_admin, admin_ip, admin_pass, &admin_permission)
             .await,
         program_error(DoubleZeroError::IpOwnershipProofRequired)
+    );
+}
+
+/// A QA key skips a full device's seat cap and its multicast publisher cap while strict mode is
+/// off. Strict mode takes both from a key without a Permission account, and a QA Permission
+/// account gives them back. A foundation member keeps SetFeatureFlags under strict mode, so the
+/// test turns strict mode off to change the caps.
+#[tokio::test]
+async fn test_seat_caps_qa_bypass_needs_permission_in_strict_mode() {
+    let legacy_qa = Keypair::new();
+    let permission_qa = Keypair::new();
+    let mut fx = setup(&[&legacy_qa, &permission_qa]).await;
+    let payer = fx.payer.insecure_clone();
+    fx.add_qa(legacy_qa.pubkey()).await;
+    fx.grant(permission_qa.pubkey(), permission_flags::QA).await;
+    let legacy_extra = fx.permission_meta(&legacy_qa.pubkey());
+    let permission_extra = fx.permission_meta(&permission_qa.pubkey());
+
+    // The seat cap: one user fills a device with room for one.
+    let filler_ip = Ipv4Addr::new(100, 0, 0, 40);
+    let legacy_ip = Ipv4Addr::new(100, 0, 0, 41);
+    let permission_ip = Ipv4Addr::new(100, 0, 0, 42);
+    let filler_pass = fx.set_access_pass(payer.pubkey(), filler_ip).await;
+    let legacy_pass = fx.set_access_pass(legacy_qa.pubkey(), legacy_ip).await;
+    let permission_pass = fx
+        .set_access_pass(permission_qa.pubkey(), permission_ip)
+        .await;
+    assert_eq!(
+        fx.create_user(&payer, filler_ip, filler_pass, &[]).await,
+        Ok(())
+    );
+    fx.set_device_caps(DeviceUpdateArgs {
+        max_users: Some(1),
+        ..DeviceUpdateArgs::default()
+    })
+    .await;
+    fx.enable_strict_mode().await;
+
+    assert_eq!(
+        fx.create_user(&legacy_qa, legacy_ip, legacy_pass, &legacy_extra)
+            .await,
+        program_error(DoubleZeroError::MaxUsersExceeded)
+    );
+    assert_eq!(
+        fx.create_user(&permission_qa, permission_ip, permission_pass, &[])
+            .await,
+        program_error(DoubleZeroError::MaxUsersExceeded)
+    );
+    assert_eq!(
+        fx.create_user(
+            &permission_qa,
+            permission_ip,
+            permission_pass,
+            &permission_extra
+        )
+        .await,
+        Ok(())
+    );
+
+    // The publisher cap: one publisher fills a device that allows one. Each payer owns its own
+    // publisher, so it sends the default owner and needs no SENTINEL or USER_ADMIN.
+    fx.set_feature_flags(0).await;
+    let filler_ip = Ipv4Addr::new(100, 0, 0, 43);
+    let legacy_ip = Ipv4Addr::new(100, 0, 0, 44);
+    let permission_ip = Ipv4Addr::new(100, 0, 0, 45);
+    let mut passes = Vec::new();
+    for (owner, ip) in [
+        (payer.pubkey(), filler_ip),
+        (legacy_qa.pubkey(), legacy_ip),
+        (permission_qa.pubkey(), permission_ip),
+    ] {
+        let pass = fx.set_access_pass(owner, ip).await;
+        fx.allow_publisher(owner, ip, pass).await;
+        passes.push(pass);
+    }
+    fx.set_device_caps(DeviceUpdateArgs {
+        max_users: Some(128),
+        max_multicast_publishers: Some(1),
+        ..DeviceUpdateArgs::default()
+    })
+    .await;
+    assert_eq!(
+        fx.create_publisher_for(&payer, Pubkey::default(), filler_ip, passes[0], &[])
+            .await,
+        Ok(())
+    );
+    fx.enable_strict_mode().await;
+
+    assert_eq!(
+        fx.create_publisher_for(
+            &legacy_qa,
+            Pubkey::default(),
+            legacy_ip,
+            passes[1],
+            &legacy_extra
+        )
+        .await,
+        program_error(DoubleZeroError::MaxMulticastPublishersExceeded)
+    );
+    assert_eq!(
+        fx.create_publisher_for(
+            &permission_qa,
+            Pubkey::default(),
+            permission_ip,
+            passes[2],
+            &permission_extra
+        )
+        .await,
+        Ok(())
+    );
+    assert_eq!(
+        fx.user_status(permission_ip, UserType::Multicast).await,
+        UserStatus::Activated
     );
 }

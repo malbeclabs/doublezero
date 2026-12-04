@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ### Breaking
 
+### Changes
+
+## [v0.51.0](https://github.com/malbeclabs/doublezero/compare/client/v0.50.0...client/v0.51.0) - 2026-12-04
+
+### Breaking
+
 - SDK
   - `CreateUserCommand` takes `accesspass_pk`, the access pass to attach. Code that builds it field by field must set it, or set it to `None`, which keeps the lookup that prefers the 0.0.0.0 pass of the payer.
 
@@ -41,6 +47,10 @@ All notable changes to this project will be documented in this file.
   - The Go serviceability executor sends the compute-budget prelude (1.4M compute-unit limit and a 256 KiB heap frame, as the Rust SDK does) at the start of every transaction. Without it the program runs on 32 KiB of heap, and writes to devices with many interfaces failed. The health batches report a failing update by its position after the prelude, and a batch of 8 still fits in one packet.
 - Offchain
   - The offchain sentinel sends the serviceability compute-budget prelude (compute-unit limit and 256 KiB heap frame) on its DoubleZero Ledger transactions.
+- Dependencies
+  - `osv-scanner.toml` accepts GHSA-6m9p-4h64-m6vh until 2027-03-03, for the `github.com/docker/docker` v28.5.2 client that only the e2e harness imports. The bug is in the daemon's encrypted Swarm overlay networks, and v28.5.2 is the last release of the module.
+- CI
+  - A PR adds its changelog entry as a new file in `changelog.d/` instead of an edit to `CHANGELOG.md`, so concurrent PRs no longer conflict. The release bump folds the fragments into the new version section.
 
 ## [v0.50.0](https://github.com/malbeclabs/doublezero/compare/client/v0.49.0...client/v0.50.0) - 2026-11-20
 

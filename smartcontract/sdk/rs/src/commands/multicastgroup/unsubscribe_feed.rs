@@ -167,9 +167,9 @@ impl UnsubscribeFeedCommand {
             }
         }
 
-        // The pass owner and foundation members send no Permission account; any other payer
-        // keeps it and, when that overflows the prelude's capacity, sends without the prelude
-        // (see `send_leave`). Either way a worst-case single-feed leave (one target, four
+        // The pass owner, and foundation members while strict mode is off, send no Permission
+        // account; any other payer keeps it and, when that overflows the prelude's capacity,
+        // sends without the prelude (see `send_leave`). Either way a worst-case single-feed leave (one target, four
         // retained, twenty groups) fits one transaction.
         let omit_permission = payer_needs_no_permission(client, &accesspass)?;
         // When the user leaves its last feed, the program reads the groups it keeps to decide
@@ -934,9 +934,9 @@ mod tests {
         }
     }
 
-    /// A foundation operator leaving a max-size feed on another user's behalf: the processor
-    /// admits foundation members without a Permission account, so the command drops it and the
-    /// leave fits one transaction. Keeping it would build an oversized packet.
+    /// A foundation operator leaving a max-size feed on another user's behalf: while strict mode is
+    /// off the processor admits foundation members without a Permission account, so the command
+    /// drops it and the leave fits one transaction. Keeping it would build an oversized packet.
     #[test]
     fn test_commands_unsubscribe_feed_foundation_max_leave_fits_one_transaction() {
         let mut client = crate::tests::utils::create_test_client_with_foundation_payer();

@@ -11,6 +11,7 @@ use doublezero_serviceability::{
     state::{
         accesspass::{AccessPass, AccessPassType},
         accountdata::AccountData,
+        feature_flags::{is_feature_enabled, FeatureFlag},
         feed::Feed,
         user::{UserStatus, UserType},
     },
@@ -23,10 +24,11 @@ use solana_sdk::{pubkey::Pubkey, signature::Signature};
 pub(crate) const MAX_FEED_TX_ACCOUNTS: usize = 25;
 
 /// Whether the feed-subscription processors authorize this payer without reading a Permission
-/// account: the access pass's own `user_payer`, or a member of the GlobalState foundation
-/// allowlist. `authorize_payer` admits both before it consults `authorize()`, with or without
-/// `RequirePermissionAccounts`, so for them the account is dead weight. GlobalState is read only
-/// when the payer is not the pass owner.
+/// account: the access pass's own `user_payer`, or, while `RequirePermissionAccounts` is off, a
+/// member of the GlobalState foundation allowlist. `authorize_payer` admits the pass owner before
+/// it consults `authorize()`, and `authorize()` maps `FOUNDATION` to the foundation allowlist
+/// only while strict mode is off, so for these payers the account is dead weight. GlobalState is
+/// read only when the payer is not the pass owner.
 pub(crate) fn payer_needs_no_permission(
     client: &dyn DoubleZeroClient,
     accesspass: &AccessPass,
@@ -38,7 +40,11 @@ pub(crate) fn payer_needs_no_permission(
     let (_, globalstate) = GetGlobalStateCommand
         .execute(client)
         .map_err(|err| eyre::eyre!("failed to fetch globalstate: {err}"))?;
-    Ok(globalstate.foundation_allowlist.contains(&payer))
+    let strict = is_feature_enabled(
+        globalstate.feature_flags,
+        FeatureFlag::RequirePermissionAccounts,
+    );
+    Ok(!strict && globalstate.foundation_allowlist.contains(&payer))
 }
 
 /// The variable feed+group accounts that fit one transaction for this payer.
@@ -781,6 +787,49 @@ mod tests {
         SubscribeFeedCommand {
             user_pk: f.user_pk,
             feed_pks: vec![feed1_pk, feed2_pk],
+            accesspass_pk: None,
+        }
+        .execute(&client)
+        .unwrap();
+    }
+
+    /// Under `RequirePermissionAccounts` the program admits a foundation member only through its
+    /// Permission account, so the command keeps the account the builder appends.
+    #[test]
+    fn test_commands_subscribe_feed_foundation_payer_strict_keeps_permission_account() {
+        let mut client = crate::tests::utils::create_test_client_with_foundation_payer_strict();
+        let payer = client.get_payer();
+        let program_id = client.get_program_id();
+
+        let exchange = Pubkey::new_unique();
+        let groups = vec![Pubkey::new_unique()];
+        let feed_pk = Pubkey::new_unique();
+        let f = setup_owned_by(
+            &mut client,
+            Pubkey::new_unique(),
+            vec![],
+            vec![],
+            vec![(feed_pk, feed_with("f1", exchange, groups.clone()))],
+        );
+
+        let expected = subscribe_feed(
+            &program_id,
+            &payer,
+            &f.accesspass_pk,
+            &f.user_pk,
+            &f.device_pk,
+            &[feed_pk],
+            &groups,
+        );
+        client
+            .expect_send_transaction()
+            .with(predicate::eq(expected))
+            .times(1)
+            .returning(|_| Ok(Signature::new_unique()));
+
+        SubscribeFeedCommand {
+            user_pk: f.user_pk,
+            feed_pks: vec![feed_pk],
             accesspass_pk: None,
         }
         .execute(&client)

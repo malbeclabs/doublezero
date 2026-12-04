@@ -22,12 +22,7 @@ use std::{collections::HashMap, io::Write};
 /// The set of instructions that DO route through `authorize()` is derived from
 /// `AUTHORIZE_GATED_FLAGS` (the serviceability crate owns that list); this const only
 /// records the residual GlobalState-gated privileges that no flag covers.
-const NON_MIGRATED_SUBSYSTEMS: &[&str] = &[
-    "user create (custom owner override now honors USER_ADMIN via authorize() — foundation_allowlist \
-     via the USER_ADMIN legacy mapping, Permission holders directly — so only the sentinel_authority \
-     direct check remains un-migrated; qa_allowlist/foundation_allowlist still bypass device status & \
-     seat limits)",
-];
+const NON_MIGRATED_SUBSYSTEMS: &[&str] = &[];
 
 /// A legacy key that authorizes a migrated instruction today but lacks an equivalent
 /// Permission account — i.e. it would lose access if strict mode were enabled.
@@ -221,23 +216,25 @@ fn render_text<W: Write>(out: &mut W, report: &AuditReport) -> eyre::Result<()> 
         out,
         "-------------------------------------------------------"
     )?;
-    writeln!(
-        out,
-        "The following subsystems are NOT migrated to the Permission model; they still"
-    )?;
-    writeln!(
-        out,
-        "authorize via GlobalState allowlists/authorities. A Permission account grants"
-    )?;
-    writeln!(
-        out,
-        "nothing for them, so removing a key from foundation_allowlist/authorities breaks"
-    )?;
-    writeln!(out, "these with no fallback:")?;
-    for s in &report.non_migrated_subsystems {
-        writeln!(out, "  - {s}")?;
+    if !report.non_migrated_subsystems.is_empty() {
+        writeln!(
+            out,
+            "The following subsystems are NOT migrated to the Permission model; they still"
+        )?;
+        writeln!(
+            out,
+            "authorize via GlobalState allowlists/authorities. A Permission account grants"
+        )?;
+        writeln!(
+            out,
+            "nothing for them, so removing a key from foundation_allowlist/authorities breaks"
+        )?;
+        writeln!(out, "these with no fallback:")?;
+        for s in &report.non_migrated_subsystems {
+            writeln!(out, "  - {s}")?;
+        }
+        writeln!(out)?;
     }
-    writeln!(out)?;
 
     writeln!(
         out,
@@ -336,7 +333,8 @@ mod tests {
         | permission_flags::TOPOLOGY_ADMIN
         | permission_flags::RESOURCE_ADMIN
         | permission_flags::INDEX_ADMIN
-        | permission_flags::FEED_AUTHORITY;
+        | permission_flags::FEED_AUTHORITY
+        | permission_flags::FOUNDATION;
 
     fn globalstate_with_foundation(members: Vec<Pubkey>, feature_flags: u128) -> GlobalState {
         GlobalState {
@@ -386,9 +384,10 @@ mod tests {
         // Every foundation-backed authorize()-gated flag except permission-admin
         // (recovery carve-out): access-pass-admin, user-admin, network-admin,
         // infra-admin, tenant-admin, multicast-admin, contributor-admin,
-        // globalstate-admin, topology-admin, resource-admin, index-admin.
+        // globalstate-admin, topology-admin, resource-admin, index-admin, the
+        // feed set and the user-create device-status set (foundation|qa).
         // activator/health-oracle authorities are unset, so no gap for those.
-        assert_eq!(report.gaps.len(), 12);
+        assert_eq!(report.gaps.len(), 13);
     }
 
     #[test]
@@ -430,6 +429,50 @@ mod tests {
             .gaps
             .iter()
             .any(|g| g.flag == "health-oracle" && g.key == health_oracle.to_string()));
+    }
+
+    #[test]
+    fn test_sentinel_and_qa_user_create_flags_are_audited() {
+        // User creation routes the sentinel custom owner and RFC-27 waiver through SENTINEL, and
+        // the QA cap and device-status bypasses through QA and FOUNDATION|QA. A legacy sentinel
+        // and QA key with no Permission account must surface those gaps, and a Permission account
+        // carrying the flags must clear them.
+        let sentinel = Pubkey::new_unique();
+        let qa = Pubkey::new_unique();
+        let mut gs = globalstate_with_foundation(vec![], 0);
+        gs.sentinel_authority_pk = sentinel;
+        gs.qa_allowlist = vec![qa];
+
+        let report = build_report(&gs, &HashMap::new());
+        let has_gap = |report: &AuditReport, key: &Pubkey, flag: &str| {
+            report
+                .gaps
+                .iter()
+                .any(|g| g.key == key.to_string() && g.flag == flag)
+        };
+        assert!(has_gap(&report, &sentinel, "sentinel"));
+        assert!(has_gap(&report, &qa, "qa"));
+        assert!(has_gap(&report, &qa, "foundation|qa"));
+
+        let permissions = HashMap::from([
+            (
+                Pubkey::new_unique(),
+                permission(
+                    sentinel,
+                    permission_flags::SENTINEL
+                        | permission_flags::ACCESS_PASS_ADMIN
+                        | permission_flags::TENANT_ADMIN
+                        | permission_flags::MULTICAST_ADMIN,
+                    PermissionStatus::Activated,
+                ),
+            ),
+            (
+                Pubkey::new_unique(),
+                permission(qa, permission_flags::QA, PermissionStatus::Activated),
+            ),
+        ]);
+        let report = build_report(&gs, &permissions);
+        assert!(report.gaps.is_empty(), "unexpected gaps: {:?}", report.gaps);
     }
 
     #[test]
@@ -508,8 +551,8 @@ mod tests {
         )]);
 
         let report = build_report(&gs, &permissions);
-        // Suspended → still a gap for all 11 non-recovery foundation-backed flags.
-        assert_eq!(report.gaps.len(), 12);
+        // Suspended → still a gap for all 13 non-recovery foundation-backed flag sets.
+        assert_eq!(report.gaps.len(), 13);
         assert_eq!(report.suspended, vec![foundation.to_string()]);
     }
 
@@ -554,7 +597,7 @@ mod tests {
 
         assert!(res.is_err(), "expected non-zero exit on gaps");
         let output_str = String::from_utf8(output).unwrap();
-        assert!(output_str.contains("Legacy keys missing Permission coverage: 12"));
+        assert!(output_str.contains("Legacy keys missing Permission coverage: 13"));
         assert!(output_str.contains("DO NOT remove these keys yet"));
     }
 }

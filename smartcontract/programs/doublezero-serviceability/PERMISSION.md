@@ -56,7 +56,7 @@ sufficient.
 | Constant            | Bit     | Description                                          |
 |---------------------|---------|------------------------------------------------------|
 | `ACTIVATOR`         | `1<<7`  | Activate/reject network entities                     |
-| `SENTINEL`          | `1<<8`  | Suspend network entities                             |
+| `SENTINEL`          | `1<<8`  | Create users with a custom owner; waive the RFC-27 IP ownership proof |
 | `USER_ADMIN`        | `1<<9`  | Administer users (ban, delete, close account); create users with a custom owner; strip a user's multicast roles as delete/ban cleanup |
 | `ACCESS_PASS_ADMIN` | `1<<10` | Create and modify access passes; manage their multicast subscriber allowlists; grant multicast roles |
 
@@ -65,7 +65,7 @@ sufficient.
 | Constant        | Bit     | Description                    |
 |-----------------|---------|--------------------------------|
 | `HEALTH_ORACLE` | `1<<11` | Report device/link health      |
-| `QA`            | `1<<12` | QA operations                  |
+| `QA`            | `1<<12` | Create users past the device and seat caps, and on a device that is not activated |
 | `BOND_ORACLE`  | `1<<18` | Write `BondMirror` accounts   |
 
 ---
@@ -140,10 +140,18 @@ is what lets the feed oracle operate on validator-owned passes and users while h
 | `CloseAccessPass`                  | `ACCESS_PASS_ADMIN` | (feed authority owns-it gated)                              |
 | `AddMulticastGroupSubAllowlist`    | `ACCESS_PASS_ADMIN` | the multicast group owner (feed authority owns-it gated)    |
 | `RemoveMulticastGroupSubAllowlist` | `ACCESS_PASS_ADMIN` | the multicast group owner                                   |
-| `UpdateMulticastGroupRoles` (grant roles)   | `ACCESS_PASS_ADMIN` | the access pass `user_payer`                       |
-| `UpdateMulticastGroupRoles` (remove roles)  | `USER_ADMIN`        | the access pass `user_payer` (removal-only cleanup) |
-| `CreateSubscribeUser` (custom owner)        | `USER_ADMIN`        | the sentinel authority                             |
+| `UpdateMulticastGroupRoles` (grant roles)   | `ACCESS_PASS_ADMIN` or `FOUNDATION` | the access pass `user_payer` |
+| `UpdateMulticastGroupRoles` (remove roles)  | `USER_ADMIN` or `FOUNDATION` | the access pass `user_payer` (removal-only cleanup) |
+| `SubscribeFeed`                    | `ACCESS_PASS_ADMIN` or `FOUNDATION` | the access pass `user_payer`                 |
+| `UnsubscribeFeed`                  | `USER_ADMIN` or `FOUNDATION` | the access pass `user_payer`                        |
 | `DeleteUser`                       | `USER_ADMIN`        | the user's `owner`                                          |
+| `CreateSubscribeUser` (custom owner) | `USER_ADMIN` or `SENTINEL` | —                                                     |
+| `CreateUser`, `CreateSubscribeUser` (RFC-27 proof waiver) | `SENTINEL` | an IP-bound access pass                     |
+| `CreateUser`, `CreateSubscribeUser` (device not activated) | `FOUNDATION` or `QA` | —                                |
+| `CreateUser`, `CreateSubscribeUser` (device and seat caps) | `QA` | —                                                |
+
+`CreateUser` takes the payer's Permission PDA as an optional account after `system_program`. The
+program recognizes it by address, so a client that sends no Permission account keeps its layout.
 
 This table covers the access-pass, multicast, and user surface. Other domains (topology, resource,
 index, permission) also enforce their own flags — see the individual processors.

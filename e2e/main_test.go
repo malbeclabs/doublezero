@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/client"
 	"github.com/google/go-cmp/cmp"
 	"github.com/lmittmann/tint"
 	controller "github.com/malbeclabs/doublezero/controlplane/proto/controller/gen/pb-go"
@@ -29,6 +28,7 @@ import (
 	"github.com/malbeclabs/doublezero/e2e/internal/poll"
 	"github.com/malbeclabs/doublezero/e2e/internal/random"
 	serviceability "github.com/malbeclabs/doublezero/smartcontract/sdk/go/serviceability"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 )
 
@@ -91,7 +91,7 @@ func TestMain(m *testing.M) {
 
 	// Initialize a docker client.
 	var err error
-	dockerClient, err = client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	dockerClient, err = client.New(client.FromEnv)
 	if err != nil {
 		logger.Error("failed to create docker client", "error", err)
 		os.Exit(1)

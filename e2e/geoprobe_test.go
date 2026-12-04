@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,9 +16,6 @@ import (
 	"testing"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/gagliardetto/solana-go"
 	"github.com/malbeclabs/doublezero/e2e/internal/devnet"
 	"github.com/malbeclabs/doublezero/e2e/internal/docker"
@@ -25,7 +23,10 @@ import (
 	"github.com/malbeclabs/doublezero/e2e/internal/netutil"
 	"github.com/malbeclabs/doublezero/e2e/internal/random"
 	solanautil "github.com/malbeclabs/doublezero/e2e/internal/solana"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	mobycontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	dockerclient "github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -466,10 +467,15 @@ func startGeoprobeAgent(t *testing.T, log *slog.Logger, dn *devnet.Devnet, cyoaI
 
 	containerID := container.GetContainerID()
 
-	err = dockerClient.NetworkConnect(t.Context(), dn.CYOANetwork.Name, containerID, &network.EndpointSettings{
-		IPAddress: cyoaIP,
-		IPAMConfig: &network.EndpointIPAMConfig{
-			IPv4Address: cyoaIP,
+	cyoaAddr, err := netip.ParseAddr(cyoaIP)
+	require.NoError(t, err, "failed to parse CYOA network IP %s", cyoaIP)
+	_, err = dockerClient.NetworkConnect(t.Context(), dn.CYOANetwork.Name, dockerclient.NetworkConnectOptions{
+		Container: containerID,
+		EndpointConfig: &network.EndpointSettings{
+			IPAddress: cyoaAddr,
+			IPAMConfig: &network.EndpointIPAMConfig{
+				IPv4Address: cyoaAddr,
+			},
 		},
 	})
 	require.NoError(t, err, "failed to connect geoprobe to CYOA network with IP %s", cyoaIP)
@@ -532,7 +538,7 @@ func waitForGeoprobeSuccess(t *testing.T, device *devnet.Device, geoprobeIP stri
 
 // dumpContainerLogs writes the last 200 lines of a container's stdout/stderr to test output.
 func dumpContainerLogs(ctx context.Context, containerID, label string) {
-	logsReader, err := dockerClient.ContainerLogs(ctx, containerID, dockercontainer.LogsOptions{
+	logsReader, err := dockerClient.ContainerLogs(ctx, containerID, dockerclient.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 		Tail:       "200",
@@ -597,10 +603,15 @@ func startGeoprobeTarget(t *testing.T, log *slog.Logger, dn *devnet.Devnet, cyoa
 
 	containerID := container.GetContainerID()
 
-	err = dockerClient.NetworkConnect(t.Context(), dn.CYOANetwork.Name, containerID, &network.EndpointSettings{
-		IPAddress: cyoaIP,
-		IPAMConfig: &network.EndpointIPAMConfig{
-			IPv4Address: cyoaIP,
+	cyoaAddr, err := netip.ParseAddr(cyoaIP)
+	require.NoError(t, err, "failed to parse CYOA network IP %s", cyoaIP)
+	_, err = dockerClient.NetworkConnect(t.Context(), dn.CYOANetwork.Name, dockerclient.NetworkConnectOptions{
+		Container: containerID,
+		EndpointConfig: &network.EndpointSettings{
+			IPAddress: cyoaAddr,
+			IPAMConfig: &network.EndpointIPAMConfig{
+				IPv4Address: cyoaAddr,
+			},
 		},
 	})
 	require.NoError(t, err, "failed to connect geoprobe-target to CYOA network with IP %s", cyoaIP)
@@ -631,7 +642,7 @@ func waitForTargetOffsetReceived(t *testing.T, containerID string, timeout time.
 	require.Eventually(t, func() bool {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
-		logsReader, err := dockerClient.ContainerLogs(ctx, containerID, dockercontainer.LogsOptions{
+		logsReader, err := dockerClient.ContainerLogs(ctx, containerID, dockerclient.ContainerLogsOptions{
 			ShowStdout: true,
 			ShowStderr: true,
 		})

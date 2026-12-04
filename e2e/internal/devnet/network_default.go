@@ -6,9 +6,8 @@ import (
 	"log/slog"
 	"net/netip"
 
-	dockerfilters "github.com/docker/docker/api/types/filters"
-	dockernetwork "github.com/docker/docker/api/types/network"
 	mobynetwork "github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -26,13 +25,13 @@ func (n *DefaultNetwork) dockerNetworkName() string {
 
 func (n *DefaultNetwork) Exists(ctx context.Context) (bool, error) {
 	networkName := n.dockerNetworkName()
-	networks, err := n.dn.dockerClient.NetworkList(ctx, dockernetwork.ListOptions{
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", networkName)),
+	networks, err := n.dn.dockerClient.NetworkList(ctx, client.NetworkListOptions{
+		Filters: make(client.Filters).Add("name", networkName),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list networks: %w", err)
 	}
-	for _, network := range networks {
+	for _, network := range networks.Items {
 		if network.Name == networkName {
 			return true, nil
 		}
@@ -107,12 +106,12 @@ func (n *DefaultNetwork) Create(ctx context.Context) error {
 
 func (n *DefaultNetwork) getSubnetCIDR(ctx context.Context) (string, error) {
 	networkName := n.dockerNetworkName()
-	inspect, err := n.dn.dockerClient.NetworkInspect(ctx, networkName, dockernetwork.InspectOptions{})
+	inspect, err := n.dn.dockerClient.NetworkInspect(ctx, networkName, client.NetworkInspectOptions{})
 	if err != nil {
 		return "", fmt.Errorf("failed to inspect network: %w", err)
 	}
-	if len(inspect.IPAM.Config) == 0 {
+	if len(inspect.Network.IPAM.Config) == 0 {
 		return "", fmt.Errorf("network %s has no IPAM config", networkName)
 	}
-	return inspect.IPAM.Config[0].Subnet, nil
+	return inspect.Network.IPAM.Config[0].Subnet.String(), nil
 }

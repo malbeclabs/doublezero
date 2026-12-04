@@ -8,9 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 )
 
 // The following code is adapted from the Exec function in testcontainers-go:
@@ -50,12 +49,12 @@ func ExecReturnReader(ctx context.Context, cli *client.Client, containerID strin
 		o.Apply(processOptions)
 	}
 
-	response, err := cli.ContainerExecCreate(ctx, containerID, processOptions.ExecConfig)
+	response, err := cli.ExecCreate(ctx, containerID, processOptions.ExecConfig)
 	if err != nil {
 		return 0, nil, fmt.Errorf("container exec create: %w", err)
 	}
 
-	hijack, err := cli.ContainerExecAttach(ctx, response.ID, container.ExecAttachOptions{})
+	hijack, err := cli.ExecAttach(ctx, response.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return 0, nil, fmt.Errorf("container exec attach: %w", err)
 	}
@@ -70,7 +69,7 @@ func ExecReturnReader(ctx context.Context, cli *client.Client, containerID strin
 
 	var exitCode int
 	for {
-		execResp, err := cli.ContainerExecInspect(ctx, response.ID)
+		execResp, err := cli.ExecInspect(ctx, response.ID, client.ExecInspectOptions{})
 		if err != nil {
 			return 0, nil, fmt.Errorf("container exec inspect: %w", err)
 		}
@@ -88,7 +87,7 @@ func ExecReturnReader(ctx context.Context, cli *client.Client, containerID strin
 
 // ProcessOptions defines options applicable to the reader processor
 type ProcessOptions struct {
-	ExecConfig container.ExecOptions
+	ExecConfig client.ExecCreateOptions
 	Reader     io.Reader
 }
 
@@ -99,9 +98,8 @@ type ProcessOptions struct {
 // - attach stderr: true
 func NewProcessOptions(cmd []string) *ProcessOptions {
 	return &ProcessOptions{
-		ExecConfig: container.ExecOptions{
+		ExecConfig: client.ExecCreateOptions{
 			Cmd:          cmd,
-			Detach:       false,
 			AttachStdout: true,
 			AttachStderr: true,
 		},

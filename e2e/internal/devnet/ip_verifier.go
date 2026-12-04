@@ -11,14 +11,13 @@ import (
 	"strconv"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerfilters "github.com/docker/docker/api/types/filters"
 	"github.com/malbeclabs/doublezero/e2e/internal/logging"
 	"github.com/malbeclabs/doublezero/e2e/internal/netutil"
 	"github.com/malbeclabs/doublezero/e2e/internal/poll"
 	"github.com/malbeclabs/doublezero/e2e/internal/solana"
 	mobycontainer "github.com/moby/moby/api/types/container"
 	mobynetwork "github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	tcwait "github.com/testcontainers/testcontainers-go/wait"
 )
@@ -119,14 +118,14 @@ func (v *IPVerifier) dockerContainerName() string {
 }
 
 func (v *IPVerifier) Exists(ctx context.Context) (bool, error) {
-	containers, err := v.dn.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
+	containers, err := v.dn.dockerClient.ContainerList(ctx, client.ContainerListOptions{
 		All:     true,
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", v.dockerContainerName())),
+		Filters: make(client.Filters).Add("name", v.dockerContainerName()),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list containers: %w", err)
 	}
-	for _, container := range containers {
+	for _, container := range containers.Items {
 		if container.Names[0] == "/"+v.dockerContainerName() {
 			return true, nil
 		}
@@ -143,13 +142,13 @@ func (v *IPVerifier) StartIfNotRunning(ctx context.Context) (bool, error) {
 		return false, v.Start(ctx)
 	}
 
-	container, err := v.dn.dockerClient.ContainerInspect(ctx, v.dockerContainerName())
+	container, err := v.dn.inspectContainer(ctx, v.dockerContainerName())
 	if err != nil {
 		return false, fmt.Errorf("failed to inspect container: %w", err)
 	}
 	started := !container.State.Running
 	if started {
-		if err := v.dn.dockerClient.ContainerStart(ctx, container.ID, dockercontainer.StartOptions{}); err != nil {
+		if _, err := v.dn.dockerClient.ContainerStart(ctx, container.ID, client.ContainerStartOptions{}); err != nil {
 			return false, fmt.Errorf("failed to start ip-verifier: %w", err)
 		}
 	} else {
@@ -218,7 +217,7 @@ func (v *IPVerifier) waitForHealthy(ctx context.Context, containerID string) err
 // fails is itself reported: at this point the caller is already on an error path and the inspect
 // result is what decides which error it gets.
 func (v *IPVerifier) exitedError(ctx context.Context, containerID string) error {
-	container, err := v.dn.dockerClient.ContainerInspect(ctx, containerID)
+	container, err := v.dn.inspectContainer(ctx, containerID)
 	if err != nil {
 		return fmt.Errorf("failed to inspect container: %w", err)
 	}

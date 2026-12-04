@@ -10,10 +10,9 @@ import (
 	"os"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerfilters "github.com/docker/docker/api/types/filters"
 	"github.com/malbeclabs/doublezero/e2e/internal/logging"
 	mobycontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -58,14 +57,14 @@ func (p *Prometheus) dockerContainerHostname() string {
 }
 
 func (p *Prometheus) Exists(ctx context.Context) (bool, error) {
-	containers, err := p.dn.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
+	containers, err := p.dn.dockerClient.ContainerList(ctx, client.ContainerListOptions{
 		All:     true,
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", p.dockerContainerName())),
+		Filters: make(client.Filters).Add("name", p.dockerContainerName()),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list containers: %w", err)
 	}
-	for _, container := range containers {
+	for _, container := range containers.Items {
 		if container.Names[0] == "/"+p.dockerContainerName() {
 			return true, nil
 		}
@@ -79,7 +78,7 @@ func (p *Prometheus) StartIfNotRunning(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("failed to check if prometheus exists: %w", err)
 	}
 	if exists {
-		container, err := p.dn.dockerClient.ContainerInspect(ctx, p.dockerContainerName())
+		container, err := p.dn.inspectContainer(ctx, p.dockerContainerName())
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
@@ -95,7 +94,7 @@ func (p *Prometheus) StartIfNotRunning(ctx context.Context) (bool, error) {
 			return false, nil
 		}
 
-		err = p.dn.dockerClient.ContainerStart(ctx, container.ID, dockercontainer.StartOptions{})
+		_, err = p.dn.dockerClient.ContainerStart(ctx, container.ID, client.ContainerStartOptions{})
 		if err != nil {
 			return false, fmt.Errorf("failed to start prometheus: %w", err)
 		}
@@ -158,7 +157,7 @@ func (p *Prometheus) Start(ctx context.Context) error {
 }
 
 func (p *Prometheus) setState(ctx context.Context, containerID string) error {
-	container, err := p.dn.dockerClient.ContainerInspect(ctx, containerID)
+	container, err := p.dn.inspectContainer(ctx, containerID)
 	if err != nil {
 		return fmt.Errorf("failed to inspect container: %w", err)
 	}
@@ -174,7 +173,7 @@ func (p *Prometheus) setState(ctx context.Context, containerID string) error {
 	}
 
 	p.ContainerID = shortContainerID(containerID)
-	p.DefaultNetworkIP = networkSettings.IPAddress
+	p.DefaultNetworkIP = networkSettings.IPAddress.String()
 	p.InternalURL = fmt.Sprintf("http://%s:%d", p.DefaultNetworkIP, prometheusInternalPort)
 	p.ExternalPort = port
 

@@ -308,6 +308,8 @@ pub enum DoubleZeroError {
         max = crate::state::device::MAX_DEVICE_ACCOUNT_SIZE
     )]
     DeviceAccountTooLarge, // variant 145
+    #[error("A multicast user needs an access pass that lists a multicast group or a feed")]
+    AccessPassGrantsNoMulticast, // variant 146
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -459,6 +461,7 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::FeedAlreadyOnAccessPass => ProgramError::Custom(143),
             DoubleZeroError::MulticastRoleRequiresMulticastUser => ProgramError::Custom(144),
             DoubleZeroError::DeviceAccountTooLarge => ProgramError::Custom(145),
+            DoubleZeroError::AccessPassGrantsNoMulticast => ProgramError::Custom(146),
         }
     }
 }
@@ -611,6 +614,7 @@ impl From<u32> for DoubleZeroError {
             143 => DoubleZeroError::FeedAlreadyOnAccessPass,
             144 => DoubleZeroError::MulticastRoleRequiresMulticastUser,
             145 => DoubleZeroError::DeviceAccountTooLarge,
+            146 => DoubleZeroError::AccessPassGrantsNoMulticast,
             _ => DoubleZeroError::Custom(e),
         }
     }
@@ -667,7 +671,7 @@ mod tests {
         }
 
         // EnumIter generates Custom(0) by default, so we explicitly test values
-        // outside the known variant range (currently 0-145) to ensure the conversion
+        // outside the known variant range (currently 0-146) to ensure the conversion
         // logic handles arbitrary custom codes correctly.
         for code in [1000u32, 100_000, u32::MAX] {
             let err = DoubleZeroError::Custom(code);

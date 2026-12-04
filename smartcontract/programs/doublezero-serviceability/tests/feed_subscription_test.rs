@@ -1309,8 +1309,9 @@ async fn test_join_past_the_user_feed_cap_rejected() {
     assert_custom_error(&err, 103);
 }
 
-// A naked CreateUser makes a bare multicast user (no feed, no group), and one
-// SubscribeFeed then joins a whole feed and charges its seat.
+// A naked CreateUser makes a bare multicast user (no feed, no group) that takes the multicast
+// slot of the pass. One SubscribeFeed then joins a whole feed and charges its seat, and it does
+// not take a second slot.
 #[tokio::test]
 async fn test_naked_create_then_subscribe_feed() {
     let mut fixture = setup([100, 0, 0, 46]).await;
@@ -1348,11 +1349,11 @@ async fn test_naked_create_then_subscribe_feed() {
     let user = read_user(&mut fixture).await;
     assert!(user.subscribers.is_empty());
     assert!(user.feed_pks.is_empty());
-    assert!(!user.holds_pass_seat);
+    assert!(user.holds_pass_seat);
     let pass = read_pass(&mut fixture).await;
     assert_eq!(seat_users(&pass, &feed), 0);
     assert_eq!(pass.connection_count, 1);
-    assert_eq!(pass.public_multicast_user_count, 0);
+    assert_eq!(pass.public_multicast_user_count, 1);
 
     join(&mut fixture, &[feed], &[groups[0], groups[1]])
         .await

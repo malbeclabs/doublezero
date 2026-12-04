@@ -132,15 +132,22 @@ pub fn process_create_user(
         value.tunnel_endpoint,
         false,
         None,
-        // A multicast user with no group is counted only in the connection count. It is counted
-        // in the public multicast count when it joins a public group or a feed.
-        value.user_type != UserType::Multicast,
+        true,
         value.ip_proof.as_ref(),
     )?
     else {
         msg!("user already exists; nothing to do");
         return Ok(());
     };
+
+    if value.user_type == UserType::Multicast
+        && result.accesspass.mgroup_sub_allowlist.is_empty()
+        && result.accesspass.mgroup_pub_allowlist.is_empty()
+        && result.accesspass.feed_seats().is_empty()
+    {
+        msg!("The access pass lists no multicast group and no feed");
+        return Err(DoubleZeroError::AccessPassGrantsNoMulticast.into());
+    }
 
     // Always allocate resources and activate atomically.
     resource_onchain_helpers::validate_and_allocate_user_resources(

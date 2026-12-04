@@ -7,10 +7,9 @@ import (
 	"os"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerfilters "github.com/docker/docker/api/types/filters"
 	"github.com/malbeclabs/doublezero/e2e/internal/logging"
 	mobycontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -48,14 +47,14 @@ func (d *DeviceHealthOracle) dockerContainerHostname() string {
 }
 
 func (d *DeviceHealthOracle) Exists(ctx context.Context) (bool, error) {
-	containers, err := d.dn.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
+	containers, err := d.dn.dockerClient.ContainerList(ctx, client.ContainerListOptions{
 		All:     true,
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", d.dockerContainerName())),
+		Filters: make(client.Filters).Add("name", d.dockerContainerName()),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list containers: %w", err)
 	}
-	for _, container := range containers {
+	for _, container := range containers.Items {
 		if container.Names[0] == "/"+d.dockerContainerName() {
 			return true, nil
 		}
@@ -69,7 +68,7 @@ func (d *DeviceHealthOracle) StartIfNotRunning(ctx context.Context) (bool, error
 		return false, fmt.Errorf("failed to check if device-health-oracle exists: %w", err)
 	}
 	if exists {
-		container, err := d.dn.dockerClient.ContainerInspect(ctx, d.dockerContainerName())
+		container, err := d.dn.inspectContainer(ctx, d.dockerContainerName())
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
@@ -85,7 +84,7 @@ func (d *DeviceHealthOracle) StartIfNotRunning(ctx context.Context) (bool, error
 			return false, nil
 		}
 
-		err = d.dn.dockerClient.ContainerStart(ctx, container.ID, dockercontainer.StartOptions{})
+		_, err = d.dn.dockerClient.ContainerStart(ctx, container.ID, client.ContainerStartOptions{})
 		if err != nil {
 			return false, fmt.Errorf("failed to start device-health-oracle: %w", err)
 		}

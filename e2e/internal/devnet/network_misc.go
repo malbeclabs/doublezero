@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/netip"
 
-	dockerfilters "github.com/docker/docker/api/types/filters"
-	dockernetwork "github.com/docker/docker/api/types/network"
+	dockernetwork "github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -27,13 +28,13 @@ func NewMiscNetwork(dn *Devnet, log *slog.Logger, suffix string) *MiscNetwork {
 	}
 }
 func (n *MiscNetwork) Exists(ctx context.Context) (bool, error) {
-	networks, err := n.dn.dockerClient.NetworkList(ctx, dockernetwork.ListOptions{
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", n.Name)),
+	networks, err := n.dn.dockerClient.NetworkList(ctx, client.NetworkListOptions{
+		Filters: make(client.Filters).Add("name", n.Name),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list networks: %w", err)
 	}
-	for _, network := range networks {
+	for _, network := range networks.Items {
 		if network.Name == n.Name {
 			return true, nil
 		}
@@ -81,7 +82,11 @@ func (n *MiscNetwork) Create(ctx context.Context) error {
 	// unique network name so distinct link networks do not resolve to the same subnet. Create the
 	// docker network using the Docker API directly so we can set the MTU.
 	subnetCIDR, err := createNetworkWithSubnet(ctx, n.dn.linkNetworkAllocator, n.Name, func(subnetCIDR string) error {
-		_, err := n.dn.dockerClient.NetworkCreate(ctx, n.Name, dockernetwork.CreateOptions{
+		subnet, err := netip.ParsePrefix(subnetCIDR)
+		if err != nil {
+			return fmt.Errorf("failed to parse subnet %q: %w", subnetCIDR, err)
+		}
+		_, err = n.dn.dockerClient.NetworkCreate(ctx, n.Name, client.NetworkCreateOptions{
 			Driver:     "bridge",
 			Attachable: false,
 			Labels:     labels,
@@ -90,7 +95,7 @@ func (n *MiscNetwork) Create(ctx context.Context) error {
 			},
 			IPAM: &dockernetwork.IPAM{
 				Config: []dockernetwork.IPAMConfig{
-					{Subnet: subnetCIDR},
+					{Subnet: subnet},
 				},
 			},
 		})

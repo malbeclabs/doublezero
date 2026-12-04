@@ -16,17 +16,15 @@ import (
 	"testing"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerfilters "github.com/docker/docker/api/types/filters"
-	dockernetwork "github.com/docker/docker/api/types/network"
-	dockervolume "github.com/docker/docker/api/types/volume"
-	"github.com/docker/docker/client"
-	"github.com/docker/go-connections/nat"
 	"github.com/joho/godotenv"
 	"github.com/malbeclabs/doublezero/e2e/internal/docker"
 	"github.com/malbeclabs/doublezero/e2e/internal/gomod"
 	"github.com/malbeclabs/doublezero/e2e/internal/poll"
 	"github.com/malbeclabs/doublezero/e2e/internal/solana"
+	dockercontainer "github.com/moby/moby/api/types/container"
+	dockernetwork "github.com/moby/moby/api/types/network"
+	dockervolume "github.com/moby/moby/api/types/volume"
+	"github.com/moby/moby/client"
 )
 
 const (
@@ -769,8 +767,8 @@ func (d *Devnet) Stop(ctx context.Context) error {
 	start := time.Now()
 
 	// Find all containers with the deployID label.
-	containers, err := d.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("label", LabelsKeyDomain+"/"+LabelsKeyDeployID+"="+d.Spec.DeployID)),
+	containers, err := d.dockerClient.ContainerList(ctx, client.ContainerListOptions{
+		Filters: make(client.Filters).Add("label", LabelsKeyDomain+"/"+LabelsKeyDeployID+"="+d.Spec.DeployID),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to list containers: %w", err)
@@ -778,13 +776,13 @@ func (d *Devnet) Stop(ctx context.Context) error {
 
 	// Stop containers in parallel.
 	wg := sync.WaitGroup{}
-	errChan := make(chan error, len(containers))
-	for _, container := range containers {
+	errChan := make(chan error, len(containers.Items))
+	for _, container := range containers.Items {
 		wg.Add(1)
 		go func(container *dockercontainer.Summary) {
 			defer wg.Done()
 			d.log.Debug("==> Stopping container", "id", container.ID, "name", container.Names)
-			err := d.dockerClient.ContainerStop(ctx, container.ID, dockercontainer.StopOptions{})
+			_, err := d.dockerClient.ContainerStop(ctx, container.ID, client.ContainerStopOptions{})
 			if err != nil {
 				d.log.Error("failed to stop container", "id", container.ID, "name", container.Names, "error", err)
 				errChan <- err
@@ -813,15 +811,15 @@ func (d *Devnet) Destroy(ctx context.Context, all bool) error {
 
 	start := time.Now()
 
-	var filters dockerfilters.Args
+	var filters client.Filters
 	if all {
-		filters = dockerfilters.NewArgs(dockerfilters.Arg("label", LabelsFilterTypeDevnet))
+		filters = make(client.Filters).Add("label", LabelsFilterTypeDevnet)
 	} else {
-		filters = dockerfilters.NewArgs(dockerfilters.Arg("label", LabelsKeyDomain+"/"+LabelsKeyDeployID+"="+d.Spec.DeployID))
+		filters = make(client.Filters).Add("label", LabelsKeyDomain+"/"+LabelsKeyDeployID+"="+d.Spec.DeployID)
 	}
 
 	// Remove all containers matching the labels.
-	containers, err := d.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
+	containers, err := d.dockerClient.ContainerList(ctx, client.ContainerListOptions{
 		All:     true, // Include non-running containers.
 		Filters: filters,
 	})
@@ -829,13 +827,13 @@ func (d *Devnet) Destroy(ctx context.Context, all bool) error {
 		return fmt.Errorf("failed to list containers: %w", err)
 	}
 	wg := sync.WaitGroup{}
-	errChan := make(chan error, len(containers))
-	for _, container := range containers {
+	errChan := make(chan error, len(containers.Items))
+	for _, container := range containers.Items {
 		wg.Add(1)
 		go func(container *dockercontainer.Summary) {
 			defer wg.Done()
 			d.log.Debug("==> Destroying container", "id", container.ID, "name", container.Names)
-			err := d.dockerClient.ContainerRemove(ctx, container.ID, dockercontainer.RemoveOptions{
+			_, err := d.dockerClient.ContainerRemove(ctx, container.ID, client.ContainerRemoveOptions{
 				Force: true,
 			})
 			if err != nil {
@@ -855,20 +853,20 @@ func (d *Devnet) Destroy(ctx context.Context, all bool) error {
 	}
 
 	// Remove all networks matching the labels.
-	networks, err := d.dockerClient.NetworkList(ctx, dockernetwork.ListOptions{
+	networks, err := d.dockerClient.NetworkList(ctx, client.NetworkListOptions{
 		Filters: filters,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to list networks: %w", err)
 	}
 	wg = sync.WaitGroup{}
-	errChan = make(chan error, len(networks))
-	for _, network := range networks {
+	errChan = make(chan error, len(networks.Items))
+	for _, network := range networks.Items {
 		wg.Add(1)
 		go func(network *dockernetwork.Summary) {
 			defer wg.Done()
 			d.log.Debug("==> Destroying network", "id", network.ID, "name", network.Name)
-			err := d.dockerClient.NetworkRemove(ctx, network.ID)
+			_, err := d.dockerClient.NetworkRemove(ctx, network.ID, client.NetworkRemoveOptions{})
 			if err != nil {
 				d.log.Error("failed to destroy network", "id", network.ID, "name", network.Name, "error", err)
 				errChan <- err
@@ -886,27 +884,27 @@ func (d *Devnet) Destroy(ctx context.Context, all bool) error {
 	}
 
 	// Remove all volumes matching the labels.
-	volumes, err := d.dockerClient.VolumeList(ctx, dockervolume.ListOptions{
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("label", LabelsKeyDomain+"/"+LabelsKeyDeployID+"="+d.Spec.DeployID)),
+	volumes, err := d.dockerClient.VolumeList(ctx, client.VolumeListOptions{
+		Filters: make(client.Filters).Add("label", LabelsKeyDomain+"/"+LabelsKeyDeployID+"="+d.Spec.DeployID),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to list volumes: %w", err)
 	}
 	wg = sync.WaitGroup{}
-	errChan = make(chan error, len(volumes.Volumes))
-	for _, volume := range volumes.Volumes {
+	errChan = make(chan error, len(volumes.Items))
+	for _, volume := range volumes.Items {
 		wg.Add(1)
 		go func(volume *dockervolume.Volume) {
 			defer wg.Done()
 			d.log.Debug("==> Destroying volume", "name", volume.Name)
-			err := d.dockerClient.VolumeRemove(ctx, volume.Name, true)
+			_, err := d.dockerClient.VolumeRemove(ctx, volume.Name, client.VolumeRemoveOptions{Force: true})
 			if err != nil {
 				d.log.Error("failed to destroy volume", "name", volume.Name, "error", err)
 				errChan <- err
 				return
 			}
 			d.log.Debug("--> Volume destroyed", "name", volume.Name)
-		}(volume)
+		}(&volume)
 	}
 	wg.Wait()
 	close(errChan)
@@ -1011,7 +1009,7 @@ func (d *Devnet) waitContainerHealthy(ctx context.Context, containerID string, t
 			}
 			return fmt.Errorf("timeout waiting for container to be healthy")
 		case <-ticker.C:
-			inspect, err := d.dockerClient.ContainerInspect(waitCtx, containerID)
+			inspect, err := d.inspectContainer(waitCtx, containerID)
 			if err != nil {
 				lastInspectErr = err
 				d.log.Debug("--> Retrying container inspect after error", "container", shortContainerID(containerID), "error", err)
@@ -1037,7 +1035,7 @@ func (d *Devnet) DumpContainerLogs(t *testing.T, name string, containerID string
 		return
 	}
 
-	logsReader, err := d.dockerClient.ContainerLogs(context.Background(), containerID, dockercontainer.LogsOptions{
+	logsReader, err := d.dockerClient.ContainerLogs(context.Background(), containerID, client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 	})
@@ -1105,11 +1103,12 @@ func (d *Devnet) waitForContainerPortExposed(ctx context.Context, containerID st
 	err := poll.Until(ctx, func() (bool, error) {
 		attempts++
 		var err error
-		container, err = d.dockerClient.ContainerInspect(ctx, containerID)
+		container, err = d.inspectContainer(ctx, containerID)
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
-		ports, ok := container.NetworkSettings.Ports[nat.Port(fmt.Sprintf("%d/tcp", port))]
+		portKey, _ := dockernetwork.ParsePort(fmt.Sprintf("%d/tcp", port))
+		ports, ok := container.NetworkSettings.Ports[portKey]
 		if !ok || len(ports) == 0 {
 			if !loggedWait && attempts > 1 {
 				d.log.Debug("--> Waiting for port to be exposed", "container", shortContainerID(container.ID), "timeout", timeout)
@@ -1127,4 +1126,10 @@ func (d *Devnet) waitForContainerPortExposed(ctx context.Context, containerID st
 		return 0, fmt.Errorf("failed to wait for port to be exposed: %w", err)
 	}
 	return exposedPort, nil
+}
+
+// inspectContainer returns the inspect response of a container.
+func (d *Devnet) inspectContainer(ctx context.Context, containerID string) (dockercontainer.InspectResponse, error) {
+	res, err := d.dockerClient.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+	return res.Container, err
 }

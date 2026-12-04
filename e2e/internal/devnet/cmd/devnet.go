@@ -7,12 +7,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/docker/docker/client"
 	"github.com/lmittmann/tint"
 	"github.com/malbeclabs/doublezero/e2e/internal/devnet"
 	"github.com/malbeclabs/doublezero/e2e/internal/docker"
 	"github.com/malbeclabs/doublezero/e2e/internal/gomod"
 	"github.com/malbeclabs/doublezero/e2e/internal/logging"
+	"github.com/moby/moby/client"
 )
 
 const (
@@ -42,7 +42,7 @@ func NewLocalDevnet(log *slog.Logger, deployID string) (*LocalDevnet, error) {
 	logging.SetTestcontainersLogger(log)
 
 	// Initialize a docker client.
-	dockerClient, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	dockerClient, err := client.New(client.FromEnv)
 	if err != nil {
 		log.Error("failed to create docker client", "error", err)
 		return nil, fmt.Errorf("failed to create docker client: %w", err)

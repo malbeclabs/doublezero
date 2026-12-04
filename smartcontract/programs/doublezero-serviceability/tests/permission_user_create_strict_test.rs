@@ -28,7 +28,7 @@ use doublezero_serviceability::{
             allowlist::publisher::add::AddMulticastGroupPubAllowlistArgs,
             create::MulticastGroupCreateArgs, subscribe::UpdateMulticastGroupRolesArgs,
         },
-        permission::create::PermissionCreateArgs,
+        permission::{create::PermissionCreateArgs, suspend::PermissionSuspendArgs},
         user::{create::UserCreateArgs, create_subscribe::UserCreateSubscribeArgs},
     },
     resource::ResourceType,
@@ -290,6 +290,21 @@ impl Fixture {
     }
 
     async fn set_access_pass(&mut self, owner: Pubkey, client_ip: Ipv4Addr) -> Pubkey {
+        self.set_access_pass_with(owner, client_ip, false).await
+    }
+
+    /// An access pass that `allow_multiple_ip` makes reusable across addresses, so it attests
+    /// no address and waives no RFC-27 proof.
+    async fn set_reusable_access_pass(&mut self, owner: Pubkey, client_ip: Ipv4Addr) -> Pubkey {
+        self.set_access_pass_with(owner, client_ip, true).await
+    }
+
+    async fn set_access_pass_with(
+        &mut self,
+        owner: Pubkey,
+        client_ip: Ipv4Addr,
+        allow_multiple_ip: bool,
+    ) -> Pubkey {
         let (accesspass, _) = get_accesspass_pda(&self.program_id, &client_ip, &owner);
         let globalstate = self.globalstate;
         self.send(
@@ -297,7 +312,7 @@ impl Fixture {
                 accesspass_type: AccessPassType::Prepaid,
                 client_ip,
                 last_access_epoch: 9999,
-                allow_multiple_ip: false,
+                allow_multiple_ip,
                 max_unicast_users: 1,
                 max_public_multicast_users: 1,
                 private_group_users: 0,
@@ -353,12 +368,28 @@ impl Fixture {
     }
 
     async fn enable_strict_mode(&mut self) {
+        self.set_feature_flags(FeatureFlag::RequirePermissionAccounts.to_mask())
+            .await;
+    }
+
+    async fn set_feature_flags(&mut self, feature_flags: u128) {
         let globalstate = self.globalstate;
         self.send(
-            DoubleZeroInstruction::SetFeatureFlags(SetFeatureFlagsArgs {
-                feature_flags: FeatureFlag::RequirePermissionAccounts.to_mask(),
-            }),
+            DoubleZeroInstruction::SetFeatureFlags(SetFeatureFlagsArgs { feature_flags }),
             vec![AccountMeta::new(globalstate, false)],
+        )
+        .await;
+    }
+
+    async fn suspend_permission(&mut self, user_payer: Pubkey) {
+        let (permission, _) = get_permission_pda(&self.program_id, &user_payer);
+        let globalstate = self.globalstate;
+        self.send(
+            DoubleZeroInstruction::SuspendPermission(PermissionSuspendArgs {}),
+            vec![
+                AccountMeta::new(permission, false),
+                AccountMeta::new_readonly(globalstate, false),
+            ],
         )
         .await;
     }
@@ -662,4 +693,74 @@ async fn test_custom_owner_and_foreign_roles_need_permission_in_strict_mode() {
         .get_user()
         .unwrap();
     assert!(user.publishers.is_empty());
+}
+
+/// With both `RequireIpOwnershipProof` and strict mode on, only an activated SENTINEL grant waives
+/// a missing proof on a pass that attests no address. The legacy sentinel key, a suspended grant
+/// and a USER_ADMIN grant do not.
+#[tokio::test]
+async fn test_sentinel_proof_waiver_needs_permission_in_strict_mode() {
+    let sentinel = Keypair::new();
+    let user_admin = Keypair::new();
+    let mut fx = setup(&[&sentinel, &user_admin]).await;
+
+    let ips: Vec<Ipv4Addr> = (30..32).map(|n| Ipv4Addr::new(100, 0, 0, n)).collect();
+    let admin_ip = Ipv4Addr::new(100, 0, 0, 33);
+    fx.set_sentinel(sentinel.pubkey()).await;
+    let mut passes = Vec::new();
+    for ip in &ips {
+        passes.push(fx.set_reusable_access_pass(sentinel.pubkey(), *ip).await);
+    }
+    let admin_pass = fx
+        .set_reusable_access_pass(user_admin.pubkey(), admin_ip)
+        .await;
+    fx.grant(user_admin.pubkey(), permission_flags::USER_ADMIN)
+        .await;
+    fx.set_feature_flags(
+        FeatureFlag::RequireIpOwnershipProof.to_mask()
+            | FeatureFlag::RequirePermissionAccounts.to_mask(),
+    )
+    .await;
+
+    let sentinel_permission = fx.permission_meta(&sentinel.pubkey());
+
+    // The legacy sentinel key without a Permission account: the proof is required.
+    assert_eq!(
+        fx.create_user(&sentinel, ips[0], passes[0], &sentinel_permission)
+            .await,
+        program_error(DoubleZeroError::IpOwnershipProofRequired)
+    );
+
+    // An activated SENTINEL grant waives it, but only when the client sends the account.
+    fx.grant(sentinel.pubkey(), permission_flags::SENTINEL)
+        .await;
+    assert_eq!(
+        fx.create_user(&sentinel, ips[0], passes[0], &[]).await,
+        program_error(DoubleZeroError::IpOwnershipProofRequired)
+    );
+    assert_eq!(
+        fx.create_user(&sentinel, ips[0], passes[0], &sentinel_permission)
+            .await,
+        Ok(())
+    );
+    assert_eq!(
+        fx.user_status(ips[0], UserType::IBRL).await,
+        UserStatus::Activated
+    );
+
+    // A suspended SENTINEL grant does not.
+    fx.suspend_permission(sentinel.pubkey()).await;
+    assert_eq!(
+        fx.create_user(&sentinel, ips[1], passes[1], &sentinel_permission)
+            .await,
+        program_error(DoubleZeroError::IpOwnershipProofRequired)
+    );
+
+    // USER_ADMIN alone does not.
+    let admin_permission = fx.permission_meta(&user_admin.pubkey());
+    assert_eq!(
+        fx.create_user(&user_admin, admin_ip, admin_pass, &admin_permission)
+            .await,
+        program_error(DoubleZeroError::IpOwnershipProofRequired)
+    );
 }

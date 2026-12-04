@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -16,9 +17,6 @@ import (
 	_ "embed"
 
 	"github.com/aristanetworks/goeapi"
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerfilters "github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/network"
 	"github.com/gagliardetto/solana-go"
 	controllerconfig "github.com/malbeclabs/doublezero/controlplane/controller/config"
 	"github.com/malbeclabs/doublezero/e2e/internal/docker"
@@ -28,6 +26,8 @@ import (
 	"github.com/malbeclabs/doublezero/e2e/internal/prometheus"
 	solanautil "github.com/malbeclabs/doublezero/e2e/internal/solana"
 	mobycontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -223,14 +223,14 @@ func (d *Device) dockerContainerName() string {
 
 // Exists checks if the ledger container exists.
 func (d *Device) Exists(ctx context.Context) (bool, error) {
-	containers, err := d.dn.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
+	containers, err := d.dn.dockerClient.ContainerList(ctx, client.ContainerListOptions{
 		All:     true, // Include non-running containers.
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", d.dockerContainerName())),
+		Filters: make(client.Filters).Add("name", d.dockerContainerName()),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list containers: %w", err)
 	}
-	for _, container := range containers {
+	for _, container := range containers.Items {
 		if container.Names[0] == "/"+d.dockerContainerName() {
 			return true, nil
 		}
@@ -245,7 +245,7 @@ func (d *Device) StartIfNotRunning(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("failed to check if device exists: %w", err)
 	}
 	if exists {
-		container, err := d.dn.dockerClient.ContainerInspect(ctx, d.dockerContainerName())
+		container, err := d.dn.inspectContainer(ctx, d.dockerContainerName())
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
@@ -264,7 +264,7 @@ func (d *Device) StartIfNotRunning(ctx context.Context) (bool, error) {
 		}
 
 		// Otherwise, start the container.
-		err = d.dn.dockerClient.ContainerStart(ctx, container.ID, dockercontainer.StartOptions{})
+		_, err = d.dn.dockerClient.ContainerStart(ctx, container.ID, client.ContainerStartOptions{})
 		if err != nil {
 			return false, fmt.Errorf("failed to start device: %w", err)
 		}
@@ -682,10 +682,17 @@ func (d *Device) Start(ctx context.Context) error {
 
 	// Attach the device container to the CYOA network.
 	// This is configured as eth1 in the startup-config.template.
-	err = d.dn.dockerClient.NetworkConnect(ctx, d.dn.CYOANetwork.Name, containerID, &network.EndpointSettings{
-		IPAddress: cyoaNetworkIP,
-		IPAMConfig: &network.EndpointIPAMConfig{
-			IPv4Address: cyoaNetworkIP,
+	cyoaAddr, err := netip.ParseAddr(cyoaNetworkIP)
+	if err != nil {
+		return fmt.Errorf("failed to parse device %s CYOA network IP %q: %w", spec.Code, cyoaNetworkIP, err)
+	}
+	_, err = d.dn.dockerClient.NetworkConnect(ctx, d.dn.CYOANetwork.Name, client.NetworkConnectOptions{
+		Container: containerID,
+		EndpointConfig: &network.EndpointSettings{
+			IPAddress: cyoaAddr,
+			IPAMConfig: &network.EndpointIPAMConfig{
+				IPv4Address: cyoaAddr,
+			},
 		},
 	})
 	if err != nil {
@@ -693,7 +700,7 @@ func (d *Device) Start(ctx context.Context) error {
 	}
 
 	for _, additionalNetwork := range spec.AdditionalNetworks {
-		err = d.dn.dockerClient.NetworkConnect(ctx, additionalNetwork, containerID, nil)
+		_, err = d.dn.dockerClient.NetworkConnect(ctx, additionalNetwork, client.NetworkConnectOptions{Container: containerID})
 		if err != nil {
 			return fmt.Errorf("failed to attach device %s to additional network %s: %w", spec.Code, additionalNetwork, err)
 		}
@@ -711,7 +718,7 @@ func (d *Device) Start(ctx context.Context) error {
 		defer diagCancel()
 
 		// Container state and health check log.
-		inspect, inspectErr := d.dn.dockerClient.ContainerInspect(diagCtx, containerID)
+		inspect, inspectErr := d.dn.inspectContainer(diagCtx, containerID)
 		if inspectErr != nil {
 			fmt.Printf("  container inspect: ERROR: %v\n", inspectErr)
 		} else {
@@ -819,11 +826,11 @@ func (d *Device) setState(ctx context.Context, containerID string) error {
 	var loggedWait bool
 	timeout := 10 * time.Second
 	var attempts int
-	var container dockercontainer.InspectResponse
+	var container mobycontainer.InspectResponse
 	err = poll.Until(ctx, func() (bool, error) {
 		attempts++
 		var err error
-		container, err = d.dn.dockerClient.ContainerInspect(ctx, containerID)
+		container, err = d.dn.inspectContainer(ctx, containerID)
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
@@ -844,7 +851,7 @@ func (d *Device) setState(ctx context.Context, containerID string) error {
 	if container.NetworkSettings.Networks[d.dn.CYOANetwork.Name] == nil {
 		return fmt.Errorf("failed to get device CYOA network IP")
 	}
-	ip := container.NetworkSettings.Networks[d.dn.CYOANetwork.Name].IPAddress
+	ip := container.NetworkSettings.Networks[d.dn.CYOANetwork.Name].IPAddress.String()
 
 	// Wait for EAPI HTTP port to be exposed.
 	port, err := d.dn.waitForContainerPortExposed(ctx, containerID, internalEAPIHTTPPort, 10*time.Second)

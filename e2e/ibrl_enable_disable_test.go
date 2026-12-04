@@ -14,7 +14,7 @@ import (
 	"github.com/malbeclabs/doublezero/e2e/internal/fixtures"
 	"github.com/stretchr/testify/require"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
+	dockerclient "github.com/moby/moby/client"
 )
 
 func TestE2E_IBRL_EnableDisable(t *testing.T) {
@@ -107,7 +107,7 @@ func TestE2E_IBRL_EnableDisable(t *testing.T) {
 	if !t.Run("daemon_restart_persists_state", func(t *testing.T) {
 		// Restart the client container (which runs the daemon).
 		timeout := 10 // seconds
-		err := dockerClient.ContainerRestart(t.Context(), client.ContainerID, dockercontainer.StopOptions{
+		_, err := dockerClient.ContainerRestart(t.Context(), client.ContainerID, dockerclient.ContainerRestartOptions{
 			Timeout: &timeout,
 		})
 		require.NoError(t, err)

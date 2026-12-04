@@ -8,11 +8,10 @@ import (
 	"strings"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerfilters "github.com/docker/docker/api/types/filters"
 	"github.com/malbeclabs/doublezero/e2e/internal/docker"
 	"github.com/malbeclabs/doublezero/e2e/internal/logging"
 	mobycontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -57,14 +56,14 @@ func (i *InfluxDB) dockerContainerHostname() string {
 }
 
 func (i *InfluxDB) Exists(ctx context.Context) (bool, error) {
-	containers, err := i.dn.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
+	containers, err := i.dn.dockerClient.ContainerList(ctx, client.ContainerListOptions{
 		All:     true,
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", i.dockerContainerName())),
+		Filters: make(client.Filters).Add("name", i.dockerContainerName()),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list containers: %w", err)
 	}
-	for _, container := range containers {
+	for _, container := range containers.Items {
 		if container.Names[0] == "/"+i.dockerContainerName() {
 			return true, nil
 		}
@@ -78,7 +77,7 @@ func (i *InfluxDB) StartIfNotRunning(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("failed to check if influxdb exists: %w", err)
 	}
 	if exists {
-		container, err := i.dn.dockerClient.ContainerInspect(ctx, i.dockerContainerName())
+		container, err := i.dn.inspectContainer(ctx, i.dockerContainerName())
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
@@ -94,7 +93,7 @@ func (i *InfluxDB) StartIfNotRunning(ctx context.Context) (bool, error) {
 			return false, nil
 		}
 
-		err = i.dn.dockerClient.ContainerStart(ctx, container.ID, dockercontainer.StartOptions{})
+		_, err = i.dn.dockerClient.ContainerStart(ctx, container.ID, client.ContainerStartOptions{})
 		if err != nil {
 			return false, fmt.Errorf("failed to start influxdb: %w", err)
 		}
@@ -160,7 +159,7 @@ func (i *InfluxDB) Start(ctx context.Context) error {
 }
 
 func (i *InfluxDB) setState(ctx context.Context, containerID string) error {
-	container, err := i.dn.dockerClient.ContainerInspect(ctx, containerID)
+	container, err := i.dn.inspectContainer(ctx, containerID)
 	if err != nil {
 		return fmt.Errorf("failed to inspect container: %w", err)
 	}
@@ -171,7 +170,7 @@ func (i *InfluxDB) setState(ctx context.Context, containerID string) error {
 	}
 
 	i.ContainerID = shortContainerID(containerID)
-	i.DefaultNetworkIP = networkSettings.IPAddress
+	i.DefaultNetworkIP = networkSettings.IPAddress.String()
 	i.InternalURL = fmt.Sprintf("http://%s:%d", i.DefaultNetworkIP, influxDBInternalPort)
 
 	return nil

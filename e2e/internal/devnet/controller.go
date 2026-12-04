@@ -9,10 +9,9 @@ import (
 	"strconv"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerfilters "github.com/docker/docker/api/types/filters"
 	"github.com/malbeclabs/doublezero/e2e/internal/logging"
 	mobycontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"google.golang.org/grpc"
@@ -49,14 +48,14 @@ type Controller struct {
 
 // Exists checks if the controller container exists.
 func (c *Controller) Exists(ctx context.Context) (bool, error) {
-	containers, err := c.dn.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
+	containers, err := c.dn.dockerClient.ContainerList(ctx, client.ContainerListOptions{
 		All:     true, // Include non-running containers.
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", c.dockerContainerName())),
+		Filters: make(client.Filters).Add("name", c.dockerContainerName()),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list containers: %w", err)
 	}
-	for _, container := range containers {
+	for _, container := range containers.Items {
 		if container.Names[0] == "/"+c.dockerContainerName() {
 			return true, nil
 		}
@@ -71,7 +70,7 @@ func (c *Controller) StartIfNotRunning(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("failed to check if controller exists: %w", err)
 	}
 	if exists {
-		container, err := c.dn.dockerClient.ContainerInspect(ctx, c.dockerContainerName())
+		container, err := c.dn.inspectContainer(ctx, c.dockerContainerName())
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
@@ -90,7 +89,7 @@ func (c *Controller) StartIfNotRunning(ctx context.Context) (bool, error) {
 		}
 
 		// Otherwise, start the container.
-		err = c.dn.dockerClient.ContainerStart(ctx, container.ID, dockercontainer.StartOptions{})
+		_, err = c.dn.dockerClient.ContainerStart(ctx, container.ID, client.ContainerStartOptions{})
 		if err != nil {
 			return false, fmt.Errorf("failed to start controller: %w", err)
 		}
@@ -175,14 +174,14 @@ func (c *Controller) setState(ctx context.Context, containerID string) error {
 	}
 
 	// Get the controller's IP address on the default network.
-	container, err := c.dn.dockerClient.ContainerInspect(ctx, containerID)
+	container, err := c.dn.inspectContainer(ctx, containerID)
 	if err != nil {
 		return fmt.Errorf("failed to inspect container: %w", err)
 	}
 	if container.NetworkSettings.Networks[c.dn.DefaultNetwork.Name] == nil {
 		return fmt.Errorf("failed to get controller IP")
 	}
-	ip := container.NetworkSettings.Networks[c.dn.DefaultNetwork.Name].IPAddress
+	ip := container.NetworkSettings.Networks[c.dn.DefaultNetwork.Name].IPAddress.String()
 
 	c.ContainerID = shortContainerID(container.ID)
 	c.ExternalPort = port

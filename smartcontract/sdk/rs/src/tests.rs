@@ -23,17 +23,28 @@ pub mod utils {
     pub fn create_test_client_with_ip_verifier(
         ip_verifier_authority_pk: Pubkey,
     ) -> MockDoubleZeroClient {
-        build_test_client(ip_verifier_authority_pk, false)
+        build_test_client(ip_verifier_authority_pk, false, 0)
     }
 
     /// The same client with its payer on `globalstate.foundation_allowlist`.
     pub fn create_test_client_with_foundation_payer() -> MockDoubleZeroClient {
-        build_test_client(Pubkey::default(), true)
+        build_test_client(Pubkey::default(), true, 0)
+    }
+
+    /// The foundation-payer client with `RequirePermissionAccounts` set.
+    pub fn create_test_client_with_foundation_payer_strict() -> MockDoubleZeroClient {
+        build_test_client(
+            Pubkey::default(),
+            true,
+            doublezero_serviceability::state::feature_flags::FeatureFlag::RequirePermissionAccounts
+                .to_mask(),
+        )
     }
 
     fn build_test_client(
         ip_verifier_authority_pk: Pubkey,
         payer_in_foundation: bool,
+        feature_flags: u128,
     ) -> MockDoubleZeroClient {
         let mut client = MockDoubleZeroClient::new();
 
@@ -63,7 +74,7 @@ pub mod utils {
             user_airdrop_lamports: 40_000,
             health_oracle_pk: Pubkey::new_unique(),
             qa_allowlist: vec![],
-            feature_flags: 0,
+            feature_flags,
             feed_authority_pk: Pubkey::default(),
             ip_verifier_authority_pk,
         };

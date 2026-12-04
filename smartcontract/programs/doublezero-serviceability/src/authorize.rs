@@ -404,8 +404,10 @@ fn check_legacy_any(payer: &Pubkey, globalstate: &GlobalState, any_of: u128) -> 
 /// Every permission flag that some processor passes to [`authorize`], i.e. the flags
 /// whose instructions honor Permission accounts. Enabling
 /// `FeatureFlag::RequirePermissionAccounts` changes authorization ONLY for these
-/// flags; instructions that still gate on `GlobalState` directly (e.g. the
-/// user-create owner override) are unaffected.
+/// flags. No processor grants a privilege from a `GlobalState` key without going
+/// through [`authorize`]; the exceptions are deliberate and live in this module
+/// (the foundation recovery paths, [`can_grant_foundation`] and the
+/// [`feed_authority_role`] restriction).
 ///
 /// This is the canonical list the `doublezero permission audit` command consumes to
 /// detect coverage gaps before strict mode is enabled. A flag omitted here is a silent
@@ -436,6 +438,12 @@ pub const AUTHORIZE_GATED_FLAGS: &[u128] = &[
     permission_flags::ACTIVATOR,
     permission_flags::HEALTH_ORACLE,
     permission_flags::BOND_ORACLE,
+    // User creation: the sentinel waives the RFC-27 proof and may set a custom owner, and a QA
+    // key skips the device and seat caps.
+    permission_flags::SENTINEL,
+    permission_flags::QA,
+    // User creation on a device that is not activated, which either flag allows.
+    USER_CREATE_DEVICE_STATUS_FLAGS,
     // The feed instructions pass this pair to `authorize()` as one any-of set, so it is listed
     // as one entry: a key is covered if its Permission account grants either flag.
     // `FOUNDATION` reaches `authorize()` only through them.
@@ -444,6 +452,11 @@ pub const AUTHORIZE_GATED_FLAGS: &[u128] = &[
 
 /// The any-of set every feed instruction passes to [`authorize`].
 pub const FEED_ADMIN_FLAGS: u128 = permission_flags::FEED_AUTHORITY | permission_flags::FOUNDATION;
+
+/// The any-of set that lets `CreateUser` and `CreateSubscribeUser` add a user to a device that is
+/// not activated.
+pub const USER_CREATE_DEVICE_STATUS_FLAGS: u128 =
+    permission_flags::FOUNDATION | permission_flags::QA;
 
 /// Enumerates the legacy `GlobalState` keys that authorize `any_of_flags` today, each
 /// paired with a static label naming its source. This is the enumerating inverse of
@@ -563,13 +576,9 @@ pub fn split_trailing_permission<'a, 'r, 'info>(
         msg!("expected at least payer and system_program accounts");
         return Err(DoubleZeroError::InvalidArgument.into());
     }
-    let permission = if n >= 3 {
-        let candidate_payer = remaining[n - 3];
-        let (perm_pda, _) = get_permission_pda(program_id, candidate_payer.key);
-        (remaining[n - 1].key == &perm_pda).then_some(remaining[n - 1])
-    } else {
-        None
-    };
+    let permission = (n >= 3
+        && is_payer_permission_pda(program_id, remaining[n - 3].key, remaining[n - 1].key))
+    .then_some(remaining[n - 1]);
     Ok(if permission.is_some() {
         (
             remaining[n - 3],
@@ -585,6 +594,34 @@ pub fn split_trailing_permission<'a, 'r, 'info>(
             None,
         )
     })
+}
+
+/// Whether `candidate` is `payer`'s Permission PDA. Both splitters recognize the trailing
+/// Permission account through this check alone, by address and never by owner or contents.
+fn is_payer_permission_pda(program_id: &Pubkey, payer: &Pubkey, candidate: &Pubkey) -> bool {
+    candidate == &get_permission_pda(program_id, payer).0
+}
+
+/// Peels the payer's optional trailing Permission PDA off a fixed-layout account list that ends
+/// `[.., payer, system_program]`, returning the list without it.
+///
+/// The Permission account is recognized by address alone, as in [`split_trailing_permission`]:
+/// with it the list ends `[.., payer, system_program, permission]`, so the payer sits at `n - 3`.
+/// A list that still ends with the system program carries no Permission account, and that check
+/// comes first so a caller that sends none pays for no PDA derivation.
+pub fn split_trailing_payer_permission<'a, 'info>(
+    program_id: &Pubkey,
+    accounts: &'a [AccountInfo<'info>],
+) -> (&'a [AccountInfo<'info>], Option<&'a AccountInfo<'info>>) {
+    let n = accounts.len();
+    if n < 3 || accounts[n - 1].key == &solana_system_interface::program::ID {
+        return (accounts, None);
+    }
+    if is_payer_permission_pda(program_id, accounts[n - 3].key, accounts[n - 1].key) {
+        (&accounts[..n - 1], Some(&accounts[n - 1]))
+    } else {
+        (accounts, None)
+    }
 }
 
 #[cfg(test)]

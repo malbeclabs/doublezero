@@ -132,8 +132,10 @@ lab_guard_existing() {
     local existing
     existing=$(docker ps -a --filter name=dz-local- --format '{{.Names}}')
     if [[ -n "${existing}" ]]; then
-        echo "A devnet already exists. Run dev/lab.sh down first. Found:" >&2
+        echo "A devnet already exists. Found:" >&2
         while read -r c; do echo "  $c"; done <<< "${existing}" >&2
+        echo "dev/lab.sh down destroys this devnet, which can be one that a human uses." >&2
+        echo "Agents: stop and ask the human before you run dev/lab.sh down." >&2
         exit 1
     fi
 }
@@ -231,7 +233,7 @@ irtt_across() {
 # iperf3 sends a TCP stream for 5 s.
 iperf3_across() {
     local json
-    if ! json=$(docker exec "$1" iperf3 -c "$2" -t 5 -J 2>&1); then
+    if ! json=$(docker exec "$1" iperf3 -c "$2" -t 5 -J 2> /dev/null); then
         echo "     $(jq -r '.error // "iperf3 failed"' <<< "${json}" 2> /dev/null || echo 'iperf3 failed')"
         return 1
     fi

@@ -33,7 +33,7 @@ If `ARISTA_CEOS_IMAGE` is not set, or the image is missing, `dev/lab.sh up` exit
 
 ## Run it
 
-`up` refuses to run when a devnet already exists, so check first: `docker ps -a --filter name=dz-local-` should list nothing. If it lists containers, run `dev/lab.sh down`.
+`up` refuses to run when a devnet already exists, so check first: `docker ps -a --filter name=dz-local-` should list nothing. If it lists containers, a devnet is already there, and it can be one that a human built by hand with the DEVELOPMENT.md walkthrough. `dev/lab.sh down` destroys it. **Agents:** do not run `down` on a devnet that you did not create. Stop, show the human the list of containers, and ask before you run `dev/lab.sh down`.
 
 ```bash
 dev/lab.sh up     # build the lab and connect both hosts

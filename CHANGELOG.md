@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
   - `doublezero multicast group update --autosubscribe none|subscriber|publisher|both` sets the roles that `connect ibrl` joins. `multicast group get` and `multicast group list` show the value.
 - SDK
   - The Go, Python and TypeScript serviceability SDKs read the `autosubscribe` byte of a multicast group.
+- Client
+  - `doublezero connect ibrl` joins the multicast groups that the access pass allows and that an admin flagged with `autosubscribe`, after IBRL comes up. It adds a publisher role only for a group in the publisher allowlist with the publisher bit, and a subscriber role only for a group in the subscriber allowlist with the subscriber bit. A host that already has a multicast user keeps its groups. A failure of this step prints a warning and does not undo IBRL. Bare `doublezero connect` still joins every group of the access pass.
 
 ## [v0.51.0](https://github.com/malbeclabs/doublezero/compare/client/v0.50.0...client/v0.51.0) - 2026-12-04
 

@@ -130,7 +130,11 @@ async fn create_feed(
             AccountMeta::new(globalstate_pubkey, false),
         ],
         payer,
-        &group_metas(&groups),
+        &[
+            vec![feed_name_meta(&program_id, code)],
+            group_metas(&groups),
+        ]
+        .concat(),
     )
     .await;
     feed_pubkey

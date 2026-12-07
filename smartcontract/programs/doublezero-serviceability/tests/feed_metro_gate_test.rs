@@ -343,7 +343,11 @@ async fn create_feed(
             AccountMeta::new(fixture.globalstate_pubkey, false),
         ],
         &fixture.payer,
-        &group_metas(&groups),
+        &[
+            vec![feed_name_meta(&fixture.program_id, code)],
+            group_metas(&groups),
+        ]
+        .concat(),
     )
     .await;
     feed_pubkey
@@ -394,6 +398,7 @@ async fn create_bonded_feed(
         ],
         &fixture.payer,
         &[
+            vec![feed_name_meta(&fixture.program_id, code)],
             group_metas(&groups),
             vec![AccountMeta::new(mirror_pubkey, false)],
         ]

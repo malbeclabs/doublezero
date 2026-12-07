@@ -10,13 +10,17 @@ pub mod update;
 use crate::{
     authorize::{authorize, FEED_ADMIN_FLAGS},
     error::{DoubleZeroError, Validate},
+    pda::{feed_name_seed, get_feed_name_index_pda},
     processors::validation::validate_program_account,
-    serializer::try_acc_write,
+    seeds::{SEED_FEED_NAME, SEED_INDEX, SEED_PREFIX},
+    serializer::{try_acc_close, try_acc_create, try_acc_write},
     state::{
         accesspass::AccessPass,
+        accounttype::AccountType,
         bond_mirror::{stream_code_hash, BondMirror},
         feed::{Feed, FeedStatus},
         globalstate::GlobalState,
+        index::Index,
         multicastgroup::MulticastGroup,
     },
 };
@@ -36,6 +40,97 @@ pub(crate) fn next_group_accounts<'a, 'b: 'a>(
     (0..count)
         .map(|_| next_account_info(accounts_iter))
         .collect()
+}
+
+/// Check that `index_account` is the Index account of the feed name `name`, and return its bump.
+pub(crate) fn check_feed_name_index(
+    program_id: &Pubkey,
+    index_account: &AccountInfo,
+    name: &str,
+) -> Result<u8, ProgramError> {
+    let (expected, bump_seed) = get_feed_name_index_pda(program_id, name);
+    if index_account.key != &expected {
+        msg!(
+            "Pass the Index account of the feed name {:?}: {}",
+            name,
+            expected
+        );
+        return Err(DoubleZeroError::InvalidArgument.into());
+    }
+    Ok(bump_seed)
+}
+
+/// Refuse a feed name that another feed already claims, and return the bump of its Index account.
+///
+/// A program cannot read every feed to find a name, so each feed claims its name with an Index
+/// account at an address derived from the name. A name is free when that account is empty.
+pub(crate) fn check_feed_name_free(
+    program_id: &Pubkey,
+    index_account: &AccountInfo,
+    name: &str,
+) -> Result<u8, ProgramError> {
+    let bump_seed = check_feed_name_index(program_id, index_account, name)?;
+    if !index_account.data_is_empty() {
+        msg!("Feed name {:?} is already taken", name);
+        return Err(ProgramError::AccountAlreadyInitialized);
+    }
+    Ok(bump_seed)
+}
+
+/// Create the Index account that claims `name` for the feed. Call [`check_feed_name_free`] first.
+pub(crate) fn claim_feed_name<'a>(
+    program_id: &Pubkey,
+    index_account: &AccountInfo<'a>,
+    feed_key: &Pubkey,
+    payer_account: &AccountInfo<'a>,
+    system_program: &AccountInfo<'a>,
+    name: &str,
+    bump_seed: u8,
+) -> ProgramResult {
+    let index = Index {
+        account_type: AccountType::Index,
+        pk: *feed_key,
+        entity_account_type: AccountType::Feed,
+        key: name.to_ascii_lowercase(),
+        bump_seed,
+    };
+    try_acc_create(
+        &index,
+        index_account,
+        payer_account,
+        system_program,
+        program_id,
+        &[
+            SEED_PREFIX,
+            SEED_INDEX,
+            SEED_FEED_NAME,
+            &feed_name_seed(name),
+            &[bump_seed],
+        ],
+    )
+}
+
+/// Close the Index account that claims `name` for the feed, so another feed can take the name.
+///
+/// An empty account is left alone: a feed created before feeds claimed their names has none. An
+/// account that claims the name for another feed is left alone too, because only a feed created
+/// before the claim shares a name with another feed.
+pub(crate) fn release_feed_name(
+    program_id: &Pubkey,
+    index_account: &AccountInfo,
+    feed_key: &Pubkey,
+    payer_account: &AccountInfo,
+    name: &str,
+) -> ProgramResult {
+    check_feed_name_index(program_id, index_account, name)?;
+    if index_account.data_is_empty() {
+        return Ok(());
+    }
+    validate_program_account!(index_account, program_id, writable = true, "Index");
+    if Index::try_from(index_account)?.pk != *feed_key {
+        return Ok(());
+    }
+    try_acc_close(index_account, payer_account)
 }
 
 pub(crate) fn group_keys(group_accounts: &[&AccountInfo]) -> Vec<Pubkey> {

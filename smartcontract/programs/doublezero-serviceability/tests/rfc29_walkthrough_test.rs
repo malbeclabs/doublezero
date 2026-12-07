@@ -188,9 +188,10 @@ async fn test_a_builder_deploys_a_feed_that_sells_seats_at_once() {
             AccountMeta::new(globalstate, false),
         ],
         &builder,
-        // The group's account, then the mirror. The program checks that the builder owns each
-        // group, and it counts the feed on the group.
+        // The Index account of the feed name, the group's account, then the mirror. The program
+        // checks that the builder owns each group, and it counts the feed on the group.
         &[
+            feed_name_meta(&program_id, "Tokyo top of book"),
             AccountMeta::new(group, false),
             AccountMeta::new(mirror, false),
         ],

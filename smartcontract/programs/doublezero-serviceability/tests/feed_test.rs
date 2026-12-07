@@ -51,7 +51,7 @@ async fn feed_count(banks_client: &mut BanksClient, group: Pubkey) -> u32 {
 fn bonded_args(code: &str, exchange: Pubkey) -> FeedCreateArgs {
     FeedCreateArgs {
         code: code.to_string(),
-        name: "Bonded".to_string(),
+        name: format!("Bonded {code}"),
         exchange,
         group_count: 1,
         builder: Pubkey::new_unique(),
@@ -109,7 +109,11 @@ async fn test_feed_create_get_update_delete() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&groups[..2]),
+        &[
+            vec![feed_name_meta(&program_id, "Shreds")],
+            group_metas(&groups[..2]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -140,7 +144,14 @@ async fn test_feed_create_get_update_delete() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&[groups[2], groups[0], groups[1]]),
+        &[
+            vec![
+                feed_name_meta(&program_id, "Shreds"),
+                feed_name_meta(&program_id, "Shreds v2"),
+            ],
+            group_metas(&[groups[2], groups[0], groups[1]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -152,6 +163,7 @@ async fn test_feed_create_get_update_delete() {
     assert_eq!(feed_count(&mut banks_client, groups[1]).await, 0);
     assert_eq!(feed_count(&mut banks_client, groups[2]).await, 1);
 
+    let name_meta = current_feed_name_meta(&mut banks_client, program_id, feed_pubkey).await;
     execute_transaction_with_extra_accounts(
         &mut banks_client,
         recent_blockhash,
@@ -162,7 +174,7 @@ async fn test_feed_create_get_update_delete() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&[groups[2]]),
+        &[vec![name_meta], group_metas(&[groups[2]])].concat(),
     )
     .await;
 
@@ -198,7 +210,11 @@ async fn test_feed_create_and_update_persist_chain() {
         }),
         accounts.clone(),
         &payer,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, "Shreds")],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -227,6 +243,7 @@ async fn test_feed_create_and_update_persist_chain() {
 #[tokio::test]
 async fn test_feed_same_code_different_exchange_allowed() {
     // One code is one SKU offered in many metros; each (code, exchange) is a distinct feed account.
+    // Each feed still needs a name of its own.
     let (mut banks_client, program_id, payer, recent_blockhash) = init_test().await;
     let globalstate_pubkey =
         init_globalstate(&mut banks_client, program_id, &payer, recent_blockhash).await;
@@ -238,14 +255,17 @@ async fn test_feed_same_code_different_exchange_allowed() {
     let (london_feed, _) = get_feed_pda(&program_id, "shreds", &london);
     assert_ne!(tokyo_feed, london_feed);
 
-    for (exchange, feed_pubkey) in [(tokyo, tokyo_feed), (london, london_feed)] {
+    for (exchange, feed_pubkey, name) in [
+        (tokyo, tokyo_feed, "Shreds Tokyo"),
+        (london, london_feed, "Shreds London"),
+    ] {
         execute_transaction_with_extra_accounts(
             &mut banks_client,
             recent_blockhash,
             program_id,
             DoubleZeroInstruction::CreateFeed(FeedCreateArgs {
                 code: "shreds".to_string(),
-                name: "Shreds".to_string(),
+                name: name.to_string(),
                 exchange,
                 group_count: 1,
                 ..Default::default()
@@ -255,7 +275,11 @@ async fn test_feed_same_code_different_exchange_allowed() {
                 AccountMeta::new(globalstate_pubkey, false),
             ],
             &payer,
-            &group_metas(&[groups[0]]),
+            &[
+                vec![feed_name_meta(&program_id, name)],
+                group_metas(&[groups[0]]),
+            ]
+            .concat(),
         )
         .await;
     }
@@ -304,7 +328,11 @@ async fn test_feed_create_duplicate_rejected() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, "First")],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -318,7 +346,11 @@ async fn test_feed_create_duplicate_rejected() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, "Second")],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -352,7 +384,7 @@ async fn test_feed_create_empty_groups_rejected() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &[],
+        &[feed_name_meta(&program_id, "Empty")],
     )
     .await;
 
@@ -384,7 +416,11 @@ async fn test_feed_create_duplicate_group_rejected() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&[groups[0], groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, "Dup group")],
+            group_metas(&[groups[0], groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -416,7 +452,11 @@ async fn test_feed_create_default_exchange_rejected() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, "No default")],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -450,7 +490,11 @@ async fn test_feed_create_unauthorized_caller_rejected() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &unauthorized,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, "Unauthorized")],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -499,7 +543,11 @@ async fn test_feed_create_bonded_rejected_while_flag_clear() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, "Bonded dormant")],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -535,7 +583,11 @@ async fn test_feed_create_catalog_stays_active_with_flag_clear() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, "Catalog")],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -572,13 +624,17 @@ async fn test_feed_create_partial_bond_terms_rejected() {
         let result = try_execute_and_get_error(
             &mut banks_client,
             program_id,
-            DoubleZeroInstruction::CreateFeed(args),
+            DoubleZeroInstruction::CreateFeed(args.clone()),
             vec![
                 AccountMeta::new(feed_pubkey, false),
                 AccountMeta::new(globalstate_pubkey, false),
             ],
             &payer,
-            &group_metas(&[groups[0]]),
+            &[
+                vec![feed_name_meta(&program_id, &args.name)],
+                group_metas(&[groups[0]]),
+            ]
+            .concat(),
         )
         .await;
 
@@ -604,13 +660,17 @@ async fn test_feed_create_bonded_with_a_chain_rejected() {
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         vec![
             AccountMeta::new(feed_pubkey, false),
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, &args.name)],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -634,13 +694,17 @@ async fn test_feed_create_bond_terms_without_builder_rejected() {
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         vec![
             AccountMeta::new(feed_pubkey, false),
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, &args.name)],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -824,10 +888,11 @@ async fn test_feed_create_covered_by_bond_tier() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
         ],
@@ -872,10 +937,11 @@ async fn test_feed_update_refuses_a_chain_on_a_bonded_feed() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
         ],
@@ -935,10 +1001,11 @@ async fn test_feed_create_rate_above_tier_rejected() {
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
         ],
@@ -970,10 +1037,11 @@ async fn test_feed_create_without_bond_mirror_rejected() {
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
         ],
@@ -1012,6 +1080,9 @@ impl OnBond {
         let mut args = bonded_args(code, exchange);
         args.builder = self.builder;
         args.bond_ref = self.bond_ref;
+        // Feed names are unique, so each metro's feed on the stream takes its own name.
+        args.name = format!("{code} {exchange}");
+        let name_meta = feed_name_meta(&self.program_id, &args.name);
         let result = try_execute_and_get_error(
             banks_client,
             self.program_id,
@@ -1019,6 +1090,7 @@ impl OnBond {
             feed_accounts(feed_pubkey, self.globalstate),
             payer,
             &[
+                name_meta,
                 AccountMeta::new(self.group, false),
                 AccountMeta::new(self.mirror(), false),
             ],
@@ -1251,23 +1323,25 @@ async fn test_bonded_feed_cannot_be_deleted() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
         ],
     )
     .await;
 
+    let name_meta = current_feed_name_meta(&mut banks_client, program_id, feed_pubkey).await;
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
         DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
-        &group_metas(&[groups[0]]),
+        &[vec![name_meta], group_metas(&[groups[0]])].concat(),
     )
     .await;
 
@@ -1298,13 +1372,17 @@ async fn test_feed_create_omitting_bond_mirror_rejected() {
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         vec![
             AccountMeta::new(feed_pubkey, false),
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, &args.name)],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -1388,10 +1466,11 @@ async fn test_builder_grants_its_own_publish_rights() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &admin,
         &[
+            vec![feed_name_meta(&program_id, &args.name)],
             group_metas(&groups),
             vec![AccountMeta::new(mirror_pubkey, false)],
         ]
@@ -1520,10 +1599,11 @@ async fn test_a_mirror_update_keeps_the_claiming_feed() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
         ],
@@ -1713,10 +1793,11 @@ async fn test_a_builder_with_no_permission_deploys_against_its_own_bond() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(builder_group(&program_id), false),
             AccountMeta::new(mirror_pubkey, false),
         ],
@@ -1754,10 +1835,11 @@ async fn test_a_bond_does_not_authorize_a_builder_that_did_not_post_it() {
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &test_payer(),
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
         ],
@@ -1788,10 +1870,14 @@ async fn test_a_builder_with_no_bond_is_refused() {
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, &args.name)],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
 
@@ -1819,10 +1905,11 @@ async fn test_a_builder_whose_tier_falls_short_is_told_which() {
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(builder_group(&program_id), false),
             AccountMeta::new(mirror_pubkey, false),
         ],
@@ -1860,10 +1947,11 @@ async fn test_an_empty_account_at_the_mirror_address_authorizes_nothing() {
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(hollow_mirror, false),
         ],
@@ -1898,10 +1986,11 @@ async fn test_another_builders_mirror_does_not_authorize_the_payer() {
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &test_payer(),
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
         ],
@@ -1934,10 +2023,11 @@ async fn test_a_builder_may_list_only_its_own_groups() {
         let result = try_execute_and_get_error(
             &mut banks_client,
             program_id,
-            DoubleZeroInstruction::CreateFeed(args),
+            DoubleZeroInstruction::CreateFeed(args.clone()),
             feed_accounts(feed_pubkey, globalstate_pubkey),
             &builder,
             &[
+                feed_name_meta(&program_id, &args.name),
                 AccountMeta::new(group, false),
                 AccountMeta::new(mirror_pubkey, false),
             ],
@@ -1968,10 +2058,11 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateFeed(args),
+        DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
         &[
+            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(builder_group(&program_id), false),
             AccountMeta::new(mirror_pubkey, false),
         ],
@@ -1990,7 +2081,10 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
         }),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
-        &[],
+        &[
+            feed_name_meta(&program_id, &args.name),
+            feed_name_meta(&program_id, "Renamed"),
+        ],
     )
     .await;
     assert_eq!(
@@ -2092,7 +2186,10 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
         }),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &stranger,
-        &[],
+        &[
+            feed_name_meta(&program_id, "Renamed"),
+            feed_name_meta(&program_id, "Hijacked"),
+        ],
     )
     .await;
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::NotAllowed));
@@ -2117,7 +2214,10 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
         }),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
-        &[],
+        &[
+            feed_name_meta(&program_id, "Renamed"),
+            feed_name_meta(&program_id, "Flagless"),
+        ],
     )
     .await;
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::NotAllowed));
@@ -2149,7 +2249,10 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
         }),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
-        &[],
+        &[
+            feed_name_meta(&program_id, "Renamed"),
+            feed_name_meta(&program_id, "Late"),
+        ],
     )
     .await;
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::NotAllowed));
@@ -2201,7 +2304,7 @@ async fn create_catalog_feed(
         }),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         payer,
-        &group_metas(groups),
+        &[vec![feed_name_meta(&program_id, code)], group_metas(groups)].concat(),
     )
     .await;
     feed_pubkey
@@ -2243,7 +2346,11 @@ async fn test_a_feed_cannot_list_a_private_group() {
         }),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, "Private")],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::PrivateGroupInFeed));
@@ -2454,24 +2561,26 @@ async fn test_feed_delete_skips_a_deleted_group() {
     .await;
     assert!(account_is_closed(&mut banks_client, groups[1]).await);
 
+    let name_meta = current_feed_name_meta(&mut banks_client, program_id, feed_pubkey).await;
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
         DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
-        &group_metas(&[groups[1], groups[0]]),
+        &[vec![name_meta], group_metas(&[groups[1], groups[0]])].concat(),
     )
     .await;
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::InvalidArgument));
 
+    let name_meta = current_feed_name_meta(&mut banks_client, program_id, feed_pubkey).await;
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
         DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
-        &group_metas(&groups),
+        &[vec![name_meta], group_metas(&groups)].concat(),
     )
     .await;
     assert_eq!(result, Ok(()));
@@ -2518,7 +2627,11 @@ async fn test_feed_create_refuses_a_group_at_its_maximum_feed_count() {
         }),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
-        &group_metas(&[groups[0]]),
+        &[
+            vec![feed_name_meta(&program_id, "Full")],
+            group_metas(&[groups[0]]),
+        ]
+        .concat(),
     )
     .await;
     assert_eq!(
@@ -2566,13 +2679,14 @@ async fn test_feed_delete_refuses_a_group_whose_count_is_zero() {
         .await;
         assert_eq!(result, Ok(()));
 
+        let name_meta = current_feed_name_meta(&mut banks_client, program_id, feed_pubkey).await;
         let result = try_execute_and_get_error(
             &mut banks_client,
             program_id,
             DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
             feed_accounts(feed_pubkey, globalstate_pubkey),
             &payer,
-            &group_metas(&groups),
+            &[vec![name_meta], group_metas(&groups)].concat(),
         )
         .await;
         if feed_count == 0 {

@@ -66,34 +66,40 @@ impl UpdateFeedCommand {
         let mut instructions = Vec::with_capacity(pubkeys.len());
         for pubkey in &pubkeys {
             // The program takes the groups that change, not the whole list, so the command reads
-            // the feed's groups now. A rename or a chain change costs no read. A swap of 20 groups
-            // for 20 others needs 40 group accounts, which do not fit in one transaction. Make
-            // that swap in two updates.
-            let (read_groups, added, removed) = match &self.groups {
-                Some(groups) => {
-                    let AccountData::Feed(feed) = client.get(*pubkey)? else {
-                        eyre::bail!("{pubkey} is not a feed");
-                    };
-                    (
-                        feed.groups.clone(),
-                        groups
-                            .iter()
-                            .filter(|group| !feed.groups.contains(group))
-                            .copied()
-                            .collect(),
-                        feed.groups
-                            .iter()
-                            .filter(|group| !groups.contains(group))
-                            .copied()
-                            .collect(),
-                    )
-                }
-                None => (Vec::new(), Vec::new(), Vec::new()),
+            // the feed's groups now. A rename reads the feed's current name, because the program
+            // gives that name back. A chain change costs no read. A swap of 20 groups for 20
+            // others needs 40 group accounts, which do not fit in one transaction. Make that swap
+            // in two updates.
+            let feed = if self.groups.is_some() || self.name.is_some() {
+                let AccountData::Feed(feed) = client.get(*pubkey)? else {
+                    eyre::bail!("{pubkey} is not a feed");
+                };
+                Some(feed)
+            } else {
+                None
+            };
+            let read_name = feed.as_ref().map(|feed| feed.name.as_str()).unwrap_or("");
+            let (read_groups, added, removed) = match (&self.groups, &feed) {
+                (Some(groups), Some(feed)) => (
+                    feed.groups.clone(),
+                    groups
+                        .iter()
+                        .filter(|group| !feed.groups.contains(group))
+                        .copied()
+                        .collect(),
+                    feed.groups
+                        .iter()
+                        .filter(|group| !groups.contains(group))
+                        .copied()
+                        .collect(),
+                ),
+                _ => (Vec::new(), Vec::new(), Vec::new()),
             };
             instructions.push(update_feed(
                 &program_id,
                 &payer,
                 pubkey,
+                read_name,
                 &read_groups,
                 &added,
                 &removed,
@@ -136,11 +142,22 @@ mod tests {
         let program_id = client.get_program_id();
         let payer = client.get_payer();
         let (pda_pubkey, _) = get_feed_pda(&program_id, "test_feed", &Pubkey::new_unique());
+        client
+            .expect_get()
+            .with(predicate::eq(pda_pubkey))
+            .returning(move |_| {
+                Ok(AccountData::Feed(Feed {
+                    account_type: AccountType::Feed,
+                    name: "Old Feed".to_string(),
+                    ..Default::default()
+                }))
+            });
 
         let expected = update_feed(
             &program_id,
             &payer,
             &pda_pubkey,
+            "Old Feed",
             &[],
             &[],
             &[],
@@ -190,6 +207,7 @@ mod tests {
             &program_id,
             &payer,
             &feed_pk,
+            "",
             &[kept, removed],
             &[added],
             &[removed],
@@ -222,8 +240,17 @@ mod tests {
         let args = chain_args();
 
         let expected = vec![
-            update_feed(&program_id, &payer, &feed_a, &[], &[], &[], args.clone()),
-            update_feed(&program_id, &payer, &feed_b, &[], &[], &[], args),
+            update_feed(
+                &program_id,
+                &payer,
+                &feed_a,
+                "",
+                &[],
+                &[],
+                &[],
+                args.clone(),
+            ),
+            update_feed(&program_id, &payer, &feed_b, "", &[], &[], &[], args),
         ];
         client
             .expect_send_instructions()
@@ -255,6 +282,7 @@ mod tests {
                 &program_id,
                 &payer,
                 &feed_pk,
+                "",
                 &[],
                 &[],
                 &[],
@@ -352,6 +380,7 @@ mod tests {
                 &program_id,
                 &payer,
                 &Pubkey::new_unique(),
+                "",
                 &[],
                 &[],
                 &[],

@@ -4,7 +4,10 @@ use crate::{
     pda::get_feed_pda,
     processors::{
         bond_mirror::split_bond_mirror,
-        feed::{add_feed_to_groups, check_groups_on_bond, group_keys, next_group_accounts},
+        feed::{
+            add_feed_to_groups, check_feed_name_free, check_groups_on_bond, claim_feed_name,
+            group_keys, next_group_accounts,
+        },
     },
     seeds::{SEED_FEED, SEED_PREFIX},
     serializer::{try_acc_create, try_acc_write},
@@ -78,6 +81,7 @@ pub fn process_create_feed(
     let globalstate_account = next_account_info(accounts_iter)?;
     let payer_account = next_account_info(accounts_iter)?;
     let system_program = next_account_info(accounts_iter)?;
+    let name_index_account = next_account_info(accounts_iter)?;
     let group_accounts = next_group_accounts(accounts_iter, value.group_count)?;
     let groups = group_keys(&group_accounts);
 
@@ -159,6 +163,7 @@ pub fn process_create_feed(
     if let Some((_, mirror)) = claimed_mirror.as_mut() {
         claim_bond(mirror, feed_account.key, &code)?;
     }
+    let name_bump_seed = check_feed_name_free(program_id, name_index_account, &value.name)?;
 
     let feed = Feed {
         account_type: AccountType::Feed,
@@ -196,6 +201,15 @@ pub fn process_create_feed(
         ],
     )?;
 
+    claim_feed_name(
+        program_id,
+        name_index_account,
+        feed_account.key,
+        payer_account,
+        system_program,
+        &value.name,
+        name_bump_seed,
+    )?;
     add_feed_to_groups(program_id, &group_accounts, payer_account, accounts)?;
 
     // Count this feed on the bond. The feed account is created first, so a failure anywhere

@@ -92,7 +92,11 @@ async fn catalog_feed(code: &str) -> (BanksClient, Pubkey, Keypair, Pubkey, Pubk
         }),
         feed_accounts(feed, globalstate),
         &payer,
-        &group_metas(&groups),
+        &[
+            vec![feed_name_meta(&program_id, "Catalog")],
+            group_metas(&groups),
+        ]
+        .concat(),
     )
     .await;
 
@@ -173,6 +177,7 @@ async fn bonded_feed_owned_by(
         feed_accounts(feed, globalstate),
         &payer,
         &[
+            feed_name_meta(&program_id, "Bonded"),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror, false),
         ],
@@ -1362,13 +1367,14 @@ async fn test_a_retiring_feed_cannot_be_deleted_before_its_notice_ends() {
     .await;
 
     let groups = feed_groups(&mut banks_client, feed).await;
+    let name_meta = current_feed_name_meta(&mut banks_client, program_id, feed).await;
     let result = try_execute_and_get_error(
         &mut banks_client,
         program_id,
         DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
         feed_accounts(feed, globalstate),
         &payer,
-        &group_metas(&groups),
+        &[vec![name_meta], group_metas(&groups)].concat(),
     )
     .await;
     assert_custom_at_ix0(
@@ -1418,6 +1424,7 @@ async fn test_a_retired_feed_deletes() {
 
     let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
     let groups = feed_groups(&mut banks_client, feed).await;
+    let name_meta = current_feed_name_meta(&mut banks_client, program_id, feed).await;
     execute_transaction_with_extra_accounts(
         &mut banks_client,
         recent_blockhash,
@@ -1425,7 +1432,7 @@ async fn test_a_retired_feed_deletes() {
         DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
         feed_accounts(feed, globalstate),
         &payer,
-        &group_metas(&groups),
+        &[vec![name_meta], group_metas(&groups)].concat(),
     )
     .await;
     assert_eq!(get_account_data(&mut banks_client, feed).await, None);
@@ -1780,6 +1787,7 @@ async fn test_a_seeded_feed_matches_what_create_feed_writes() {
         feed_accounts(feed_key, globalstate),
         &payer,
         &[
+            feed_name_meta(&program_id, "Shape check"),
             AccountMeta::new(group, false),
             AccountMeta::new(mirror, false),
         ],

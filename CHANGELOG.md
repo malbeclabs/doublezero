@@ -6,7 +6,15 @@ All notable changes to this project will be documented in this file.
 
 ### Breaking
 
+- Serviceability
+  - `CreateFeed`, `DeleteFeed`, and an `UpdateFeed` that sets a name take the Index account of each feed name right after the system program, so a client from an older release fails against the new program. Deploy the program and the SDK and CLI together.
+
 ### Changes
+
+- Serviceability
+  - `CreateFeed` refuses a name that another feed already uses, in any ASCII case, with `AccountAlreadyInitialized`. Each feed claims its name with an Index account derived from the SHA-256 of the lowercase name, so names keep their spaces and their 64-byte limit. (#4516)
+  - `UpdateFeed` moves the claim to the new name and refuses a name that another feed holds. `DeleteFeed` gives the name back, so a new feed can take it.
+  - An `UpdateFeed` to the feed's own name claims the name for a feed created before this change. Run `doublezero feed update --pubkey <feed> --name <its name>` for each existing feed after the deploy.
 
 ## [v0.51.0](https://github.com/malbeclabs/doublezero/compare/client/v0.50.0...client/v0.51.0) - 2026-12-04
 

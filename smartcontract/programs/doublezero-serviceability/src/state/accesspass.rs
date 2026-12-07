@@ -364,9 +364,10 @@ impl AccessPass {
     /// are what an EdgeSeat sells. Does NOT touch `connection_count`, which the user
     /// create/delete processors maintain independently.
     ///
-    /// The multicast count includes only the multicast users that publish or subscribe. A multicast
-    /// user with no group is counted in `connection_count` alone. How many users each purchased feed
-    /// admits is capped separately by its [`FeedSeat`] (see [`Self::try_take_feed_seat`]).
+    /// The multicast count includes every multicast user that `CreateUser` creates, and every
+    /// multicast user that joins a public group or a feed. A user that `CreateSubscribeUser` creates
+    /// in only private groups is counted in `connection_count` alone. How many users each purchased
+    /// feed admits is capped separately by its [`FeedSeat`] (see [`Self::try_take_feed_seat`]).
     pub fn try_take_pass_seat(&mut self, user_type: UserType) -> Result<(), DoubleZeroError> {
         let enforce_caps = matches!(self.accesspass_type, AccessPassType::EdgeSeat(_));
         match user_type {

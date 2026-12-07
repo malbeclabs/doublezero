@@ -25,7 +25,8 @@ pub struct UpdateDeviceCliCommand {
     /// Updated code for the device
     #[arg(long, value_parser = validate_code)]
     pub code: Option<String>,
-    /// Updated public IPv4 address for the device (e.g. 10.0.0.1)
+    /// Updated public IPv4 address for the device (e.g. 10.0.0.1). 0.0.0.0 removes the
+    /// public IP of a transit device
     #[arg(long)]
     pub public_ip: Option<Ipv4Addr>,
     /// Updated list of DZ prefixes in comma-separated CIDR format (e.g. 10.1.0.0/16,10.2.0.0/16)
@@ -114,7 +115,9 @@ impl UpdateDeviceCliCommand {
                 return Err(eyre::eyre!("Device with code '{}' already exists", code));
             }
         }
-        if let Some(public_ip) = &self.public_ip {
+        // 0.0.0.0 is "no public IP", which several transit devices can share.
+        let new_public_ip = self.public_ip.filter(|ip| !ip.is_unspecified());
+        if let Some(public_ip) = &new_public_ip {
             if devices
                 .iter()
                 .any(|(pk, d)| d.public_ip == *public_ip && *pk != pubkey)
@@ -127,7 +130,7 @@ impl UpdateDeviceCliCommand {
         }
 
         // Check if updated public_ip conflicts with dz_prefixes
-        if let Some(new_public_ip) = &self.public_ip {
+        if let Some(new_public_ip) = &new_public_ip {
             let own_dz_prefixes = self
                 .dz_prefixes
                 .as_ref()
@@ -819,5 +822,56 @@ mod tests {
     #[test]
     fn test_cli_device_update_leaves_agent_ip_alone() {
         run_update_agent_ip(&["--max-users", "64"], None);
+    }
+
+    #[test]
+    fn test_cli_device_update_removes_transit_public_ip() {
+        let mut client = create_test_client();
+        let (pda_pubkey, _) = get_device_pda(&client.get_program_id(), 1);
+        let device = Device {
+            account_type: AccountType::Device,
+            code: "transit1".to_string(),
+            device_type: DeviceType::Transit,
+            public_ip: [1, 2, 3, 4].into(),
+            dz_prefixes: "110.1.0.0/23".parse().unwrap(),
+            status: DeviceStatus::Activated,
+            ..Default::default()
+        };
+        // Another transit device already has no public IP: 0.0.0.0 is not a duplicate.
+        let other = Device {
+            account_type: AccountType::Device,
+            code: "transit2".to_string(),
+            device_type: DeviceType::Transit,
+            public_ip: std::net::Ipv4Addr::UNSPECIFIED,
+            dz_prefixes: "110.2.0.0/23".parse().unwrap(),
+            status: DeviceStatus::Activated,
+            ..Default::default()
+        };
+        let device_list =
+            HashMap::from([(pda_pubkey, device.clone()), (Pubkey::new_unique(), other)]);
+
+        client
+            .expect_check_requirements()
+            .with(predicate::eq(CHECK_ID_JSON | CHECK_BALANCE))
+            .returning(|_| Ok(()));
+        client
+            .expect_get_device()
+            .returning(move |_| Ok((pda_pubkey, device.clone())));
+        client
+            .expect_list_device()
+            .with(predicate::eq(ListDeviceCommand))
+            .returning(move |_| Ok(device_list.clone()));
+        client
+            .expect_update_device()
+            .withf(move |cmd| {
+                cmd.pubkey == pda_pubkey && cmd.public_ip == Some(std::net::Ipv4Addr::UNSPECIFIED)
+            })
+            .times(1)
+            .returning(|_| Ok(Signature::default()));
+
+        let mut cmd = parse_update(&["--public-ip", "0.0.0.0"]).unwrap();
+        cmd.pubkey = pda_pubkey.to_string();
+        let mut output = Vec::new();
+        block_on(cmd.execute(&cli_context_default_for_tests(), &client, &mut output)).unwrap();
     }
 }

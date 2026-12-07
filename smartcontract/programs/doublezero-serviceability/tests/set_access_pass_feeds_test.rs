@@ -131,8 +131,8 @@ async fn create_feed(
         ],
         payer,
         &[
-            vec![feed_name_meta(&program_id, code)],
             group_metas(&groups),
+            vec![feed_name_meta(&program_id, code)],
         ]
         .concat(),
     )

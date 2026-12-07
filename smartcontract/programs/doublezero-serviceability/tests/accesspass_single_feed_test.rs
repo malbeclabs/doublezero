@@ -108,8 +108,8 @@ impl Setup {
             ],
             &self.payer,
             &[
-                vec![feed_name_meta(&self.program_id, code)],
                 group_metas(&groups),
+                vec![feed_name_meta(&self.program_id, code)],
             ]
             .concat(),
         )

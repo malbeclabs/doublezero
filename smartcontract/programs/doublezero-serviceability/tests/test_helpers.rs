@@ -161,9 +161,8 @@ pub async fn current_feed_name_meta(
     feed_name_meta(&program_id, &name)
 }
 
-/// The writable Index account that claims the feed name `name`. `CreateFeed` and `DeleteFeed`
-/// take it right after the system program, and a renaming `UpdateFeed` takes the one of the
-/// current name and then the one of the new name.
+/// The writable Index account that claims the feed name `name`. `CreateFeed`, `DeleteFeed` and a
+/// renaming `UpdateFeed` take it after the groups. The program finds it by address.
 #[allow(dead_code)]
 pub fn feed_name_meta(program_id: &Pubkey, name: &str) -> AccountMeta {
     AccountMeta::new(

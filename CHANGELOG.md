@@ -6,15 +6,15 @@ All notable changes to this project will be documented in this file.
 
 ### Breaking
 
-- Serviceability
-  - `CreateFeed`, `DeleteFeed`, and an `UpdateFeed` that sets a name take the Index account of each feed name right after the system program, so a client from an older release fails against the new program. Deploy the program and the SDK and CLI together.
-
 ### Changes
 
 - Serviceability
   - `CreateFeed` refuses a name that another feed already uses, in any ASCII case, with `AccountAlreadyInitialized`. Each feed claims its name with an Index account derived from the SHA-256 of the lowercase name, so names keep their spaces and their 64-byte limit. (#4516)
   - `UpdateFeed` moves the claim to the new name and refuses a name that another feed holds. `DeleteFeed` gives the name back, so a new feed can take it.
-  - An `UpdateFeed` to the feed's own name claims the name for a feed created before this change. Run `doublezero feed update --pubkey <feed> --name <its name>` for each existing feed after the deploy.
+  - The Index accounts ride after the groups and are optional, so a client from an older release still creates, renames and deletes feeds. Such a call neither claims nor gives back a name.
+  - An `UpdateFeed` to the feed's own name claims the name for a feed created before this change.
+- CLI
+  - New `doublezero migrate feed-name` claims the name of each feed that has no claim, after the program deploy. It lists the names that it cannot claim, such as a name that two feeds share or a claim that names another feed, and it takes `--dry-run` and `--yes`.
 
 ## [v0.51.0](https://github.com/malbeclabs/doublezero/compare/client/v0.50.0...client/v0.51.0) - 2026-12-04
 

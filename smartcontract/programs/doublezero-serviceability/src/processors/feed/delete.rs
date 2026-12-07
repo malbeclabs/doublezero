@@ -3,6 +3,7 @@ use crate::{
     error::DoubleZeroError,
     processors::feed::{
         group_keys, next_group_accounts, release_feed_name, remove_feed_from_groups,
+        split_feed_name_index,
     },
     serializer::try_acc_close,
     state::{
@@ -33,7 +34,6 @@ pub fn process_delete_feed(
     let globalstate_account = next_account_info(accounts_iter)?;
     let payer_account = next_account_info(accounts_iter)?;
     let _system_program = next_account_info(accounts_iter)?;
-    let name_index_account = next_account_info(accounts_iter)?;
 
     assert!(payer_account.is_signer, "Payer must be a signer");
     assert_eq!(feed_account.owner, program_id, "Invalid PDA Account Owner");
@@ -56,10 +56,15 @@ pub fn process_delete_feed(
         return Err(DoubleZeroError::InvalidArgument.into());
     }
 
+    // The Index account of the feed's name, which the delete gives back. Optional for older
+    // clients.
+    let (name_index_account, authorize_candidates) =
+        split_feed_name_index(program_id, &feed.name, accounts_iter.collect());
+
     let globalstate = GlobalState::load(program_id, globalstate_account)?;
     authorize(
         program_id,
-        accounts_iter,
+        &mut authorize_candidates.into_iter(),
         payer_account.key,
         &globalstate,
         FEED_ADMIN_FLAGS,
@@ -92,13 +97,15 @@ pub fn process_delete_feed(
 
     remove_feed_from_groups(program_id, &group_accounts, payer_account, accounts)?;
     // Free the name, so a new feed can take it.
-    release_feed_name(
-        program_id,
-        name_index_account,
-        feed_account.key,
-        payer_account,
-        &feed.name,
-    )?;
+    if let Some(name_index_account) = name_index_account {
+        release_feed_name(
+            program_id,
+            name_index_account,
+            feed_account.key,
+            payer_account,
+            &feed.name,
+        )?;
+    }
 
     msg!("Deleted feed: {}", feed_account.key);
 

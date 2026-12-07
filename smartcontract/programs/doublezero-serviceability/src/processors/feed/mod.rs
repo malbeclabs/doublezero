@@ -42,8 +42,28 @@ pub(crate) fn next_group_accounts<'a, 'b: 'a>(
         .collect()
 }
 
+/// Find the Index account of the feed name `name` in `tail`, and return it with the rest of `tail`.
+///
+/// The account is optional. A client from before feeds claimed their names does not send it, and
+/// the instruction then neither claims nor gives back a name, as before. The account is found by
+/// its address rather than its place, so it can ride after the groups and the bond mirror, and it
+/// is taken out of the rest so the Permission account is still what `authorize` reads next.
+pub(crate) fn split_feed_name_index<'a, 'b: 'a>(
+    program_id: &Pubkey,
+    name: &str,
+    tail: Vec<&'a AccountInfo<'b>>,
+) -> (Option<&'a AccountInfo<'b>>, Vec<&'a AccountInfo<'b>>) {
+    let (key, _) = get_feed_name_index_pda(program_id, name);
+    let found = tail.iter().copied().find(|account| account.key == &key);
+    let rest = tail
+        .into_iter()
+        .filter(|account| account.key != &key)
+        .collect();
+    (found, rest)
+}
+
 /// Check that `index_account` is the Index account of the feed name `name`, and return its bump.
-pub(crate) fn check_feed_name_index(
+fn check_feed_name_index(
     program_id: &Pubkey,
     index_account: &AccountInfo,
     name: &str,

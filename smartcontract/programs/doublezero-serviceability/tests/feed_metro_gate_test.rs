@@ -344,8 +344,8 @@ async fn create_feed(
         ],
         &fixture.payer,
         &[
-            vec![feed_name_meta(&fixture.program_id, code)],
             group_metas(&groups),
+            vec![feed_name_meta(&fixture.program_id, code)],
         ]
         .concat(),
     )
@@ -398,9 +398,9 @@ async fn create_bonded_feed(
         ],
         &fixture.payer,
         &[
-            vec![feed_name_meta(&fixture.program_id, code)],
             group_metas(&groups),
             vec![AccountMeta::new(mirror_pubkey, false)],
+            vec![feed_name_meta(&fixture.program_id, code)],
         ]
         .concat(),
     )

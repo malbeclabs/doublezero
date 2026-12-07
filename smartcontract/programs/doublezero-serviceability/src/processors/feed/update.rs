@@ -2,10 +2,10 @@ use crate::{
     authorize::{authorize, FEED_ADMIN_FLAGS},
     error::DoubleZeroError,
     processors::feed::{
-        add_feed_to_groups, check_feed_name_free, check_feed_name_index, check_groups_on_bond,
-        claim_feed_name,
+        add_feed_to_groups, check_feed_name_free, check_groups_on_bond, claim_feed_name,
         create::{validate_feed_groups, validate_feed_name},
         group_keys, next_group_accounts, release_feed_name, remove_feed_from_groups,
+        split_feed_name_index,
     },
     serializer::try_acc_write,
     state::{
@@ -21,7 +21,6 @@ use solana_program::{
     account_info::{next_account_info, AccountInfo},
     entrypoint::ProgramResult,
     msg,
-    program_error::ProgramError,
     pubkey::Pubkey,
 };
 
@@ -29,10 +28,10 @@ use solana_program::{
 /// the chain are mutable.
 ///
 /// A name change takes the Index account of the feed's current name and the Index account of the
-/// new name, right after the system program. The feed claims the new name and gives back the
-/// current one. When the two names are the same without ASCII case, the instruction takes the
-/// same account twice, and the feed claims the name if it has no claim yet. That is how a feed
-/// created before feeds claimed their names gets its claim.
+/// new name, after the groups. The feed claims the new name and gives back the current one. When
+/// the two names are the same without ASCII case, they share one Index account, and the feed
+/// claims the name if it has no claim yet. That is how a feed created before feeds claimed their
+/// names gets its claim. Both accounts are optional, so an older client still renames a feed.
 #[derive(BorshSerialize, BorshDeserializeIncremental, PartialEq, Debug, Clone, Default)]
 pub struct FeedUpdateArgs {
     pub name: Option<String>,
@@ -63,13 +62,6 @@ pub fn process_update_feed(
     let globalstate_account = next_account_info(accounts_iter)?;
     let payer_account = next_account_info(accounts_iter)?;
     let system_program = next_account_info(accounts_iter)?;
-    let name_index_accounts = match value.name {
-        Some(_) => Some((
-            next_account_info(accounts_iter)?,
-            next_account_info(accounts_iter)?,
-        )),
-        None => None,
-    };
     let added_accounts = next_group_accounts(accounts_iter, value.added_group_count)?;
     let removed_accounts = next_group_accounts(accounts_iter, value.removed_group_count)?;
     let added = group_keys(&added_accounts);
@@ -85,6 +77,22 @@ pub fn process_update_feed(
 
     let globalstate = GlobalState::load(program_id, globalstate_account)?;
     let mut feed = Feed::try_from(feed_account)?;
+
+    // The Index accounts of the current and the new name, found by address. Optional for older
+    // clients. Two names that differ only in ASCII case share one account.
+    let tail: Vec<&AccountInfo> = accounts_iter.collect();
+    let (current_index_account, new_index_account, authorize_candidates) = match &value.name {
+        Some(name) if !feed.name.eq_ignore_ascii_case(name) => {
+            let (current, rest) = split_feed_name_index(program_id, &feed.name, tail);
+            let (new, rest) = split_feed_name_index(program_id, name, rest);
+            (current, new, rest)
+        }
+        Some(name) => {
+            let (same, rest) = split_feed_name_index(program_id, name, tail);
+            (None, same, rest)
+        }
+        None => (None, None, tail),
+    };
 
     // A bonded feed's own builder may rename it and add groups, held to the same rule as at
     // create: every group it adds must be the builder's own. It may not remove one: a subscriber's
@@ -116,7 +124,7 @@ pub fn process_update_feed(
     } else {
         authorize(
             program_id,
-            accounts_iter,
+            &mut authorize_candidates.into_iter(),
             payer_account.key,
             &globalstate,
             FEED_ADMIN_FLAGS,
@@ -156,15 +164,12 @@ pub fn process_update_feed(
     }
 
     let read_name = feed.name.clone();
-    if let (Some(name), Some((current_index_account, new_index_account))) =
-        (&value.name, name_index_accounts)
-    {
+    if let Some(name) = &value.name {
         rename_feed(
             program_id,
             &mut feed,
             feed_account.key,
             name,
-            current_index_account,
             new_index_account,
             payer_account,
             system_program,
@@ -185,16 +190,14 @@ pub fn process_update_feed(
     add_feed_to_groups(program_id, &added_accounts, payer_account, accounts)?;
     // Give back the old name last. The release moves lamports by hand, and the runtime refuses a
     // later call to the system program, such as the one that grows an account, after that.
-    if let (Some(name), Some((current_index_account, _))) = (&value.name, name_index_accounts) {
-        if !read_name.eq_ignore_ascii_case(name) {
-            release_feed_name(
-                program_id,
-                current_index_account,
-                feed_account.key,
-                payer_account,
-                &read_name,
-            )?;
-        }
+    if let Some(current_index_account) = current_index_account {
+        release_feed_name(
+            program_id,
+            current_index_account,
+            feed_account.key,
+            payer_account,
+            &read_name,
+        )?;
     }
 
     msg!("Updated feed: {}", feed_account.key);
@@ -202,33 +205,26 @@ pub fn process_update_feed(
     Ok(())
 }
 
-/// Give the feed the name `name` and claim the name. The caller gives back the old name.
-#[allow(clippy::too_many_arguments)]
+/// Give the feed the name `name`, and claim the name when the caller sent its Index account. The
+/// caller gives back the old name.
 fn rename_feed<'a>(
     program_id: &Pubkey,
     feed: &mut Feed,
     feed_key: &Pubkey,
     name: &str,
-    current_index_account: &AccountInfo<'a>,
-    new_index_account: &AccountInfo<'a>,
+    new_index_account: Option<&AccountInfo<'a>>,
     payer_account: &AccountInfo<'a>,
     system_program: &AccountInfo<'a>,
 ) -> ProgramResult {
-    if feed.name.eq_ignore_ascii_case(name) {
-        // The name stays, so both accounts are its one Index account.
-        if current_index_account.key != new_index_account.key {
-            msg!("Pass the Index account of the feed name twice, because the name stays");
-            return Err(DoubleZeroError::InvalidArgument.into());
-        }
-        let bump_seed = check_feed_name_index(program_id, new_index_account, name)?;
-        if !new_index_account.data_is_empty() {
-            if new_index_account.owner != program_id
-                || Index::try_from(new_index_account)?.pk != *feed_key
-            {
-                msg!("Feed name {:?} is already taken", name);
-                return Err(ProgramError::AccountAlreadyInitialized);
-            }
-        } else {
+    if let Some(new_index_account) = new_index_account {
+        let keeps_name = feed.name.eq_ignore_ascii_case(name);
+        let claimed_here = keeps_name
+            && !new_index_account.data_is_empty()
+            && new_index_account.owner == program_id
+            && Index::try_from(new_index_account)?.pk == *feed_key;
+        // A feed that keeps its name and already holds the claim has nothing to claim.
+        if !claimed_here {
+            let bump_seed = check_feed_name_free(program_id, new_index_account, name)?;
             claim_feed_name(
                 program_id,
                 new_index_account,
@@ -239,19 +235,6 @@ fn rename_feed<'a>(
                 bump_seed,
             )?;
         }
-    } else {
-        // Checked here, though the release comes last, so a wrong account fails before any write.
-        check_feed_name_index(program_id, current_index_account, &feed.name)?;
-        let bump_seed = check_feed_name_free(program_id, new_index_account, name)?;
-        claim_feed_name(
-            program_id,
-            new_index_account,
-            feed_key,
-            payer_account,
-            system_program,
-            name,
-            bump_seed,
-        )?;
     }
     feed.name = name.to_string();
     Ok(())

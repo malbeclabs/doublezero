@@ -1,9 +1,9 @@
 //! Feed names are unique. `CreateFeed` claims a feed's name with an Index account at an address
 //! derived from the name, `UpdateFeed` moves the claim to a new name, and `DeleteFeed` gives it
-//! back.
+//! back. The Index accounts are optional, so a client from before this change still works and
+//! claims or gives back nothing.
 
 use doublezero_serviceability::{
-    error::DoubleZeroError,
     instructions::DoubleZeroInstruction,
     pda::{get_feed_name_index_pda, get_feed_pda, get_globalstate_pda},
     processors::{
@@ -72,8 +72,8 @@ async fn try_create_feed(
         feed_accounts(feed, f.globalstate),
         &f.payer,
         &[
-            feed_name_meta(&f.program_id, name),
             AccountMeta::new(f.group, false),
+            feed_name_meta(&f.program_id, name),
         ],
     )
     .await;
@@ -181,9 +181,10 @@ async fn test_feed_create_refuses_a_name_another_feed_uses() {
     );
 }
 
-/// A create must pass the Index account of the name it asks for.
+/// A client from before feeds claimed their names sends no Index account. The create still
+/// succeeds, as before, and claims nothing.
 #[tokio::test]
-async fn test_feed_create_refuses_the_index_account_of_another_name() {
+async fn test_feed_create_from_an_older_client_claims_nothing() {
     let mut f = setup().await;
     let exchange = Pubkey::new_unique();
     let (feed, _) = get_feed_pda(&f.program_id, "shreds", &exchange);
@@ -199,14 +200,12 @@ async fn test_feed_create_refuses_the_index_account_of_another_name() {
         }),
         feed_accounts(feed, f.globalstate),
         &f.payer,
-        &[
-            feed_name_meta(&f.program_id, "Other"),
-            AccountMeta::new(f.group, false),
-        ],
+        &[AccountMeta::new(f.group, false)],
     )
     .await;
-    assert_custom_at_ix0(&result, custom_code(DoubleZeroError::InvalidArgument));
-    assert!(account_is_closed(&mut f.banks_client, feed).await);
+    assert_eq!(result, Ok(()));
+    assert_eq!(feed_name(&mut f, feed).await, "Shreds");
+    assert_eq!(name_claim(&mut f, "Shreds").await, None);
 }
 
 /// `UpdateFeed` cannot rename a feed to a name that another feed holds, and the refused rename
@@ -281,17 +280,85 @@ async fn test_feed_rename_to_another_case_keeps_the_claim() {
     );
 }
 
-/// A rename must pass the Index account of the feed's current name, so the program can give it
-/// back.
+/// A rename from an older client sends no Index account. The rename still succeeds, and the
+/// claims stay as they were: the feed keeps the claim on its old name.
 #[tokio::test]
-async fn test_feed_rename_refuses_the_index_account_of_another_name() {
+async fn test_feed_rename_from_an_older_client_leaves_the_claims() {
     let mut f = setup().await;
     let alpha = create_feed(&mut f, "alpha", "Alpha").await;
 
-    let result = try_rename_feed(&mut f, alpha, "Unrelated", "Gamma").await;
-    assert_custom_at_ix0(&result, custom_code(DoubleZeroError::InvalidArgument));
-    assert_eq!(feed_name(&mut f, alpha).await, "Alpha");
+    let result = try_execute_and_get_error(
+        &mut f.banks_client,
+        f.program_id,
+        DoubleZeroInstruction::UpdateFeed(FeedUpdateArgs {
+            name: Some("Gamma".to_string()),
+            ..Default::default()
+        }),
+        feed_accounts(alpha, f.globalstate),
+        &f.payer,
+        &[],
+    )
+    .await;
+    assert_eq!(result, Ok(()));
+    assert_eq!(feed_name(&mut f, alpha).await, "Gamma");
+    assert_eq!(
+        name_claim(&mut f, "Alpha").await.map(|index| index.pk),
+        Some(alpha)
+    );
     assert_eq!(name_claim(&mut f, "Gamma").await, None);
+}
+
+/// A rename that sends only the Index account of the new name claims it and leaves the old claim.
+#[tokio::test]
+async fn test_feed_rename_with_only_the_new_name_account_claims_it() {
+    let mut f = setup().await;
+    let alpha = create_feed(&mut f, "alpha", "Alpha").await;
+
+    let result = try_execute_and_get_error(
+        &mut f.banks_client,
+        f.program_id,
+        DoubleZeroInstruction::UpdateFeed(FeedUpdateArgs {
+            name: Some("Gamma".to_string()),
+            ..Default::default()
+        }),
+        feed_accounts(alpha, f.globalstate),
+        &f.payer,
+        &[feed_name_meta(&f.program_id, "Gamma")],
+    )
+    .await;
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        name_claim(&mut f, "Gamma").await.map(|index| index.pk),
+        Some(alpha)
+    );
+    assert_eq!(
+        name_claim(&mut f, "Alpha").await.map(|index| index.pk),
+        Some(alpha)
+    );
+}
+
+/// A delete from an older client sends no Index account. The delete still succeeds, and the claim
+/// stays until the feed name migration reports it and an admin removes it.
+#[tokio::test]
+async fn test_feed_delete_from_an_older_client_leaves_the_claim() {
+    let mut f = setup().await;
+    let alpha = create_feed(&mut f, "alpha", "Alpha").await;
+
+    let result = try_execute_and_get_error(
+        &mut f.banks_client,
+        f.program_id,
+        DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
+        feed_accounts(alpha, f.globalstate),
+        &f.payer,
+        &[AccountMeta::new(f.group, false)],
+    )
+    .await;
+    assert_eq!(result, Ok(()));
+    assert!(account_is_closed(&mut f.banks_client, alpha).await);
+    assert_eq!(
+        name_claim(&mut f, "Alpha").await.map(|index| index.pk),
+        Some(alpha)
+    );
 }
 
 /// A delete gives the name back, so a new feed can take it.
@@ -307,8 +374,8 @@ async fn test_feed_delete_frees_the_name() {
         feed_accounts(alpha, f.globalstate),
         &f.payer,
         &[
-            feed_name_meta(&f.program_id, "Alpha"),
             AccountMeta::new(f.group, false),
+            feed_name_meta(&f.program_id, "Alpha"),
         ],
     )
     .await;

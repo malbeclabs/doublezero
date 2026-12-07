@@ -93,8 +93,8 @@ async fn catalog_feed(code: &str) -> (BanksClient, Pubkey, Keypair, Pubkey, Pubk
         feed_accounts(feed, globalstate),
         &payer,
         &[
-            vec![feed_name_meta(&program_id, "Catalog")],
             group_metas(&groups),
+            vec![feed_name_meta(&program_id, "Catalog")],
         ]
         .concat(),
     )
@@ -177,9 +177,9 @@ async fn bonded_feed_owned_by(
         feed_accounts(feed, globalstate),
         &payer,
         &[
-            feed_name_meta(&program_id, "Bonded"),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror, false),
+            feed_name_meta(&program_id, "Bonded"),
         ],
     )
     .await;
@@ -1374,7 +1374,7 @@ async fn test_a_retiring_feed_cannot_be_deleted_before_its_notice_ends() {
         DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
         feed_accounts(feed, globalstate),
         &payer,
-        &[vec![name_meta], group_metas(&groups)].concat(),
+        &[group_metas(&groups), vec![name_meta]].concat(),
     )
     .await;
     assert_custom_at_ix0(
@@ -1432,7 +1432,7 @@ async fn test_a_retired_feed_deletes() {
         DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
         feed_accounts(feed, globalstate),
         &payer,
-        &[vec![name_meta], group_metas(&groups)].concat(),
+        &[group_metas(&groups), vec![name_meta]].concat(),
     )
     .await;
     assert_eq!(get_account_data(&mut banks_client, feed).await, None);
@@ -1787,9 +1787,9 @@ async fn test_a_seeded_feed_matches_what_create_feed_writes() {
         feed_accounts(feed_key, globalstate),
         &payer,
         &[
-            feed_name_meta(&program_id, "Shape check"),
             AccountMeta::new(group, false),
             AccountMeta::new(mirror, false),
+            feed_name_meta(&program_id, "Shape check"),
         ],
     )
     .await;

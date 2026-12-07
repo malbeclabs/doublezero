@@ -8,10 +8,11 @@
 //! processors call `authorize(.., FEED_AUTHORITY | FOUNDATION)`, so feed is a
 //! permission-gated instruction like topology/tenant and belongs on the
 //! permission-appending path: every builder here except `finalize_feed_retirement`
-//! appends the payer's Permission PDA last. Right after the system program, create
-//! and delete take the Index account of the feed name, and an update that sets a
-//! name takes the Index accounts of the current and the new name. The group
-//! accounts follow them, and a bonded feed's bond mirror follows the groups.
+//! appends the payer's Permission PDA last. The group accounts of create, update
+//! and delete come right after the system program, and a bonded feed's bond
+//! mirror follows them. The Index accounts of feed names come after those and
+//! before the Permission PDA. The program finds them by address and treats them
+//! as optional, so a client that does not send them still works.
 
 use crate::common;
 use doublezero_serviceability::{
@@ -29,8 +30,8 @@ use solana_program::{
     pubkey::Pubkey,
 };
 
-/// `CreateFeed` (variant 112). Accounts: `[feed, globalstate]`, then the Index account of the
-/// feed name, then each of `groups`.
+/// `CreateFeed` (variant 112). Accounts: `[feed, globalstate]`, then each of `groups`, then the
+/// bond mirror of a bonded feed, then the Index account that claims the feed name.
 ///
 /// The feed PDA is derived from `args.code` and `args.exchange`. The program reads the feed's
 /// groups from their accounts and adds one to the feed count of each, so `args.group_count` is
@@ -54,9 +55,9 @@ pub fn create_feed(
             AccountMeta::new(globalstate, false),
         ],
         [
-            vec![name_index_account],
             group_accounts(groups),
             bond_mirror_accounts,
+            vec![name_index_account],
         ]
         .concat(),
         payer,
@@ -69,9 +70,10 @@ pub fn create_feed(
 /// the feed's groups changed since then. A bonded feed's builder can add groups but not remove
 /// them.
 ///
-/// When `args.name` is set, the Index accounts of `read_name` and of the new name come before the
-/// groups. `read_name` is the feed's name as the caller read it, and is not used otherwise. The
-/// program gives back the current name and claims the new one.
+/// When `args.name` is set, the Index accounts of `read_name` and of the new name come after the
+/// groups, or one account when the two names differ only in ASCII case. `read_name` is the feed's
+/// name as the caller read it, and is not used otherwise. The program gives back the current name
+/// and claims the new one.
 #[allow(clippy::too_many_arguments)]
 pub fn update_feed(
     program_id: &Pubkey,
@@ -88,6 +90,9 @@ pub fn update_feed(
     args.removed_group_count = group_count(removed);
     args.expected_groups_hash = Feed::groups_hash(read_groups);
     let name_index_accounts = match &args.name {
+        Some(name) if name.eq_ignore_ascii_case(read_name) => {
+            vec![name_index_account(program_id, name)]
+        }
         Some(name) => vec![
             name_index_account(program_id, read_name),
             name_index_account(program_id, name),
@@ -95,9 +100,9 @@ pub fn update_feed(
         None => Vec::new(),
     };
     let group_accounts = [
-        name_index_accounts,
         group_accounts(added),
         group_accounts(removed),
+        name_index_accounts,
     ]
     .concat();
     common::build_with_permission_after_system(
@@ -112,8 +117,8 @@ pub fn update_feed(
     )
 }
 
-/// `DeleteFeed` (variant 114). Accounts: `[feed, globalstate]`, then the Index account of `name`,
-/// then each group the feed lists, in the feed's order. `name` is the feed's name, which the
+/// `DeleteFeed` (variant 114). Accounts: `[feed, globalstate]`, then each group the feed lists,
+/// in the feed's order, then the Index account of `name`. `name` is the feed's name, which the
 /// program gives back so a new feed can take it.
 pub fn delete_feed(
     program_id: &Pubkey,
@@ -132,8 +137,8 @@ pub fn delete_feed(
             AccountMeta::new(globalstate, false),
         ],
         [
-            vec![name_index_account(program_id, name)],
             group_accounts(groups),
+            vec![name_index_account(program_id, name)],
         ]
         .concat(),
         payer,
@@ -372,16 +377,17 @@ mod tests {
                 AccountMeta::new(globalstate, false),
                 AccountMeta::new(builder, true),
                 AccountMeta::new(system_program::ID, false),
-                AccountMeta::new(get_feed_name_index_pda(&pid, "Bonded").0, false),
                 AccountMeta::new(group, false),
                 AccountMeta::new(mirror, false),
+                AccountMeta::new(get_feed_name_index_pda(&pid, "Bonded").0, false),
                 common::permission_meta(&pid, &builder),
             ]
         );
     }
 
     /// A rename takes the Index account of the current name, then the one of the new name, and
-    /// a delete takes the Index account of the feed's name. Both come before the groups.
+    /// a delete takes the Index account of the feed's name. Both come after the groups and before
+    /// the Permission account.
     #[test]
     fn test_rename_and_delete_send_the_name_index_accounts() {
         let pid = Pubkey::new_unique();
@@ -412,9 +418,9 @@ mod tests {
                 AccountMeta::new(globalstate, false),
                 AccountMeta::new(payer, true),
                 AccountMeta::new(system_program::ID, false),
+                AccountMeta::new(group, false),
                 AccountMeta::new(old_index, false),
                 AccountMeta::new(new_index, false),
-                AccountMeta::new(group, false),
                 common::permission_meta(&pid, &payer),
             ]
         );
@@ -428,8 +434,34 @@ mod tests {
                 AccountMeta::new(globalstate, false),
                 AccountMeta::new(payer, true),
                 AccountMeta::new(system_program::ID, false),
-                AccountMeta::new(old_index, false),
                 AccountMeta::new(group, false),
+                AccountMeta::new(old_index, false),
+                common::permission_meta(&pid, &payer),
+            ]
+        );
+
+        // A name that changes only its ASCII case keeps its one Index account.
+        let recase = update_feed(
+            &pid,
+            &payer,
+            &feed,
+            "Old Name",
+            &[],
+            &[],
+            &[],
+            FeedUpdateArgs {
+                name: Some("OLD NAME".to_string()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            recase.accounts,
+            vec![
+                AccountMeta::new(feed, false),
+                AccountMeta::new(globalstate, false),
+                AccountMeta::new(payer, true),
+                AccountMeta::new(system_program::ID, false),
+                AccountMeta::new(old_index, false),
                 common::permission_meta(&pid, &payer),
             ]
         );
@@ -464,8 +496,8 @@ mod tests {
                 AccountMeta::new(globalstate, false),
                 AccountMeta::new(payer, true),
                 AccountMeta::new(system_program::ID, false),
-                AccountMeta::new(get_feed_name_index_pda(&pid, "Feed").0, false),
                 AccountMeta::new(group, false),
+                AccountMeta::new(get_feed_name_index_pda(&pid, "Feed").0, false),
                 common::permission_meta(&pid, &payer),
             ]
         );

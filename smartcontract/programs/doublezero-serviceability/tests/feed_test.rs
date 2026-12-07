@@ -110,8 +110,8 @@ async fn test_feed_create_get_update_delete() {
         ],
         &payer,
         &[
-            vec![feed_name_meta(&program_id, "Shreds")],
             group_metas(&groups[..2]),
+            vec![feed_name_meta(&program_id, "Shreds")],
         ]
         .concat(),
     )
@@ -145,11 +145,11 @@ async fn test_feed_create_get_update_delete() {
         ],
         &payer,
         &[
+            group_metas(&[groups[2], groups[0], groups[1]]),
             vec![
                 feed_name_meta(&program_id, "Shreds"),
                 feed_name_meta(&program_id, "Shreds v2"),
             ],
-            group_metas(&[groups[2], groups[0], groups[1]]),
         ]
         .concat(),
     )
@@ -174,7 +174,7 @@ async fn test_feed_create_get_update_delete() {
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-        &[vec![name_meta], group_metas(&[groups[2]])].concat(),
+        &[group_metas(&[groups[2]]), vec![name_meta]].concat(),
     )
     .await;
 
@@ -211,8 +211,8 @@ async fn test_feed_create_and_update_persist_chain() {
         accounts.clone(),
         &payer,
         &[
-            vec![feed_name_meta(&program_id, "Shreds")],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, "Shreds")],
         ]
         .concat(),
     )
@@ -276,8 +276,8 @@ async fn test_feed_same_code_different_exchange_allowed() {
             ],
             &payer,
             &[
-                vec![feed_name_meta(&program_id, name)],
                 group_metas(&[groups[0]]),
+                vec![feed_name_meta(&program_id, name)],
             ]
             .concat(),
         )
@@ -329,8 +329,8 @@ async fn test_feed_create_duplicate_rejected() {
         ],
         &payer,
         &[
-            vec![feed_name_meta(&program_id, "First")],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, "First")],
         ]
         .concat(),
     )
@@ -347,8 +347,8 @@ async fn test_feed_create_duplicate_rejected() {
         ],
         &payer,
         &[
-            vec![feed_name_meta(&program_id, "Second")],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, "Second")],
         ]
         .concat(),
     )
@@ -417,8 +417,8 @@ async fn test_feed_create_duplicate_group_rejected() {
         ],
         &payer,
         &[
-            vec![feed_name_meta(&program_id, "Dup group")],
             group_metas(&[groups[0], groups[0]]),
+            vec![feed_name_meta(&program_id, "Dup group")],
         ]
         .concat(),
     )
@@ -453,8 +453,8 @@ async fn test_feed_create_default_exchange_rejected() {
         ],
         &payer,
         &[
-            vec![feed_name_meta(&program_id, "No default")],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, "No default")],
         ]
         .concat(),
     )
@@ -491,8 +491,8 @@ async fn test_feed_create_unauthorized_caller_rejected() {
         ],
         &unauthorized,
         &[
-            vec![feed_name_meta(&program_id, "Unauthorized")],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, "Unauthorized")],
         ]
         .concat(),
     )
@@ -544,8 +544,8 @@ async fn test_feed_create_bonded_rejected_while_flag_clear() {
         ],
         &payer,
         &[
-            vec![feed_name_meta(&program_id, "Bonded dormant")],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, "Bonded dormant")],
         ]
         .concat(),
     )
@@ -584,8 +584,8 @@ async fn test_feed_create_catalog_stays_active_with_flag_clear() {
         ],
         &payer,
         &[
-            vec![feed_name_meta(&program_id, "Catalog")],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, "Catalog")],
         ]
         .concat(),
     )
@@ -631,8 +631,8 @@ async fn test_feed_create_partial_bond_terms_rejected() {
             ],
             &payer,
             &[
-                vec![feed_name_meta(&program_id, &args.name)],
                 group_metas(&[groups[0]]),
+                vec![feed_name_meta(&program_id, &args.name)],
             ]
             .concat(),
         )
@@ -667,8 +667,8 @@ async fn test_feed_create_bonded_with_a_chain_rejected() {
         ],
         &payer,
         &[
-            vec![feed_name_meta(&program_id, &args.name)],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, &args.name)],
         ]
         .concat(),
     )
@@ -701,8 +701,8 @@ async fn test_feed_create_bond_terms_without_builder_rejected() {
         ],
         &payer,
         &[
-            vec![feed_name_meta(&program_id, &args.name)],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, &args.name)],
         ]
         .concat(),
     )
@@ -892,9 +892,9 @@ async fn test_feed_create_covered_by_bond_tier() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -941,9 +941,9 @@ async fn test_feed_update_refuses_a_chain_on_a_bonded_feed() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -1005,9 +1005,9 @@ async fn test_feed_create_rate_above_tier_rejected() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -1041,9 +1041,9 @@ async fn test_feed_create_without_bond_mirror_rejected() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -1090,9 +1090,9 @@ impl OnBond {
             feed_accounts(feed_pubkey, self.globalstate),
             payer,
             &[
-                name_meta,
                 AccountMeta::new(self.group, false),
                 AccountMeta::new(self.mirror(), false),
+                name_meta,
             ],
         )
         .await;
@@ -1327,9 +1327,9 @@ async fn test_bonded_feed_cannot_be_deleted() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -1341,7 +1341,7 @@ async fn test_bonded_feed_cannot_be_deleted() {
         DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
-        &[vec![name_meta], group_metas(&[groups[0]])].concat(),
+        &[group_metas(&[groups[0]]), vec![name_meta]].concat(),
     )
     .await;
 
@@ -1379,8 +1379,8 @@ async fn test_feed_create_omitting_bond_mirror_rejected() {
         ],
         &payer,
         &[
-            vec![feed_name_meta(&program_id, &args.name)],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, &args.name)],
         ]
         .concat(),
     )
@@ -1470,9 +1470,9 @@ async fn test_builder_grants_its_own_publish_rights() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &admin,
         &[
-            vec![feed_name_meta(&program_id, &args.name)],
             group_metas(&groups),
             vec![AccountMeta::new(mirror_pubkey, false)],
+            vec![feed_name_meta(&program_id, &args.name)],
         ]
         .concat(),
     )
@@ -1603,9 +1603,9 @@ async fn test_a_mirror_update_keeps_the_claiming_feed() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -1797,9 +1797,9 @@ async fn test_a_builder_with_no_permission_deploys_against_its_own_bond() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(builder_group(&program_id), false),
             AccountMeta::new(mirror_pubkey, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -1839,9 +1839,9 @@ async fn test_a_bond_does_not_authorize_a_builder_that_did_not_post_it() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &test_payer(),
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -1874,8 +1874,8 @@ async fn test_a_builder_with_no_bond_is_refused() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
         &[
-            vec![feed_name_meta(&program_id, &args.name)],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, &args.name)],
         ]
         .concat(),
     )
@@ -1909,9 +1909,9 @@ async fn test_a_builder_whose_tier_falls_short_is_told_which() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(builder_group(&program_id), false),
             AccountMeta::new(mirror_pubkey, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -1951,9 +1951,9 @@ async fn test_an_empty_account_at_the_mirror_address_authorizes_nothing() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(hollow_mirror, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -1990,9 +1990,9 @@ async fn test_another_builders_mirror_does_not_authorize_the_payer() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &test_payer(),
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -2027,9 +2027,9 @@ async fn test_a_builder_may_list_only_its_own_groups() {
             feed_accounts(feed_pubkey, globalstate_pubkey),
             &builder,
             &[
-                feed_name_meta(&program_id, &args.name),
                 AccountMeta::new(group, false),
                 AccountMeta::new(mirror_pubkey, false),
+                feed_name_meta(&program_id, &args.name),
             ],
         )
         .await;
@@ -2062,9 +2062,9 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
         &[
-            feed_name_meta(&program_id, &args.name),
             AccountMeta::new(builder_group(&program_id), false),
             AccountMeta::new(mirror_pubkey, false),
+            feed_name_meta(&program_id, &args.name),
         ],
     )
     .await;
@@ -2304,7 +2304,7 @@ async fn create_catalog_feed(
         }),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         payer,
-        &[vec![feed_name_meta(&program_id, code)], group_metas(groups)].concat(),
+        &[group_metas(groups), vec![feed_name_meta(&program_id, code)]].concat(),
     )
     .await;
     feed_pubkey
@@ -2347,8 +2347,8 @@ async fn test_a_feed_cannot_list_a_private_group() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
-            vec![feed_name_meta(&program_id, "Private")],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, "Private")],
         ]
         .concat(),
     )
@@ -2568,7 +2568,7 @@ async fn test_feed_delete_skips_a_deleted_group() {
         DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
-        &[vec![name_meta], group_metas(&[groups[1], groups[0]])].concat(),
+        &[group_metas(&[groups[1], groups[0]]), vec![name_meta]].concat(),
     )
     .await;
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::InvalidArgument));
@@ -2580,7 +2580,7 @@ async fn test_feed_delete_skips_a_deleted_group() {
         DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
-        &[vec![name_meta], group_metas(&groups)].concat(),
+        &[group_metas(&groups), vec![name_meta]].concat(),
     )
     .await;
     assert_eq!(result, Ok(()));
@@ -2628,8 +2628,8 @@ async fn test_feed_create_refuses_a_group_at_its_maximum_feed_count() {
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &payer,
         &[
-            vec![feed_name_meta(&program_id, "Full")],
             group_metas(&[groups[0]]),
+            vec![feed_name_meta(&program_id, "Full")],
         ]
         .concat(),
     )
@@ -2686,7 +2686,7 @@ async fn test_feed_delete_refuses_a_group_whose_count_is_zero() {
             DoubleZeroInstruction::DeleteFeed(FeedDeleteArgs {}),
             feed_accounts(feed_pubkey, globalstate_pubkey),
             &payer,
-            &[vec![name_meta], group_metas(&groups)].concat(),
+            &[group_metas(&groups), vec![name_meta]].concat(),
         )
         .await;
         if feed_count == 0 {

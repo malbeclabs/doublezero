@@ -347,8 +347,8 @@ async fn create_feed(
         ],
         &fixture.payer,
         &[
-            vec![feed_name_meta(&fixture.program_id, code)],
             group_metas(&groups),
+            vec![feed_name_meta(&fixture.program_id, code)],
         ]
         .concat(),
     )

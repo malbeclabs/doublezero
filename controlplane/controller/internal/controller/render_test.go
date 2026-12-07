@@ -1149,3 +1149,52 @@ func TestRenderConfig(t *testing.T) {
 		})
 	}
 }
+
+// A transit device has no public IP (0.0.0.0). Its unicast VRFs must take the
+// VPNv4 loopback as router-id instead of the invalid 0.0.0.0.
+func TestRenderConfigVrfRouterIDWithoutPublicIP(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		publicIP net.IP
+		want     string
+	}{
+		{name: "public_ip", publicIP: net.IP{7, 7, 7, 7}, want: "7.7.7.7"},
+		{name: "unspecified_public_ip", publicIP: net.IPv4zero.To4(), want: "14.14.14.14"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := templateData{
+				Strings:                  StringsHelper{},
+				MulticastGroupBlock:      "239.0.0.0/24",
+				TelemetryTWAMPListenPort: 862,
+				LocalASN:                 65342,
+				UnicastVrfs:              []uint16{1, 2},
+				Device: &Device{
+					PublicIP:        tc.publicIP,
+					Vpn4vLoopbackIP: net.IP{14, 14, 14, 14},
+					IsisNet:         "49.0000.0e0e.0e0e.0000.00",
+					ExchangeCode:    "tst",
+					BgpCommunity:    10050,
+					Interfaces:      []Interface{},
+				},
+			}
+
+			got, err := renderConfig(data)
+			if err != nil {
+				t.Fatalf("renderConfig() error: %v", err)
+			}
+			for _, vrf := range []string{"1", "2"} {
+				want := "   vrf vrf" + vrf + "\n" +
+					"      rd 65342:" + vrf + "\n" +
+					"      route-target import vpn-ipv4 65342:" + vrf + "\n" +
+					"      route-target export vpn-ipv4 65342:" + vrf + "\n" +
+					"      router-id " + tc.want + "\n"
+				if !strings.Contains(got, want) {
+					t.Fatalf("rendered config missing %q\nconfig:\n%s", want, got)
+				}
+			}
+			if strings.Contains(got, "router-id 0.0.0.0") {
+				t.Fatalf("rendered router-id 0.0.0.0\nconfig:\n%s", got)
+			}
+		})
+	}
+}

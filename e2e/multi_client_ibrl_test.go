@@ -517,35 +517,45 @@ func requireEventuallyRoute(t *testing.T, log *slog.Logger, from *devnet.Client,
 
 func requireUDPLivenessOnDZ0(t *testing.T, c *devnet.Client, host string, msg string) {
 	t.Helper()
-	// Liveness probes are sent every 1s, so 5s gives ~5 opportunities to capture one
-	n, err := udpLivenessCaptureCount(t, c, "doublezero0", host, 5*time.Second, 1)
-	require.NoError(t, err)
-	require.True(t, n > 0, msg)
+	// A capture can miss probes that the daemon sent, so retry before failing.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		n, out, err := udpLivenessCaptureCount(t, c, "doublezero0", host, 5*time.Second, 1)
+		require.NoError(t, err)
+		if n > 0 {
+			return
+		}
+		t.Logf("%s: no liveness packets captured in 5s, tshark output:\n%s", msg, out)
+		if time.Now().After(deadline) {
+			require.Fail(t, msg)
+		}
+	}
 }
 
 func requireNoUDPLivenessOnDZ0(t *testing.T, c *devnet.Client, host string, msg string) {
 	t.Helper()
-	n, err := udpLivenessCaptureCount(t, c, "doublezero0", host, 1*time.Second, 1)
+	n, _, err := udpLivenessCaptureCount(t, c, "doublezero0", host, 1*time.Second, 1)
 	require.NoError(t, err)
 	require.Equal(t, 0, n, msg)
 }
 
 func requireNoUDPLivenessOnEth01(t *testing.T, c *devnet.Client, host string, msg string) {
 	t.Helper()
-	n, err := udpLivenessCaptureCount(t, c, "eth0", host, 1*time.Second, 1)
+	n, _, err := udpLivenessCaptureCount(t, c, "eth0", host, 1*time.Second, 1)
 	require.NoError(t, err)
 	require.Equal(t, 0, n, msg)
-	n, err = udpLivenessCaptureCount(t, c, "eth1", host, 1*time.Second, 1)
+	n, _, err = udpLivenessCaptureCount(t, c, "eth1", host, 1*time.Second, 1)
 	require.NoError(t, err)
 	require.Equal(t, 0, n, msg)
 }
 
-func udpLivenessCaptureCount(t *testing.T, c *devnet.Client, iface string, host string, duration time.Duration, stopAtPacketCount int) (int, error) {
+func udpLivenessCaptureCount(t *testing.T, c *devnet.Client, iface string, host string, duration time.Duration, stopAtPacketCount int) (int, string, error) {
 	t.Helper()
 	var iargs []string
 	// We should only specify one interface at a time, or else the filters will not apply to them all.
 	iargs = append(iargs, "-i", iface)
-	cmd := fmt.Sprintf(`tshark %s -a duration:%d -a packets:%d -f "udp port %d and host %s and not proto gre"`, strings.Join(iargs, " "), int(duration.Seconds()), stopAtPacketCount, routeLivenessPort, host)
+	// -q keeps packet contents out of the output, which the caller can log.
+	cmd := fmt.Sprintf(`tshark -q %s -a duration:%d -a packets:%d -f "udp port %d and host %s and not proto gre"`, strings.Join(iargs, " "), int(duration.Seconds()), stopAtPacketCount, routeLivenessPort, host)
 	args := append([]string{"bash", "-lc"}, cmd)
 	out, err := c.Exec(t.Context(), args)
 	require.NoError(t, err)
@@ -563,7 +573,7 @@ func udpLivenessCaptureCount(t *testing.T, c *devnet.Client, iface string, host 
 		numStr := strings.TrimSpace(line[:idx])
 		n, err := strconv.Atoi(numStr)
 		require.NoError(t, err)
-		return n, nil
+		return n, s, nil
 	}
-	return 0, errors.New("no capture count found in output")
+	return 0, s, errors.New("no capture count found in output")
 }

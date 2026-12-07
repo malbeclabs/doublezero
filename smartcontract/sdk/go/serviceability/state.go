@@ -1107,8 +1107,18 @@ type MulticastGroup struct {
 	MaxPublishers  uint32
 	MaxSubscribers uint32
 	FeedCount      uint32
-	PubKey         [32]byte
+	// Autosubscribe holds the roles that `doublezero connect ibrl` joins automatically, as
+	// MulticastGroupAutosubscribe* bits.
+	Autosubscribe uint8
+	PubKey        [32]byte
 }
+
+const (
+	// MulticastGroupAutosubscribeSubscriber subscribes a user that the access pass allows to subscribe.
+	MulticastGroupAutosubscribeSubscriber uint8 = 0x01
+	// MulticastGroupAutosubscribePublisher publishes for a user that the access pass allows to publish.
+	MulticastGroupAutosubscribePublisher uint8 = 0x02
+)
 
 type ProgramVersion struct {
 	Major uint32

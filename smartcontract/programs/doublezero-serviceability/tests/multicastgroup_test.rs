@@ -79,6 +79,7 @@ async fn test_multicastgroup_deactivate_fails_when_counts_nonzero() {
             max_subscribers: None,
             feed_count: None,
             expected_private_caps_hash: None,
+            autosubscribe: None,
         }),
         vec![
             AccountMeta::new(multicastgroup_pubkey, false),
@@ -419,6 +420,7 @@ async fn test_delete_multicastgroup_fails_with_active_publishers_or_subscribers(
             max_subscribers: None,
             feed_count: None,
             expected_private_caps_hash: None,
+            autosubscribe: None,
         }),
         vec![
             AccountMeta::new(multicastgroup_pubkey, false),
@@ -472,6 +474,7 @@ async fn test_delete_multicastgroup_fails_with_active_publishers_or_subscribers(
             max_subscribers: None,
             feed_count: None,
             expected_private_caps_hash: None,
+            autosubscribe: None,
         }),
         vec![
             AccountMeta::new(multicastgroup_pubkey, false),
@@ -525,6 +528,7 @@ async fn test_delete_multicastgroup_fails_with_active_publishers_or_subscribers(
             max_subscribers: None,
             feed_count: None,
             expected_private_caps_hash: None,
+            autosubscribe: None,
         }),
         vec![
             AccountMeta::new(multicastgroup_pubkey, false),
@@ -899,4 +903,271 @@ async fn test_multicastgroup_update_refuses_caps_that_changed_after_the_read() {
         .get_multicastgroup()
         .unwrap();
     assert_eq!(unchanged, capped);
+}
+
+/// Create a group through `CreateMulticastGroup` and return its key and the program's state.
+async fn create_group_for_autosubscribe(
+    banks_client: &mut BanksClient,
+    program_id: Pubkey,
+    payer: &Keypair,
+    recent_blockhash: solana_program::hash::Hash,
+) -> (Pubkey, Pubkey, MulticastGroup) {
+    let (globalstate_pubkey, _) = get_globalstate_pda(&program_id);
+    init_globalstate_and_config(banks_client, program_id, payer, recent_blockhash).await;
+
+    let globalstate_account = get_globalstate(banks_client, globalstate_pubkey).await;
+    let (multicastgroup_pubkey, _) =
+        get_multicastgroup_pda(&program_id, globalstate_account.account_index + 1);
+
+    execute_transaction(
+        banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::CreateMulticastGroup(MulticastGroupCreateArgs {
+            code: "auto-group".to_string(),
+            max_bandwidth: 1000,
+            owner: Pubkey::new_unique(),
+            use_onchain_allocation: true,
+            bond_ref: Pubkey::default(),
+        }),
+        vec![
+            AccountMeta::new(multicastgroup_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+            AccountMeta::new(
+                get_resource_extension_pda(&program_id, ResourceType::MulticastGroupBlock).0,
+                false,
+            ),
+        ],
+        payer,
+    )
+    .await;
+
+    let created = get_account_data(banks_client, multicastgroup_pubkey)
+        .await
+        .expect("Unable to get Account")
+        .get_multicastgroup()
+        .unwrap();
+    (globalstate_pubkey, multicastgroup_pubkey, created)
+}
+
+#[tokio::test]
+async fn test_multicastgroup_update_sets_autosubscribe() {
+    let (mut banks_client, program_id, payer, recent_blockhash) = init_test().await;
+    let (globalstate_pubkey, multicastgroup_pubkey, created) =
+        create_group_for_autosubscribe(&mut banks_client, program_id, &payer, recent_blockhash)
+            .await;
+    // A new group joins no role automatically.
+    assert_eq!(created.autosubscribe, 0);
+
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::UpdateMulticastGroup(MulticastGroupUpdateArgs {
+            autosubscribe: Some(AUTOSUBSCRIBE_SUBSCRIBER | AUTOSUBSCRIBE_PUBLISHER),
+            ..Default::default()
+        }),
+        vec![
+            AccountMeta::new(multicastgroup_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &payer,
+    )
+    .await;
+
+    let both = get_account_data(&mut banks_client, multicastgroup_pubkey)
+        .await
+        .expect("Unable to get Account")
+        .get_multicastgroup()
+        .unwrap();
+    assert_eq!(
+        both,
+        MulticastGroup {
+            autosubscribe: AUTOSUBSCRIBE_ALL,
+            ..created.clone()
+        }
+    );
+
+    // An update that leaves the field out keeps the stored value.
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::UpdateMulticastGroup(MulticastGroupUpdateArgs {
+            max_bandwidth: Some(2000),
+            ..Default::default()
+        }),
+        vec![
+            AccountMeta::new(multicastgroup_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &payer,
+    )
+    .await;
+
+    let kept = get_account_data(&mut banks_client, multicastgroup_pubkey)
+        .await
+        .expect("Unable to get Account")
+        .get_multicastgroup()
+        .unwrap();
+    assert_eq!(
+        kept,
+        MulticastGroup {
+            max_bandwidth: 2000,
+            ..both
+        }
+    );
+
+    // Zero turns automatic joins off again.
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::UpdateMulticastGroup(MulticastGroupUpdateArgs {
+            autosubscribe: Some(0),
+            ..Default::default()
+        }),
+        vec![
+            AccountMeta::new(multicastgroup_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &payer,
+    )
+    .await;
+
+    let off = get_account_data(&mut banks_client, multicastgroup_pubkey)
+        .await
+        .expect("Unable to get Account")
+        .get_multicastgroup()
+        .unwrap();
+    assert_eq!(
+        off,
+        MulticastGroup {
+            autosubscribe: 0,
+            ..kept
+        }
+    );
+}
+
+#[tokio::test]
+async fn test_multicastgroup_update_refuses_an_undefined_autosubscribe_bit() {
+    let (mut banks_client, program_id, payer, recent_blockhash) = init_test().await;
+    let (globalstate_pubkey, multicastgroup_pubkey, created) =
+        create_group_for_autosubscribe(&mut banks_client, program_id, &payer, recent_blockhash)
+            .await;
+
+    let err = try_execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::UpdateMulticastGroup(MulticastGroupUpdateArgs {
+            autosubscribe: Some(0x04),
+            ..Default::default()
+        }),
+        vec![
+            AccountMeta::new(multicastgroup_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &payer,
+    )
+    .await
+    .unwrap_err();
+    assert_custom_error(&err, DoubleZeroError::InvalidArgument);
+
+    let unchanged = get_account_data(&mut banks_client, multicastgroup_pubkey)
+        .await
+        .expect("Unable to get Account")
+        .get_multicastgroup()
+        .unwrap();
+    assert_eq!(unchanged, created);
+}
+
+#[tokio::test]
+async fn test_multicastgroup_update_autosubscribe_requires_multicast_admin() {
+    let (mut banks_client, program_id, payer, recent_blockhash) = init_test().await;
+    let (globalstate_pubkey, multicastgroup_pubkey, created) =
+        create_group_for_autosubscribe(&mut banks_client, program_id, &payer, recent_blockhash)
+            .await;
+
+    let stranger = Keypair::new();
+    transfer(&mut banks_client, &payer, &stranger.pubkey(), 1_000_000_000).await;
+
+    let err = try_execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::UpdateMulticastGroup(MulticastGroupUpdateArgs {
+            autosubscribe: Some(AUTOSUBSCRIBE_SUBSCRIBER),
+            ..Default::default()
+        }),
+        vec![
+            AccountMeta::new(multicastgroup_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &stranger,
+    )
+    .await
+    .unwrap_err();
+    assert_custom_error(&err, DoubleZeroError::NotAllowed);
+
+    let unchanged = get_account_data(&mut banks_client, multicastgroup_pubkey)
+        .await
+        .expect("Unable to get Account")
+        .get_multicastgroup()
+        .unwrap();
+    assert_eq!(unchanged, created);
+}
+
+/// A group created before the flag existed is one byte short. Setting the flag grows the account
+/// by that byte.
+#[tokio::test]
+async fn test_multicastgroup_update_sets_autosubscribe_on_a_group_before_the_flag() {
+    let program_id = Pubkey::new_unique();
+    let (group, _) = get_multicastgroup_pda(&program_id, 9_999);
+    let mut old = multicast_group(Pubkey::new_unique(), Pubkey::default());
+    old.pop();
+    let old_len = old.len();
+
+    let (mut banks_client, payer, recent_blockhash) =
+        init_test_with_accounts(program_id, &[(group, old)]).await;
+    init_globalstate_and_config(&mut banks_client, program_id, &payer, recent_blockhash).await;
+    let (globalstate_pubkey, _) = get_globalstate_pda(&program_id);
+
+    let before = get_account_data(&mut banks_client, group)
+        .await
+        .expect("Unable to get Account")
+        .get_multicastgroup()
+        .unwrap();
+    assert_eq!(before.autosubscribe, 0);
+
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::UpdateMulticastGroup(MulticastGroupUpdateArgs {
+            autosubscribe: Some(AUTOSUBSCRIBE_SUBSCRIBER),
+            ..Default::default()
+        }),
+        vec![
+            AccountMeta::new(group, false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &payer,
+    )
+    .await;
+
+    let account = banks_client.get_account(group).await.unwrap().unwrap();
+    assert_eq!(account.data.len(), old_len + 1);
+    let after = get_account_data(&mut banks_client, group)
+        .await
+        .expect("Unable to get Account")
+        .get_multicastgroup()
+        .unwrap();
+    assert_eq!(
+        after,
+        MulticastGroup {
+            autosubscribe: AUTOSUBSCRIBE_SUBSCRIBER,
+            ..before
+        }
+    );
 }

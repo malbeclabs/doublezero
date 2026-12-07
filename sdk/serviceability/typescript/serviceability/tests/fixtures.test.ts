@@ -486,6 +486,7 @@ describe("MulticastGroup fixture", () => {
       MaxPublishers: mg.maxPublishers,
       MaxSubscribers: mg.maxSubscribers,
       FeedCount: mg.feedCount,
+      Autosubscribe: mg.autosubscribe,
     });
   });
 
@@ -495,7 +496,7 @@ describe("MulticastGroup fixture", () => {
       (f) => f.name === "BondRef",
     )?.value;
     expect(expectedBondRef).toBeDefined();
-    const mg = deserializeMulticastGroup(data.slice(0, data.length - 13));
+    const mg = deserializeMulticastGroup(data.slice(0, data.length - 14));
     expect(mg.bondRef.toBase58()).toBe(expectedBondRef!);
     expect(mg.private).toBe(false);
     expect(mg.maxPublishers).toBe(0);
@@ -505,10 +506,18 @@ describe("MulticastGroup fixture", () => {
 
   test("a group before the feed count reads a count of zero", () => {
     const [data] = loadFixture("multicast_group");
-    const mg = deserializeMulticastGroup(data.slice(0, data.length - 4));
+    const mg = deserializeMulticastGroup(data.slice(0, data.length - 5));
     expect(mg.private).toBe(true);
     expect(mg.maxSubscribers).toBe(10);
     expect(mg.feedCount).toBe(0);
+    expect(mg.autosubscribe).toBe(0);
+  });
+
+  test("a group before the autosubscribe flag reads no role", () => {
+    const [data] = loadFixture("multicast_group");
+    const mg = deserializeMulticastGroup(data.slice(0, data.length - 1));
+    expect(mg.feedCount).toBe(3);
+    expect(mg.autosubscribe).toBe(0);
   });
 });
 

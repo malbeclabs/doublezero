@@ -355,6 +355,7 @@ func DeserializeMulticastGroup(reader *ByteReader, mg *MulticastGroup) {
 	mg.MaxPublishers = reader.ReadU32()
 	mg.MaxSubscribers = reader.ReadU32()
 	mg.FeedCount = reader.ReadU32()
+	mg.Autosubscribe = reader.ReadU8()
 }
 
 func DeserializeTenant(reader *ByteReader, tenant *Tenant) {

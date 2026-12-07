@@ -943,7 +943,14 @@ export interface MulticastGroup {
   maxPublishers: number;
   maxSubscribers: number;
   feedCount: number;
+  /** The roles that `doublezero connect ibrl` joins automatically, as MULTICAST_GROUP_AUTOSUBSCRIBE_* bits. */
+  autosubscribe: number;
 }
+
+/** MulticastGroup.autosubscribe bit: subscribe a user that the access pass allows to subscribe. */
+export const MULTICAST_GROUP_AUTOSUBSCRIBE_SUBSCRIBER = 0x01;
+/** MulticastGroup.autosubscribe bit: publish for a user that the access pass allows to publish. */
+export const MULTICAST_GROUP_AUTOSUBSCRIBE_PUBLISHER = 0x02;
 
 export function deserializeMulticastGroup(data: Uint8Array): MulticastGroup {
   const r = new DefensiveReader(data);
@@ -965,6 +972,7 @@ export function deserializeMulticastGroup(data: Uint8Array): MulticastGroup {
     maxPublishers: 0,
     maxSubscribers: 0,
     feedCount: 0,
+    autosubscribe: 0,
   };
   if (r.remaining >= 9) {
     mg.private = r.readU8() !== 0;
@@ -973,6 +981,9 @@ export function deserializeMulticastGroup(data: Uint8Array): MulticastGroup {
   }
   if (r.remaining >= 4) {
     mg.feedCount = r.readU32();
+  }
+  if (r.remaining >= 1) {
+    mg.autosubscribe = r.readU8();
   }
   return mg;
 }

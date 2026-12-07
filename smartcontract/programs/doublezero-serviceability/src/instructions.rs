@@ -1163,6 +1163,7 @@ mod tests {
                 max_subscribers: None,
                 feed_count: None,
                 expected_private_caps_hash: None,
+                autosubscribe: Some(0x03),
             }),
             "UpdateMulticastGroup",
         );

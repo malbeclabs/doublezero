@@ -455,13 +455,15 @@ func TestFixtureMulticastGroup(t *testing.T) {
 	assert.Equal(t, uint32(2), mg.MaxPublishers)
 	assert.Equal(t, uint32(10), mg.MaxSubscribers)
 	assert.Equal(t, uint32(3), mg.FeedCount)
+	assert.Equal(t, uint8(3), mg.Autosubscribe)
 }
 
-// A group account from before the private flag has no flag, no caps and no feed count, so it is
-// 13 bytes shorter. The decoder reads that account as a group that is not private and has no caps.
+// A group account from before the private flag has no flag, no caps, no feed count and no
+// autosubscribe flag, so it is 14 bytes shorter. The decoder reads that account as a group that
+// is not private and has no caps.
 func TestFixtureMulticastGroupBeforePrivateCaps(t *testing.T) {
 	data, meta := loadFixture(t, "multicast_group")
-	old := data[:len(data)-13]
+	old := data[:len(data)-14]
 
 	var mg serviceability.MulticastGroup
 	serviceability.DeserializeMulticastGroup(serviceability.NewByteReader(old), &mg)
@@ -473,10 +475,10 @@ func TestFixtureMulticastGroupBeforePrivateCaps(t *testing.T) {
 	assert.Equal(t, uint32(0), mg.FeedCount)
 }
 
-// A group account from before the feed count is 4 bytes shorter. The decoder reads its count as 0.
+// A group account from before the feed count is 5 bytes shorter. The decoder reads its count as 0.
 func TestFixtureMulticastGroupBeforeFeedCount(t *testing.T) {
 	data, _ := loadFixture(t, "multicast_group")
-	old := data[:len(data)-4]
+	old := data[:len(data)-5]
 
 	var mg serviceability.MulticastGroup
 	serviceability.DeserializeMulticastGroup(serviceability.NewByteReader(old), &mg)
@@ -484,4 +486,18 @@ func TestFixtureMulticastGroupBeforeFeedCount(t *testing.T) {
 	assert.True(t, mg.Private)
 	assert.Equal(t, uint32(10), mg.MaxSubscribers)
 	assert.Equal(t, uint32(0), mg.FeedCount)
+	assert.Equal(t, uint8(0), mg.Autosubscribe)
+}
+
+// A group account from before the autosubscribe flag is 1 byte shorter. The decoder reads the
+// flag as 0, so connect joins no role of the group automatically.
+func TestFixtureMulticastGroupBeforeAutosubscribe(t *testing.T) {
+	data, _ := loadFixture(t, "multicast_group")
+	old := data[:len(data)-1]
+
+	var mg serviceability.MulticastGroup
+	serviceability.DeserializeMulticastGroup(serviceability.NewByteReader(old), &mg)
+
+	assert.Equal(t, uint32(3), mg.FeedCount)
+	assert.Equal(t, uint8(0), mg.Autosubscribe)
 }

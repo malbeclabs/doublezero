@@ -8,6 +8,14 @@ All notable changes to this project will be documented in this file.
 
 ### Changes
 
+- Serviceability
+  - A `MulticastGroup` account has a new trailing `autosubscribe` byte. Bit `0x01` marks the subscriber role and bit `0x02` marks the publisher role that `doublezero connect ibrl` joins automatically. A group created before this release reads the byte as 0, which joins no role.
+  - `UpdateMulticastGroup` takes an optional `autosubscribe` value and needs `MULTICAST_ADMIN` as before. The program refuses a value with an undefined bit with `InvalidArgument`.
+- CLI
+  - `doublezero multicast group update --autosubscribe none|subscriber|publisher|both` sets the roles that `connect ibrl` joins. `multicast group get` and `multicast group list` show the value.
+- SDK
+  - The Go, Python and TypeScript serviceability SDKs read the `autosubscribe` byte of a multicast group.
+
 ## [v0.51.0](https://github.com/malbeclabs/doublezero/compare/client/v0.50.0...client/v0.51.0) - 2026-12-04
 
 ### Breaking

@@ -12,19 +12,29 @@ use doublezero_sdk::{
         link::list::ListLinkCommand,
         topology::list::ListTopologyCommand,
     },
-    Link, LinkLinkType, LinkStatus, TopologyInfo,
+    Contributor, Link, LinkLinkType, LinkStatus, TopologyInfo,
 };
 use doublezero_serviceability::state::link::{LinkDesiredStatus, LinkHealth};
 use serde::Serialize;
 use solana_sdk::pubkey::Pubkey;
-use std::{collections::HashMap, io::Write, str::FromStr};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Write,
+    str::FromStr,
+};
 use tabled::{settings::Style, Tabled};
 
 #[derive(Args, Debug)]
 pub struct ListLinkCliCommand {
-    /// Filter by contributor (pubkey or code)
+    /// Filter by the contributor that owns the link and, for DZX links,
+    /// requested it (pubkey, code, or "me" for the contributors the current
+    /// keypair owns)
     #[arg(long, short = 'c')]
     pub contributor: Option<String>,
+    /// Filter by the contributor of the side Z device, which accepts DZX links
+    /// (pubkey, code, or "me" for the contributors the current keypair owns)
+    #[arg(long)]
+    pub side_z_contributor: Option<String>,
     /// Filter by side A device (pubkey or code)
     #[arg(long)]
     pub side_a: Option<String>,
@@ -34,7 +44,9 @@ pub struct ListLinkCliCommand {
     /// Filter by link type (WAN, DZX)
     #[arg(long)]
     pub link_type: Option<String>,
-    /// Filter by status (pending, activated, deleting, rejected, drained)
+    /// Filter by status (requested, provisioning, activated, soft-drained,
+    /// hard-drained, deleting). DZX links wait in "requested" until the side Z
+    /// contributor accepts them.
     #[arg(long)]
     pub status: Option<String>,
     /// Filter by health (unknown, pending, ready-for-service, impaired)
@@ -74,6 +86,8 @@ pub struct LinkDisplay {
     pub code: String,
     #[tabled(rename = "contributor")]
     pub contributor_code: String,
+    /// Contributor of the side Z device: the side that accepts a DZX link.
+    pub side_z_contributor: String,
     #[serde(serialize_with = "serializer::serialize_pubkey_as_string")]
     #[tabled(rename = "side_a")]
     #[tabled(skip)]
@@ -123,6 +137,8 @@ pub struct LinkDisplayNarrow {
     pub code: String,
     #[tabled(rename = "contributor")]
     pub contributor_code: String,
+    #[tabled(rename = "z_contributor")]
+    pub side_z_contributor: String,
     pub side_a_iface_name: String,
     pub side_z_iface_name: String,
     pub link_type: LinkLinkType,
@@ -166,6 +182,7 @@ impl LinkDisplayNarrow {
             account: d.account,
             code: d.code.clone(),
             contributor_code: d.contributor_code.clone(),
+            side_z_contributor: d.side_z_contributor.clone(),
             side_a_iface_name: d.side_a_iface_name.clone(),
             side_z_iface_name: d.side_z_iface_name.clone(),
             link_type: d.link_type,
@@ -179,6 +196,34 @@ impl LinkDisplayNarrow {
             link_topologies: resolve_topology_names_short(&d.link_topologies_raw, topology_map),
             unicast_drained: d.unicast_drained,
         }
+    }
+}
+
+/// Resolve a contributor filter to the set of contributor pubkeys it matches.
+/// "me" matches every contributor whose owner is the current payer; anything
+/// else is looked up as a single contributor pubkey or code.
+fn resolve_contributors<C: CliCommand>(
+    client: &C,
+    contributors: &HashMap<Pubkey, Contributor>,
+    filter: &str,
+) -> eyre::Result<HashSet<Pubkey>> {
+    if filter.eq_ignore_ascii_case("me") {
+        let payer = client.get_payer();
+        let pks: HashSet<Pubkey> = contributors
+            .iter()
+            .filter(|(_, c)| c.owner == payer)
+            .map(|(pk, _)| *pk)
+            .collect();
+        if pks.is_empty() {
+            return Err(eyre::eyre!("No contributor is owned by {payer}"));
+        }
+        return Ok(pks);
+    }
+    match client.get_contributor(GetContributorCommand {
+        pubkey_or_code: filter.to_string(),
+    }) {
+        Ok((pk, _)) => Ok(HashSet::from([pk])),
+        Err(_) => Err(eyre::eyre!("Contributor '{}' not found", filter)),
     }
 }
 
@@ -198,18 +243,18 @@ impl ListLinkCliCommand {
 
         // Filter by contributor if specified
         if let Some(contributor_filter) = &self.contributor {
-            let contributor_pk = match client.get_contributor(GetContributorCommand {
-                pubkey_or_code: contributor_filter.clone(),
-            }) {
-                Ok((pk, _)) => pk,
-                Err(_) => {
-                    return Err(eyre::eyre!(
-                        "Contributor '{}' not found",
-                        contributor_filter
-                    ));
-                }
-            };
-            links.retain(|_, link| link.contributor_pk == contributor_pk);
+            let contributor_pks = resolve_contributors(client, &contributors, contributor_filter)?;
+            links.retain(|_, link| contributor_pks.contains(&link.contributor_pk));
+        }
+
+        // Filter by the side Z device's contributor (the DZX accepting side)
+        if let Some(contributor_filter) = &self.side_z_contributor {
+            let contributor_pks = resolve_contributors(client, &contributors, contributor_filter)?;
+            links.retain(|_, link| {
+                devices
+                    .get(&link.side_z_pk)
+                    .is_some_and(|dev| contributor_pks.contains(&dev.contributor_pk))
+            });
         }
 
         let mut links: Vec<(Pubkey, Link)> = links.into_iter().collect();
@@ -301,15 +346,22 @@ impl ListLinkCliCommand {
                     Some(device) => device.code.clone(),
                     None => link.side_a_pk.to_string(),
                 };
-                let side_z_name = match devices.get(&link.side_z_pk) {
-                    Some(device) => device.code.clone(),
-                    None => link.side_z_pk.to_string(),
+                let (side_z_name, side_z_contributor) = match devices.get(&link.side_z_pk) {
+                    Some(device) => (
+                        device.code.clone(),
+                        match contributors.get(&device.contributor_pk) {
+                            Some(contributor) => contributor.code.clone(),
+                            None => device.contributor_pk.to_string(),
+                        },
+                    ),
+                    None => (link.side_z_pk.to_string(), String::new()),
                 };
 
                 LinkDisplay {
                     account: pubkey,
                     code: link.code,
                     contributor_code,
+                    side_z_contributor,
                     side_a_pk: link.side_a_pk,
                     side_a_name,
                     side_a_iface_name: link.side_a_iface_name,
@@ -525,6 +577,7 @@ mod tests {
         let res = block_on(
             ListLinkCliCommand {
                 contributor: None,
+                side_z_contributor: None,
                 side_a: None,
                 side_z: None,
                 link_type: None,
@@ -544,12 +597,13 @@ mod tests {
         assert!(res.is_ok());
 
         let output_str = String::from_utf8(output).unwrap();
-        assert_eq!(output_str, " account                                   | code        | contributor       | side_a_name  | side_a_iface_name | side_z_name  | side_z_iface_name | link_type | bandwidth | mtu  | delay_ms | jitter_ms | delay_override_ms | tunnel_id | tunnel_net | status    | health            | owner                                     | link_topologies | unicast_drained \n 1111111FVAiSujNZVgYSc27t6zUTWoKfAGxbRzzPR | tunnel_code | contributor1_code | device2_code | eth0              | device2_code | eth1              | WAN       | 10Gbps    | 4500 | 0.02ms   | 0.00ms    | 0.00ms            | 1234      | 1.2.3.4/32 | activated | ready-for-service | 11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9 | default         | false           \n");
+        assert_eq!(output_str, " account                                   | code        | contributor       | side_z_contributor | side_a_name  | side_a_iface_name | side_z_name  | side_z_iface_name | link_type | bandwidth | mtu  | delay_ms | jitter_ms | delay_override_ms | tunnel_id | tunnel_net | status    | health            | owner                                     | link_topologies | unicast_drained \n 1111111FVAiSujNZVgYSc27t6zUTWoKfAGxbRzzPR | tunnel_code | contributor1_code | contributor1_code  | device2_code | eth0              | device2_code | eth1              | WAN       | 10Gbps    | 4500 | 0.02ms   | 0.00ms    | 0.00ms            | 1234      | 1.2.3.4/32 | activated | ready-for-service | 11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9 | default         | false           \n");
 
         let mut output = Vec::new();
         let res = block_on(
             ListLinkCliCommand {
                 contributor: None,
+                side_z_contributor: None,
                 side_a: None,
                 side_z: None,
                 link_type: None,
@@ -569,13 +623,14 @@ mod tests {
         assert!(res.is_ok());
 
         let output_str = String::from_utf8(output).unwrap();
-        assert_eq!(output_str, "[{\"account\":\"1111111FVAiSujNZVgYSc27t6zUTWoKfAGxbRzzPR\",\"code\":\"tunnel_code\",\"contributor_code\":\"contributor1_code\",\"side_a_pk\":\"11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9\",\"side_a_name\":\"device2_code\",\"side_a_iface_name\":\"eth0\",\"side_z_pk\":\"11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9\",\"side_z_name\":\"device2_code\",\"side_z_iface_name\":\"eth1\",\"link_type\":\"WAN\",\"bandwidth\":10000000000,\"mtu\":4500,\"delay_ns\":20000,\"jitter_ns\":1121,\"delay_override_ns\":0,\"tunnel_id\":1234,\"tunnel_net\":\"1.2.3.4/32\",\"desired_status\":\"Activated\",\"status\":\"Activated\",\"health\":\"ReadyForService\",\"owner\":\"11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9\",\"link_topologies\":\"default\",\"unicast_drained\":false}]\n");
+        assert_eq!(output_str, "[{\"account\":\"1111111FVAiSujNZVgYSc27t6zUTWoKfAGxbRzzPR\",\"code\":\"tunnel_code\",\"contributor_code\":\"contributor1_code\",\"side_z_contributor\":\"contributor1_code\",\"side_a_pk\":\"11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9\",\"side_a_name\":\"device2_code\",\"side_a_iface_name\":\"eth0\",\"side_z_pk\":\"11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9\",\"side_z_name\":\"device2_code\",\"side_z_iface_name\":\"eth1\",\"link_type\":\"WAN\",\"bandwidth\":10000000000,\"mtu\":4500,\"delay_ns\":20000,\"jitter_ns\":1121,\"delay_override_ns\":0,\"tunnel_id\":1234,\"tunnel_net\":\"1.2.3.4/32\",\"desired_status\":\"Activated\",\"status\":\"Activated\",\"health\":\"ReadyForService\",\"owner\":\"11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9\",\"link_topologies\":\"default\",\"unicast_drained\":false}]\n");
         // Narrow output: drops side names, mtu, tunnel_net, owner; abbreviates
         // health/status; shortens headers; fits within 240 cols.
         let mut output = Vec::new();
         let res = block_on(
             ListLinkCliCommand {
                 contributor: None,
+                side_z_contributor: None,
                 side_a: None,
                 side_z: None,
                 link_type: None,
@@ -863,6 +918,7 @@ mod tests {
         let res = block_on(
             ListLinkCliCommand {
                 contributor: Some("contributor1_code".to_string()),
+                side_z_contributor: None,
                 side_a: None,
                 side_z: None,
                 link_type: None,
@@ -1053,6 +1109,7 @@ mod tests {
         let res = block_on(
             ListLinkCliCommand {
                 contributor: None,
+                side_z_contributor: None,
                 side_a: None,
                 side_z: None,
                 link_type: Some("WAN".to_string()),
@@ -1242,6 +1299,7 @@ mod tests {
         let res = block_on(
             ListLinkCliCommand {
                 contributor: None,
+                side_z_contributor: None,
                 side_a: Some("device_ams".to_string()),
                 side_z: None,
                 link_type: None,
@@ -1397,6 +1455,7 @@ mod tests {
         let res = block_on(
             ListLinkCliCommand {
                 contributor: None,
+                side_z_contributor: None,
                 side_a: None,
                 side_z: None,
                 link_type: None,
@@ -1417,5 +1476,318 @@ mod tests {
         let output_str = String::from_utf8(output).unwrap();
         assert!(output_str.contains("production-link-001"));
         assert!(!output_str.contains("staging-link-002"));
+    }
+
+    /// Payer that `create_test_client` returns from `get_payer`.
+    const TEST_PAYER: Pubkey =
+        Pubkey::from_str_const("DDddB7bhR9azxLAUEH7ZVtW168wRdreiDKhi4McDfKZt");
+
+    fn empty_list_cmd() -> ListLinkCliCommand {
+        ListLinkCliCommand {
+            contributor: None,
+            side_z_contributor: None,
+            side_a: None,
+            side_z: None,
+            link_type: None,
+            status: None,
+            health: None,
+            desired_status: None,
+            code: None,
+            topology: None,
+            wan: false,
+            dzx: false,
+            json: false,
+            json_compact: false,
+            narrow: false,
+        }
+    }
+
+    fn dzx_contributor(code: &str, owner: Pubkey) -> Contributor {
+        Contributor {
+            account_type: AccountType::Contributor,
+            index: 1,
+            bump_seed: 1,
+            reference_count: 0,
+            code: code.to_string(),
+            status: ContributorStatus::Activated,
+            owner,
+            ops_manager_pk: Pubkey::default(),
+        }
+    }
+
+    fn dzx_device(code: &str, contributor_pk: Pubkey) -> Device {
+        Device {
+            account_type: AccountType::Device,
+            code: code.to_string(),
+            contributor_pk,
+            device_type: DeviceType::Hybrid,
+            status: DeviceStatus::Activated,
+            ..Default::default()
+        }
+    }
+
+    fn dzx_link(
+        code: &str,
+        contributor_pk: Pubkey,
+        side_a_pk: Pubkey,
+        side_z_pk: Pubkey,
+        link_type: LinkLinkType,
+        status: LinkStatus,
+    ) -> Link {
+        Link {
+            account_type: AccountType::Link,
+            index: 1,
+            bump_seed: 1,
+            code: code.to_string(),
+            contributor_pk,
+            side_a_pk,
+            side_z_pk,
+            link_type,
+            bandwidth: 10_000_000_000,
+            mtu: 9000,
+            delay_ns: 0,
+            jitter_ns: 0,
+            delay_override_ns: 0,
+            tunnel_id: 0,
+            tunnel_net: "0.0.0.0/0".parse().unwrap(),
+            status,
+            owner: Pubkey::new_unique(),
+            side_a_iface_name: "Ethernet1".to_string(),
+            side_z_iface_name: String::new(),
+            link_health: doublezero_serviceability::state::link::LinkHealth::Pending,
+            desired_status: doublezero_serviceability::state::link::LinkDesiredStatus::Activated,
+            link_topologies: Vec::new(),
+            link_flags: 0,
+        }
+    }
+
+    /// Two contributors, "alpha" (owned by the payer) and "beta", one device
+    /// each, and four links:
+    /// - `alpha-to-beta`: DZX requested by alpha, awaiting beta's accept.
+    /// - `beta-to-alpha`: DZX requested by beta, awaiting alpha's accept.
+    /// - `beta-to-alpha-done`: DZX requested by beta, already accepted.
+    /// - `alpha-wan`: WAN link from alpha to beta.
+    fn dzx_test_client() -> crate::doublezerocommand::MockCliCommand {
+        let mut client = create_test_client();
+
+        let alpha_pk = Pubkey::new_unique();
+        let beta_pk = Pubkey::new_unique();
+        let alpha = dzx_contributor("alpha", TEST_PAYER);
+        let beta = dzx_contributor("beta", Pubkey::new_unique());
+        let contributors = HashMap::from([(alpha_pk, alpha), (beta_pk, beta.clone())]);
+        client
+            .expect_list_contributor()
+            .returning(move |_| Ok(contributors.clone()));
+        client
+            .expect_get_contributor()
+            .with(predicate::eq(GetContributorCommand {
+                pubkey_or_code: "beta".to_string(),
+            }))
+            .returning(move |_| Ok((beta_pk, beta.clone())));
+
+        let dev_a_pk = Pubkey::new_unique();
+        let dev_b_pk = Pubkey::new_unique();
+        let devices = HashMap::from([
+            (dev_a_pk, dzx_device("dev-alpha", alpha_pk)),
+            (dev_b_pk, dzx_device("dev-beta", beta_pk)),
+        ]);
+        client
+            .expect_list_device()
+            .returning(move |_| Ok(devices.clone()));
+
+        let links = HashMap::from([
+            (
+                Pubkey::new_unique(),
+                dzx_link(
+                    "alpha-to-beta",
+                    alpha_pk,
+                    dev_a_pk,
+                    dev_b_pk,
+                    LinkLinkType::DZX,
+                    LinkStatus::Requested,
+                ),
+            ),
+            (
+                Pubkey::new_unique(),
+                dzx_link(
+                    "beta-to-alpha",
+                    beta_pk,
+                    dev_b_pk,
+                    dev_a_pk,
+                    LinkLinkType::DZX,
+                    LinkStatus::Requested,
+                ),
+            ),
+            (
+                Pubkey::new_unique(),
+                dzx_link(
+                    "beta-to-alpha-done",
+                    beta_pk,
+                    dev_b_pk,
+                    dev_a_pk,
+                    LinkLinkType::DZX,
+                    LinkStatus::Activated,
+                ),
+            ),
+            (
+                Pubkey::new_unique(),
+                dzx_link(
+                    "alpha-wan",
+                    alpha_pk,
+                    dev_a_pk,
+                    dev_b_pk,
+                    LinkLinkType::WAN,
+                    LinkStatus::Activated,
+                ),
+            ),
+        ]);
+        client
+            .expect_list_link()
+            .returning(move |_| Ok(links.clone()));
+        client
+            .expect_list_topology()
+            .returning(|_| Ok(HashMap::new()));
+        client
+    }
+
+    fn run_list(
+        client: &crate::doublezerocommand::MockCliCommand,
+        cmd: ListLinkCliCommand,
+    ) -> String {
+        let ctx = cli_context_default_for_tests();
+        let mut output = Vec::new();
+        block_on(cmd.execute(&ctx, client, &mut output)).unwrap();
+        String::from_utf8(output).unwrap()
+    }
+
+    /// Link codes of the JSON rows, sorted.
+    fn json_codes(output: &str) -> Vec<String> {
+        let rows: Vec<serde_json::Value> = serde_json::from_str(output).unwrap();
+        let mut codes: Vec<String> = rows
+            .iter()
+            .map(|r| r["code"].as_str().unwrap().to_string())
+            .collect();
+        codes.sort();
+        codes
+    }
+
+    #[test]
+    fn test_cli_link_list_dzx_pending_my_accept() {
+        let client = dzx_test_client();
+        let output = run_list(
+            &client,
+            ListLinkCliCommand {
+                side_z_contributor: Some("me".to_string()),
+                status: Some("requested".to_string()),
+                dzx: true,
+                json_compact: true,
+                ..empty_list_cmd()
+            },
+        );
+        assert_eq!(json_codes(&output), vec!["beta-to-alpha"]);
+    }
+
+    #[test]
+    fn test_cli_link_list_dzx_my_unaccepted_requests() {
+        let client = dzx_test_client();
+        let output = run_list(
+            &client,
+            ListLinkCliCommand {
+                contributor: Some("me".to_string()),
+                status: Some("requested".to_string()),
+                dzx: true,
+                json_compact: true,
+                ..empty_list_cmd()
+            },
+        );
+        assert_eq!(json_codes(&output), vec!["alpha-to-beta"]);
+    }
+
+    #[test]
+    fn test_cli_link_list_filter_by_side_z_contributor_code() {
+        let client = dzx_test_client();
+        let output = run_list(
+            &client,
+            ListLinkCliCommand {
+                side_z_contributor: Some("beta".to_string()),
+                json_compact: true,
+                ..empty_list_cmd()
+            },
+        );
+        assert_eq!(json_codes(&output), vec!["alpha-to-beta", "alpha-wan"]);
+    }
+
+    #[test]
+    fn test_cli_link_list_shows_side_z_contributor() {
+        let client = dzx_test_client();
+
+        let output = run_list(
+            &client,
+            ListLinkCliCommand {
+                code: Some("alpha-to-beta".to_string()),
+                json_compact: true,
+                ..empty_list_cmd()
+            },
+        );
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&output).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["contributor_code"], "alpha");
+        assert_eq!(rows[0]["side_z_contributor"], "beta");
+        assert_eq!(rows[0]["status"], "Requested");
+
+        let table = run_list(
+            &client,
+            ListLinkCliCommand {
+                code: Some("alpha-to-beta".to_string()),
+                ..empty_list_cmd()
+            },
+        );
+        let header = table.lines().next().unwrap();
+        assert!(header.contains("| contributor | side_z_contributor |"));
+        let row = table.lines().nth(1).unwrap();
+        assert!(row.contains("| alpha       | beta               |"));
+        assert!(row.contains("requested"));
+
+        let narrow = run_list(
+            &client,
+            ListLinkCliCommand {
+                code: Some("alpha-to-beta".to_string()),
+                narrow: true,
+                ..empty_list_cmd()
+            },
+        );
+        assert!(narrow.lines().next().unwrap().contains("z_contributor"));
+        assert!(narrow.lines().nth(1).unwrap().contains("beta"));
+    }
+
+    #[test]
+    fn test_cli_link_list_me_without_contributor_fails() {
+        // A payer that owns no contributor gets a clear error.
+        let mut client = create_test_client();
+        client
+            .expect_list_contributor()
+            .returning(|_| Ok(HashMap::new()));
+        client
+            .expect_list_device()
+            .returning(|_| Ok(HashMap::new()));
+        client.expect_list_link().returning(|_| Ok(HashMap::new()));
+        client
+            .expect_list_topology()
+            .returning(|_| Ok(HashMap::new()));
+
+        let ctx = cli_context_default_for_tests();
+        let mut output = Vec::new();
+        let err = block_on(
+            ListLinkCliCommand {
+                side_z_contributor: Some("me".to_string()),
+                ..empty_list_cmd()
+            }
+            .execute(&ctx, &client, &mut output),
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("No contributor is owned by {TEST_PAYER}")
+        );
     }
 }

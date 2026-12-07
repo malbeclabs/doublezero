@@ -1,7 +1,7 @@
 use std::{io::Write, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use doublezero_cli_core::CliContext;
 use doublezero_solana_client_tools::rpc::SolanaConnectionOptions;
 use doublezero_solana_sdk::feed_subscription::{
@@ -73,6 +73,12 @@ impl PrepareOffchainMessageCommand {
             .get_genesis_hash()
             .await
             .context("reading the genesis hash")?;
+        let cluster = connection
+            .try_network_environment()
+            .await
+            .context("reading the cluster")?
+            .to_possible_value()
+            .expect("every cluster has a name");
         let current_slot = connection
             .get_slot()
             .await
@@ -97,11 +103,18 @@ impl PrepareOffchainMessageCommand {
                 serde_json::json!({
                     "hex": hex,
                     "deadline_slot": deadline_slot,
+                    "cluster": cluster.get_name(),
+                    "genesis_hash": genesis_hash.to_string(),
                 })
             )?;
         } else {
             writeln!(out, "Hex message:    {hex}")?;
             writeln!(out, "Deadline slot:  {deadline_slot}")?;
+            writeln!(
+                out,
+                "Cluster:        {} ({genesis_hash})",
+                cluster.get_name()
+            )?;
             writeln!(out)?;
             writeln!(out, "Sign with:")?;
             writeln!(

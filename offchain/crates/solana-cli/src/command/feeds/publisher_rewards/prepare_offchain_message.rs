@@ -69,6 +69,10 @@ impl PrepareOffchainMessageCommand {
         let rewards_token_mint_key = self.rewards_token_mint.try_resolve(&connection).await?;
         super::try_check_feed_publishers_reward_token(&connection, &rewards_token_mint_key).await?;
 
+        let genesis_hash = connection
+            .get_genesis_hash()
+            .await
+            .context("reading the genesis hash")?;
         let current_slot = connection
             .get_slot()
             .await
@@ -77,6 +81,7 @@ impl PrepareOffchainMessageCommand {
 
         let hex = ConfigureFeedPublisherRewardsAuthMessage {
             program_id: *ID,
+            genesis_hash: Pubkey::from(genesis_hash.to_bytes()),
             node_id: self.node_id,
             rewards_token_owner_key: self.rewards_token_owner_key,
             rewards_token_mint_key,

@@ -265,6 +265,10 @@ pub struct V2ServiceStatus {
     pub status: StatusResponse,
     #[serde(default)]
     pub current_device: String,
+    /// Onchain status of `current_device` (e.g. "activated", "drained"); empty from
+    /// older daemons or when the device is unknown.
+    #[serde(default)]
+    pub current_device_status: String,
     #[serde(default)]
     pub lowest_latency_device: String,
     #[serde(default)]

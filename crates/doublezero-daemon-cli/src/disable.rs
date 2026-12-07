@@ -136,6 +136,7 @@ mod tests {
                             user_type: Some("IBRL".to_string()),
                         },
                         current_device: String::new(),
+                        current_device_status: String::new(),
                         lowest_latency_device: String::new(),
                         metro: String::new(),
                         tenant: String::new(),

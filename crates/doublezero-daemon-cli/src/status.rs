@@ -37,6 +37,9 @@ struct AppendedStatusResponse {
     tenant: String,
     #[tabled(rename = "Current Device")]
     current_device: String,
+    /// Onchain status of the current device (e.g. "activated", "drained").
+    #[tabled(rename = "Device Status")]
+    current_device_status: String,
     #[tabled(rename = "Lowest Latency Device")]
     lowest_latency_device: String,
     #[tabled(rename = "Metro")]
@@ -50,6 +53,22 @@ struct AppendedStatusResponse {
     /// The daemon's `routes.action`; `None` without a route summary.
     #[tabled(skip)]
     route_action: Option<String>,
+}
+
+/// The device status the daemon reports for a device in service.
+const DEVICE_STATUS_ACTIVATED: &str = "activated";
+
+/// A warning for a current device that is known and not activated (e.g. drained for
+/// maintenance), which explains why the session can be down.
+fn device_status_problem(r: &AppendedStatusResponse) -> Option<String> {
+    let status = r.current_device_status.as_str();
+    if r.current_device == "N/A" || status == "N/A" || status == DEVICE_STATUS_ACTIVATED {
+        return None;
+    }
+    Some(format!(
+        "⚠️  Current device {} is {status}, not activated. The device may be under maintenance.",
+        r.current_device
+    ))
 }
 
 fn format_multicast_groups(groups: &MulticastGroups) -> String {
@@ -77,7 +96,18 @@ impl Status {
             .iter()
             .find_map(|r| route_action_problem(r.route_action.as_deref()?))
             .filter(|_| !self.json);
+        let mut device_problems: Vec<String> = Vec::new();
+        if !self.json {
+            for warning in responses.iter().filter_map(device_status_problem) {
+                if !device_problems.contains(&warning) {
+                    device_problems.push(warning);
+                }
+            }
+        }
         helpers::show_output(responses, self.json, out)?;
+        for warning in device_problems {
+            writeln!(out, "\n{warning}")?;
+        }
         if let Some(problem) = problem {
             writeln!(
                 out,
@@ -117,6 +147,7 @@ impl Status {
                 reconciler_enabled: v2_status.reconciler_enabled,
                 tenant: String::new(),
                 current_device: "N/A".to_string(),
+                current_device_status: "N/A".to_string(),
                 lowest_latency_device: "N/A".to_string(),
                 metro: "N/A".to_string(),
                 network: if v2_status.network.is_empty() {
@@ -143,6 +174,11 @@ impl Status {
             } else {
                 svc.current_device.clone()
             };
+            let current_device_status = if svc.current_device_status.is_empty() {
+                "N/A".to_string()
+            } else {
+                svc.current_device_status.clone()
+            };
             let metro = if svc.metro.is_empty() {
                 "N/A".to_string()
             } else {
@@ -166,6 +202,7 @@ impl Status {
                 response: svc.status.clone(),
                 reconciler_enabled: v2_status.reconciler_enabled,
                 current_device,
+                current_device_status,
                 lowest_latency_device,
                 metro,
                 network: network.clone(),
@@ -231,6 +268,11 @@ mod tests {
                 user_type: user_type.map(String::from),
             },
             current_device: current_device.to_string(),
+            current_device_status: if current_device.is_empty() {
+                String::new()
+            } else {
+                DEVICE_STATUS_ACTIVATED.to_string()
+            },
             lowest_latency_device: lowest_latency_device.to_string(),
             metro: metro.to_string(),
             tenant: tenant.to_string(),
@@ -299,6 +341,7 @@ mod tests {
             assert_eq!(parsed[0].response.doublezero_ip.as_deref(), Some("1.2.3.4"));
             assert_eq!(parsed[0].response.user_type.as_deref(), Some("IBRL"));
             assert_eq!(parsed[0].current_device, "device1");
+            assert_eq!(parsed[0].current_device_status, "activated");
             assert_eq!(parsed[0].lowest_latency_device, "device2");
             assert_eq!(parsed[0].metro, "metro");
             assert_eq!(parsed[0].network, "testnet");
@@ -330,6 +373,7 @@ mod tests {
                             user_type: None,
                         },
                         current_device: String::new(),
+                        current_device_status: String::new(),
                         lowest_latency_device: "device2".to_string(),
                         metro: String::new(),
                         tenant: String::new(),
@@ -355,6 +399,7 @@ mod tests {
                 "BGP Session Down"
             );
             assert_eq!(parsed[0].current_device, "N/A");
+            assert_eq!(parsed[0].current_device_status, "N/A");
             assert_eq!(parsed[0].lowest_latency_device, "device2");
             assert_eq!(parsed[0].metro, "N/A");
             assert_eq!(parsed[0].network, "testnet");
@@ -502,6 +547,7 @@ mod tests {
                             user_type: Some("Multicast".to_string()),
                         },
                         current_device: "device1".to_string(),
+                        current_device_status: "activated".to_string(),
                         lowest_latency_device: "device1".to_string(),
                         metro: "metro".to_string(),
                         tenant: String::new(),
@@ -587,6 +633,7 @@ mod tests {
             response: status_response,
             reconciler_enabled: true,
             current_device: "device1".to_string(),
+            current_device_status: "activated".to_string(),
             lowest_latency_device: "device1".to_string(),
             metro: "amsterdam".to_string(),
             network: "Testnet".to_string(),
@@ -624,6 +671,7 @@ mod tests {
             status.get("lowest_latency_device").is_some(),
             "Missing 'lowest_latency_device' field"
         );
+        assert_eq!(status.get("current_device_status").unwrap(), "activated");
         assert!(status.get("metro").is_some(), "Missing 'metro' field");
         assert!(status.get("network").is_some(), "Missing 'network' field");
         assert!(status.get("tenant").is_some(), "Missing 'tenant' field");
@@ -716,6 +764,7 @@ mod tests {
             response: status_response,
             reconciler_enabled: true,
             current_device: "device1".to_string(),
+            current_device_status: "activated".to_string(),
             lowest_latency_device: "device1".to_string(),
             metro: "amsterdam".to_string(),
             network: "Testnet".to_string(),
@@ -850,6 +899,114 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn status_with_device_status(device_status: &str) -> V2StatusResponse {
+        let mut svc = make_v2_service(
+            "BGP Session Down",
+            Some("doublezero0"),
+            Some("1.2.3.4"),
+            Some("5.6.7.8"),
+            Some("1.2.3.4"),
+            Some("IBRL"),
+            "dz1",
+            "dz2",
+            "metro",
+            "",
+        );
+        svc.current_device_status = device_status.to_string();
+        V2StatusResponse {
+            reconciler_enabled: true,
+            client_ip: String::new(),
+            network: "testnet".to_string(),
+            services: vec![svc],
+        }
+    }
+
+    fn run_status(response: V2StatusResponse, json: bool) -> String {
+        let mut daemon = MockDaemonClient::new();
+        let mut ledger = MockLedgerClient::new();
+        setup_passing_checks(&mut daemon, &mut ledger);
+        make_status_response(&mut daemon, response);
+        let ctx = cli_context_default_for_tests();
+        let mut out = Vec::new();
+        block_on(Status { json }.execute(&ctx, &daemon, &ledger, &mut out)).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn test_status_drained_device_json() {
+        let output = run_status(status_with_device_status("drained"), true);
+        let parsed: Vec<AppendedStatusResponse> = serde_json::from_str(output.trim()).unwrap();
+        assert_eq!(parsed[0].current_device, "dz1");
+        assert_eq!(parsed[0].current_device_status, "drained");
+        // JSON output carries no warning text.
+        assert!(!output.contains("under maintenance"));
+    }
+
+    #[test]
+    fn test_status_drained_device_table_warns() {
+        let output = run_status(status_with_device_status("drained"), false);
+        assert!(output.contains("Device Status"), "{output}");
+        assert!(output.contains("drained"), "{output}");
+        assert!(
+            output.ends_with(
+                "\n⚠️  Current device dz1 is drained, not activated. The device may be under maintenance.\n"
+            ),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn test_status_activated_device_table_does_not_warn() {
+        let output = run_status(status_with_device_status("activated"), false);
+        assert!(output.contains("Device Status"), "{output}");
+        assert!(output.contains("activated"), "{output}");
+        assert!(!output.contains("under maintenance"), "{output}");
+    }
+
+    /// An older daemon sends no `current_device_status`: show N/A and do not warn.
+    #[test]
+    fn test_status_device_status_missing_from_daemon() {
+        let response: V2StatusResponse = serde_json::from_value(serde_json::json!({
+            "reconciler_enabled": true,
+            "network": "testnet",
+            "services": [{
+                "doublezero_status": {"session_status": "BGP Session Up"},
+                "tunnel_name": "doublezero0",
+                "tunnel_src": "1.2.3.4",
+                "tunnel_dst": "5.6.7.8",
+                "doublezero_ip": "1.2.3.4",
+                "user_type": "IBRL",
+                "current_device": "dz1",
+                "lowest_latency_device": "dz1",
+                "metro": "metro"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(response.services[0].current_device_status, "");
+
+        let output = run_status(response.clone(), true);
+        let parsed: Vec<AppendedStatusResponse> = serde_json::from_str(output.trim()).unwrap();
+        assert_eq!(parsed[0].current_device_status, "N/A");
+
+        let output = run_status(response, false);
+        assert!(!output.contains("under maintenance"), "{output}");
+    }
+
+    #[test]
+    fn test_status_disconnected_device_status_na() {
+        let output = run_status(
+            V2StatusResponse {
+                reconciler_enabled: true,
+                client_ip: String::new(),
+                network: "testnet".to_string(),
+                services: vec![],
+            },
+            false,
+        );
+        assert!(output.contains("Device Status"), "{output}");
+        assert!(!output.contains("under maintenance"), "{output}");
     }
 
     #[test]

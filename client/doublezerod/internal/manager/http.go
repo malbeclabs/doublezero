@@ -37,10 +37,12 @@ type Subscription struct {
 	Subscriber   bool   `json:"subscriber"`
 }
 
-// V2ServiceStatus wraps a StatusResponse with enriched fields.
+// V2ServiceStatus wraps a StatusResponse with enriched fields. CurrentDeviceStatus is
+// the onchain status of CurrentDevice (e.g. "activated", "drained").
 type V2ServiceStatus struct {
 	*api.StatusResponse
 	CurrentDevice               string          `json:"current_device"`
+	CurrentDeviceStatus         string          `json:"current_device_status"`
 	CurrentDeviceRttNanoseconds int64           `json:"current_device_rtt_nanoseconds,omitempty"`
 	CurrentDeviceLossPercentage float64         `json:"current_device_loss_percentage,omitempty"`
 	LowestLatencyDevice         string          `json:"lowest_latency_device"`
@@ -469,6 +471,7 @@ func (n *NetlinkManager) enrichStatuses(statuses []*api.StatusResponse) []V2Serv
 
 		if matchedDevice != nil {
 			es.CurrentDevice = matchedDevice.Code
+			es.CurrentDeviceStatus = matchedDevice.Status.String()
 			exchPK := [32]byte(matchedDevice.ExchangePubKey)
 			if exch, ok := exchangesByPK[exchPK]; ok {
 				es.Metro = exch.Name

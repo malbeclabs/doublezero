@@ -1342,7 +1342,9 @@ func TestServeV2Status_Enrichment(t *testing.T) {
 	tests := []struct {
 		name  string
 		users []serviceability.User
-		want  []wantService
+		// deviceStatus overrides the onchain device status; zero keeps it activated.
+		deviceStatus serviceability.DeviceStatus
+		want         []wantService
 	}{
 		{
 			name: "ibrl_only",
@@ -1446,10 +1448,30 @@ func TestServeV2Status_Enrichment(t *testing.T) {
 				{userType: "Multicast", currentDevice: "dz1", metro: "Amsterdam", tenant: "acme", hasDzIP: true, pubGroups: []string{"solana-ams"}, subGroups: []string{"solana-ams"}, subs: []Subscription{wantSub(true, true)}},
 			},
 		},
+		{
+			// A user on a drained device keeps its service; the status reports
+			// the drain so the user can tell why traffic stopped.
+			name: "ibrl_on_drained_device",
+			users: []serviceability.User{
+				func() serviceability.User {
+					u := testUser(clientIPBytes, devicePK, serviceability.UserTypeIBRL, serviceability.UserStatusActivated)
+					u.TenantPubKey = tenantPK
+					return u
+				}(),
+			},
+			deviceStatus: serviceability.DeviceStatusDrained,
+			want: []wantService{
+				{userType: "IBRL", currentDevice: "dz1", metro: "Amsterdam", tenant: "acme", hasDzIP: true, pubGroups: []string{}, subGroups: []string{}, subs: nil},
+			},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			device := device
+			if tt.deviceStatus != 0 {
+				device.Status = tt.deviceStatus
+			}
 			fetcher := &mockFetcher{
 				data: &serviceability.ProgramData{
 					GlobalConfig:    testGlobalConfig(),
@@ -1509,6 +1531,9 @@ func TestServeV2Status_Enrichment(t *testing.T) {
 				}
 				if svc.CurrentDevice != w.currentDevice {
 					t.Errorf("[%s] expected current_device=%q, got %q", w.userType, w.currentDevice, svc.CurrentDevice)
+				}
+				if svc.CurrentDeviceStatus != device.Status.String() {
+					t.Errorf("[%s] expected current_device_status=%q, got %q", w.userType, device.Status.String(), svc.CurrentDeviceStatus)
 				}
 				if svc.Metro != w.metro {
 					t.Errorf("[%s] expected metro=%q, got %q", w.userType, w.metro, svc.Metro)
@@ -1718,6 +1743,9 @@ func TestServeV2Status_NoFetcher(t *testing.T) {
 	// Without fetcher, enriched fields should be empty.
 	if resp.Services[0].CurrentDevice != "" {
 		t.Fatalf("expected empty current_device without fetcher, got %s", resp.Services[0].CurrentDevice)
+	}
+	if resp.Services[0].CurrentDeviceStatus != "" {
+		t.Fatalf("expected empty current_device_status without fetcher, got %s", resp.Services[0].CurrentDeviceStatus)
 	}
 }
 

@@ -96,7 +96,7 @@ pub fn process_resume_feed(
     // against cover that still holds. Checking here rather than trusting the check made when the
     // feed was created is the difference between a rule and a memory of one.
     if let Some(mirror_account) = mirror_account {
-        require_bond_still_covers(program_id, mirror_account, feed_account.key, &feed)?;
+        require_bond_still_covers(program_id, mirror_account, &feed)?;
     } else if feed.builder != Pubkey::default() {
         msg!(
             "Bonded feed {} needs its bond mirror to resume",

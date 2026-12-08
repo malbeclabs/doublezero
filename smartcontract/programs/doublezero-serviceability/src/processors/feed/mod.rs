@@ -10,11 +10,12 @@ pub mod update;
 use crate::{
     authorize::{authorize, FEED_ADMIN_FLAGS},
     error::{DoubleZeroError, Validate},
+    pda::get_feed_pda,
     processors::validation::validate_program_account,
     serializer::try_acc_write,
     state::{
         accesspass::AccessPass,
-        bond_mirror::BondMirror,
+        bond_mirror::{stream_code_hash, BondMirror},
         feed::{Feed, FeedStatus},
         globalstate::GlobalState,
         multicastgroup::MulticastGroup,
@@ -286,14 +287,13 @@ where
 
 /// Whether the bond behind `feed` still covers the rate it publishes at.
 ///
-/// Not the same question `CreateFeed` asks. Creation claims an unspent bond, so it requires
-/// `feed_key` to be empty; here the feed already holds the claim, so the mirror must name this
-/// feed and no other. What both check is the tier, because a mirror can be corrected downward
+/// `CreateFeed` claims the bond for a stream. Here the feed already exists, so the mirror must
+/// back this feed's stream. A mirror written before streams existed has no stream yet. It covers
+/// only the feed it names. The tier is checked too, because a mirror can be corrected downward
 /// while a feed sits halted.
 pub fn require_bond_still_covers(
     program_id: &Pubkey,
     mirror_account: &AccountInfo,
-    feed_key: &Pubkey,
     feed: &Feed,
 ) -> Result<(), DoubleZeroError> {
     if mirror_account.data_is_empty() || mirror_account.owner != program_id {
@@ -309,11 +309,15 @@ pub fn require_bond_still_covers(
         msg!("Bond mirror names a different bond or builder");
         return Err(DoubleZeroError::InvalidArgument);
     }
-    // The claim has to point back at this feed. A mirror claimed by another feed is not this
-    // feed's cover, whatever its tier says.
-    if &mirror.feed_key != feed_key {
-        msg!("Bond mirror is claimed by feed {}", mirror.feed_key);
-        return Err(DoubleZeroError::InvalidArgument);
+    // An old mirror has no stream hash. Its one feed is the feed it names.
+    let on_stream = if mirror.stream_code_hash == [0; 32] {
+        mirror.feed_key == get_feed_pda(program_id, &feed.code, &feed.exchange).0
+    } else {
+        mirror.stream_code_hash == stream_code_hash(&feed.code)
+    };
+    if !on_stream {
+        msg!("Bond mirror backs another stream");
+        return Err(DoubleZeroError::FeedNotOnBondStream);
     }
 
     if !mirror.tier.covers(feed.committed_rate_bits_per_sec) {

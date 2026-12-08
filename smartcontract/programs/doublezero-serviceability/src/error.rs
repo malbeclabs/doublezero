@@ -308,7 +308,7 @@ pub enum DoubleZeroError {
         max = crate::state::device::MAX_DEVICE_ACCOUNT_SIZE
     )]
     DeviceAccountTooLarge, // variant 145
-    #[error("This bond backs another stream; a feed with another code needs another bond")]
+    #[error("This bond backs another stream. A feed with another code needs another bond")]
     FeedNotOnBondStream, // variant 146
     #[error("This bond already backs the most feeds one bond may back")]
     BondFeedLimitReached, // variant 147

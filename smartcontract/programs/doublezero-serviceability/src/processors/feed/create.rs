@@ -10,7 +10,7 @@ use crate::{
     serializer::{try_acc_create, try_acc_write},
     state::{
         accounttype::AccountType,
-        bond_mirror::BondMirror,
+        bond_mirror::{stream_code_hash, BondMirror},
         feature_flags::{is_feature_enabled, FeatureFlag},
         feed::{Feed, FeedChain, FeedStatus},
         globalstate::GlobalState,
@@ -34,6 +34,8 @@ pub const MAX_FEED_NAME_LEN: usize = 64;
 pub const MAX_FEED_GROUPS: usize = 20;
 /// Maximum `spec_id` length. Holds `<spec>@<version>` for any name `edge-feed-spec` publishes.
 pub const MAX_FEED_SPEC_ID_LEN: usize = 64;
+/// Maximum number of feeds one bond backs, all on one stream, one per metro.
+pub const MAX_FEEDS_PER_BOND: u8 = 64;
 
 #[derive(BorshSerialize, BorshDeserializeIncremental, PartialEq, Debug, Clone, Default)]
 pub struct FeedCreateArgs {
@@ -132,7 +134,7 @@ pub fn process_create_feed(
     validate_feed_name(&value.name)?;
     validate_feed_groups(&groups)?;
     validate_feed_bond_terms(value, globalstate.feature_flags)?;
-    let claimed_mirror = if value.builder == Pubkey::default() {
+    let mut claimed_mirror = if value.builder == Pubkey::default() {
         None
     } else {
         let mirror_account = bond_mirror_account.ok_or(DoubleZeroError::BondMirrorMissing)?;
@@ -153,6 +155,9 @@ pub fn process_create_feed(
 
     if !feed_account.data_is_empty() {
         return Err(ProgramError::AccountAlreadyInitialized);
+    }
+    if let Some((_, mirror)) = claimed_mirror.as_mut() {
+        claim_bond(mirror, feed_account.key, &code)?;
     }
 
     let feed = Feed {
@@ -193,10 +198,9 @@ pub fn process_create_feed(
 
     add_feed_to_groups(program_id, &group_accounts, payer_account, accounts)?;
 
-    // Spend the bond on this feed. Ordering matters: the feed account is created first, so a
-    // failure anywhere above leaves the bond unclaimed and the builder can retry.
-    if let Some((mirror_account, mut mirror)) = claimed_mirror {
-        mirror.feed_key = *feed_account.key;
+    // Count this feed on the bond. The feed account is created first, so a failure anywhere
+    // above leaves the bond as it was and the builder can retry.
+    if let Some((mirror_account, mirror)) = claimed_mirror {
         try_acc_write(&mirror, mirror_account, payer_account, accounts)?;
     }
 
@@ -388,12 +392,6 @@ fn verify_bond_covers_rate(
         return Err(DoubleZeroError::InvalidArgument);
     }
 
-    // RFC-29: one feed per bond, so slashing one feed never reaches another.
-    if mirror.feed_key != Pubkey::default() {
-        msg!("Bond already backs feed {}", mirror.feed_key);
-        return Err(DoubleZeroError::BondAlreadyBacksFeed);
-    }
-
     if !mirror.tier.covers(value.committed_rate_bits_per_sec) {
         msg!(
             "Tier {} covers up to {} bits/sec, feed commits to {}",
@@ -405,4 +403,35 @@ fn verify_bond_covers_rate(
     }
 
     Ok(mirror)
+}
+
+/// Count a new feed on its bond. A bond backs one stream: every feed on it has the same code, one
+/// per metro, up to `MAX_FEEDS_PER_BOND`. The first feed sets the stream and `feed_key`.
+fn claim_bond(mirror: &mut BondMirror, feed: &Pubkey, code: &str) -> Result<(), DoubleZeroError> {
+    let hash = stream_code_hash(code);
+    if mirror.feed_key == Pubkey::default() {
+        mirror.feed_key = *feed;
+        mirror.stream_code_hash = hash;
+        mirror.feeds_created = 1;
+        return Ok(());
+    }
+
+    if mirror.stream_code_hash == [0; 32] {
+        // A mirror from before the stream fields. It backs one feed and names no stream, so this
+        // code sets the stream.
+        mirror.stream_code_hash = hash;
+        mirror.feeds_created = mirror.feeds_created.max(1);
+    } else if mirror.stream_code_hash != hash {
+        msg!("Bond backs another stream than {}", code);
+        return Err(DoubleZeroError::FeedNotOnBondStream);
+    }
+    if mirror.feeds_created >= MAX_FEEDS_PER_BOND {
+        msg!("Bond already backs {} feeds", mirror.feeds_created);
+        return Err(DoubleZeroError::BondFeedLimitReached);
+    }
+    mirror.feeds_created = mirror
+        .feeds_created
+        .checked_add(1)
+        .ok_or(DoubleZeroError::BondFeedLimitReached)?;
+    Ok(())
 }

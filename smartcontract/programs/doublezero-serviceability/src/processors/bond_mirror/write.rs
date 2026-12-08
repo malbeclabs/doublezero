@@ -156,7 +156,16 @@ pub fn process_write_bond_mirror(
         feed_key: existing.as_ref().map(|e| e.feed_key).unwrap_or_default(),
         // Carried forward for the same reason. Zeroing it would hand the bond a fresh set of
         // multicast addresses on every relayer write.
-        groups_created: existing.map(|e| e.groups_created).unwrap_or_default(),
+        groups_created: existing
+            .as_ref()
+            .map(|e| e.groups_created)
+            .unwrap_or_default(),
+        // Carried forward too. Zeroing them would let a bond switch streams.
+        feeds_created: existing
+            .as_ref()
+            .map(|e| e.feeds_created)
+            .unwrap_or_default(),
+        stream_code_hash: existing.map(|e| e.stream_code_hash).unwrap_or_default(),
     };
 
     if bond_mirror_account.data_is_empty() {

@@ -308,6 +308,10 @@ pub enum DoubleZeroError {
         max = crate::state::device::MAX_DEVICE_ACCOUNT_SIZE
     )]
     DeviceAccountTooLarge, // variant 145
+    #[error("This bond backs another stream. A feed with another code needs another bond")]
+    FeedNotOnBondStream, // variant 146
+    #[error("This bond has created the most feeds one bond may create")]
+    BondFeedLimitReached, // variant 147
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -459,6 +463,8 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::FeedAlreadyOnAccessPass => ProgramError::Custom(143),
             DoubleZeroError::MulticastRoleRequiresMulticastUser => ProgramError::Custom(144),
             DoubleZeroError::DeviceAccountTooLarge => ProgramError::Custom(145),
+            DoubleZeroError::FeedNotOnBondStream => ProgramError::Custom(146),
+            DoubleZeroError::BondFeedLimitReached => ProgramError::Custom(147),
         }
     }
 }
@@ -611,6 +617,8 @@ impl From<u32> for DoubleZeroError {
             143 => DoubleZeroError::FeedAlreadyOnAccessPass,
             144 => DoubleZeroError::MulticastRoleRequiresMulticastUser,
             145 => DoubleZeroError::DeviceAccountTooLarge,
+            146 => DoubleZeroError::FeedNotOnBondStream,
+            147 => DoubleZeroError::BondFeedLimitReached,
             _ => DoubleZeroError::Custom(e),
         }
     }
@@ -667,7 +675,7 @@ mod tests {
         }
 
         // EnumIter generates Custom(0) by default, so we explicitly test values
-        // outside the known variant range (currently 0-145) to ensure the conversion
+        // outside the known variant range (currently 0-147) to ensure the conversion
         // logic handles arbitrary custom codes correctly.
         for code in [1000u32, 100_000, u32::MAX] {
             let err = DoubleZeroError::Custom(code);

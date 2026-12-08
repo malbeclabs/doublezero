@@ -147,7 +147,7 @@ impl fmt::Display for BondMirror {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "account_type: {}, owner: {}, bump_seed: {}, bond_ref: {}, builder: {}, tier: {}, committed_rate_bits_per_sec: {}, source_slot: {}, relayer: {}, feed_key: {}, groups_created: {}, feeds_created: {}, stream_code_hash: {:?}",
+            "account_type: {}, owner: {}, bump_seed: {}, bond_ref: {}, builder: {}, tier: {}, committed_rate_bits_per_sec: {}, source_slot: {}, relayer: {}, feed_key: {}, groups_created: {}, feeds_created: {}, stream_code_hash: {}",
             self.account_type,
             self.owner,
             self.bump_seed,
@@ -161,6 +161,9 @@ impl fmt::Display for BondMirror {
             self.groups_created,
             self.feeds_created,
             self.stream_code_hash
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
         )
     }
 }

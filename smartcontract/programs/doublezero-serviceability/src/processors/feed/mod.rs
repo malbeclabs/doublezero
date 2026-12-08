@@ -10,7 +10,6 @@ pub mod update;
 use crate::{
     authorize::{authorize, FEED_ADMIN_FLAGS},
     error::{DoubleZeroError, Validate},
-    pda::get_feed_pda,
     processors::validation::validate_program_account,
     serializer::try_acc_write,
     state::{
@@ -289,11 +288,13 @@ where
 ///
 /// The feed must be the mirror's first feed, or its code must match the stream the bond backs.
 /// The first feed passes whatever the stream is. An old mirror can take another code as its
-/// stream after that feed was made. The tier is checked too, because a mirror can be corrected
-/// downward while a feed sits halted.
+/// stream after that feed was made. The caller has checked that the program owns the feed, and
+/// `CreateFeed` made it at its own address, so `feed_key` is the feed's address. The tier is
+/// checked too, because a mirror can be corrected downward while a feed sits halted.
 pub fn require_bond_still_covers(
     program_id: &Pubkey,
     mirror_account: &AccountInfo,
+    feed_key: &Pubkey,
     feed: &Feed,
 ) -> Result<(), DoubleZeroError> {
     if mirror_account.data_is_empty() || mirror_account.owner != program_id {
@@ -311,8 +312,8 @@ pub fn require_bond_still_covers(
     }
     // The mirror's first feed always passes. An old mirror may take another code as its stream
     // after that feed was made.
-    let on_stream = mirror.feed_key == get_feed_pda(program_id, &feed.code, &feed.exchange).0
-        || mirror.stream_code_hash == stream_code_hash(&feed.code);
+    let on_stream =
+        mirror.feed_key == *feed_key || mirror.stream_code_hash == stream_code_hash(&feed.code);
     if !on_stream {
         msg!("Bond mirror backs another stream");
         return Err(DoubleZeroError::FeedNotOnBondStream);

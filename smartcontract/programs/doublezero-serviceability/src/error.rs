@@ -310,7 +310,7 @@ pub enum DoubleZeroError {
     DeviceAccountTooLarge, // variant 145
     #[error("This bond backs another stream. A feed with another code needs another bond")]
     FeedNotOnBondStream, // variant 146
-    #[error("This bond already backs the most feeds one bond may back")]
+    #[error("This bond has created the most feeds one bond may create")]
     BondFeedLimitReached, // variant 147
 }
 

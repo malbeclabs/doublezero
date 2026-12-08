@@ -78,7 +78,8 @@ frontend for builder-deployed feeds.
    open bonds at an old, lower requirement and fund them later.
 
 2. **One stream per bond.** A bond backs the feeds of one stream. It backs one feed
-   in each metro, all under one feed code, up to 64 feeds. A builder who runs a
+   in each metro, all under one feed code, up to 64 feeds. The bond is sized for the
+   stream, whatever the number of metros its feeds serve. A builder who runs a
    second stream posts a second bond. Each stream has its own collateral, so losing
    one bond never touches another stream.
 

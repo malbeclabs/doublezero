@@ -8,6 +8,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changes
 
+- Serviceability
+  - temporary: review fixes for feeds per bond
+
 ## [v0.51.0](https://github.com/malbeclabs/doublezero/compare/client/v0.50.0...client/v0.51.0) - 2026-12-04
 
 ### Breaking

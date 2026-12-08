@@ -104,7 +104,7 @@ pub fn process_activate_feed(
     // publishes. A feed created `Active` has no such step: a correction reaches it only at
     // `ResumeFeed`.
     if let Some(mirror_account) = mirror_account {
-        require_bond_still_covers(program_id, mirror_account, &feed)?;
+        require_bond_still_covers(program_id, mirror_account, feed_account.key, &feed)?;
     } else if feed.builder != Pubkey::default() {
         msg!(
             "Bonded feed {} needs its bond mirror to activate",

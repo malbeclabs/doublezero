@@ -1136,9 +1136,18 @@ async fn test_a_bond_refuses_a_second_stream() {
 /// A bond backs at most `MAX_FEEDS_PER_BOND` feeds. The 64th fits, the 65th does not.
 #[tokio::test]
 async fn test_a_bond_refuses_its_sixty_fifth_feed() {
-    let builder = test_payer().pubkey();
-    let (mut banks_client, payer, bond) =
-        builder_on_bond_with(claimed_mirror(builder, "perps", MAX_FEEDS_PER_BOND - 1)).await;
+    let (mut banks_client, payer, bond) = admin_on_bond().await;
+
+    for _ in 0..MAX_FEEDS_PER_BOND - 1 {
+        let (_, result) = bond
+            .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+            .await;
+        result.expect("a feed below the limit should fit");
+    }
+    assert_eq!(
+        bond.read_mirror(&mut banks_client).await.feeds_created,
+        MAX_FEEDS_PER_BOND - 1
+    );
 
     let (_, result) = bond
         .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
@@ -1170,10 +1179,12 @@ async fn test_a_repeat_metro_fails_without_moving_the_counter() {
         .create(&mut banks_client, &payer, "perps", exchange)
         .await;
 
-    let error_string = format!("{:?}", result.unwrap_err());
-    assert!(
-        error_string.contains("AccountAlreadyInitialized"),
-        "Expected AccountAlreadyInitialized, got: {error_string}"
+    assert_eq!(
+        result,
+        Err(solana_sdk::transaction::TransactionError::InstructionError(
+            0,
+            solana_sdk::instruction::InstructionError::AccountAlreadyInitialized
+        ))
     );
     assert_eq!(bond.read_mirror(&mut banks_client).await.feeds_created, 1);
 }

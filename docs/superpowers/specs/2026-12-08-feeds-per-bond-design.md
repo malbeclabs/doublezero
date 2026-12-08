@@ -71,7 +71,7 @@ stream rule and the price copy for new metros the same day.
      `stream_code_hash` from the feed's code, and sets `feeds_created` to 1;
    - on a later feed: refuses a code whose hash differs from `stream_code_hash`
      (new error, `FeedNotOnBondStream`), refuses a bond at `MAX_FEEDS_PER_BOND`
-     (new error, `BondFeedLimit`), and adds 1 to `feeds_created`.
+     (new error, `BondFeedLimitReached`), and adds 1 to `feeds_created`.
    - A record from before this change with a `feed_key` and a zero
      `stream_code_hash` has its hash set from the first later create's code, and
      counts its existing feed: `feeds_created` becomes 2. No bond on any cluster

@@ -214,7 +214,7 @@ async fn test_a_builder_deploys_a_feed_that_sells_seats_at_once() {
         "the bond that admitted the create is the admission"
     );
 
-    // The bond is spent on this feed, which is what makes one bond back one feed.
+    // The bond is spent on this feed, which is what makes one bond back one stream.
     let claimed = get_account_data(&mut banks_client, mirror)
         .await
         .expect("the mirror should exist")

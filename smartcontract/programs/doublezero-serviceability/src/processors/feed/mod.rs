@@ -287,10 +287,10 @@ where
 
 /// Whether the bond behind `feed` still covers the rate it publishes at.
 ///
-/// `CreateFeed` claims the bond for a stream. Here the feed already exists, so the mirror must
-/// back this feed's stream. A mirror written before streams existed has no stream yet. It covers
-/// only the feed it names. The tier is checked too, because a mirror can be corrected downward
-/// while a feed sits halted.
+/// The feed must be the mirror's first feed, or its code must match the stream the bond backs.
+/// The first feed passes whatever the stream is. An old mirror can take another code as its
+/// stream after that feed was made. The tier is checked too, because a mirror can be corrected
+/// downward while a feed sits halted.
 pub fn require_bond_still_covers(
     program_id: &Pubkey,
     mirror_account: &AccountInfo,
@@ -309,12 +309,10 @@ pub fn require_bond_still_covers(
         msg!("Bond mirror names a different bond or builder");
         return Err(DoubleZeroError::InvalidArgument);
     }
-    // An old mirror has no stream hash. Its one feed is the feed it names.
-    let on_stream = if mirror.stream_code_hash == [0; 32] {
-        mirror.feed_key == get_feed_pda(program_id, &feed.code, &feed.exchange).0
-    } else {
-        mirror.stream_code_hash == stream_code_hash(&feed.code)
-    };
+    // The mirror's first feed always passes. An old mirror may take another code as its stream
+    // after that feed was made.
+    let on_stream = mirror.feed_key == get_feed_pda(program_id, &feed.code, &feed.exchange).0
+        || mirror.stream_code_hash == stream_code_hash(&feed.code);
     if !on_stream {
         msg!("Bond mirror backs another stream");
         return Err(DoubleZeroError::FeedNotOnBondStream);

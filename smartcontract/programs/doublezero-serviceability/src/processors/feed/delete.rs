@@ -64,8 +64,9 @@ pub fn process_delete_feed(
 
     // A bonded feed is not a catalog entry an admin can drop. Its bond mirror counts this feed
     // and may name it in `feed_key`, and closing the feed here would leave the mirror pointing at
-    // an account that no longer exists. Retirement is the path out, and it releases the bond with
-    // it. Both land in the feed lifecycle work (D2).
+    // an account that no longer exists. Retirement is the path out. A bond backs many feeds, so a
+    // future release of the bond waits until its last feed retires. Both land in the feed
+    // lifecycle work (D2).
     if feed.builder != Pubkey::default() {
         msg!(
             "Feed {} is bonded by builder {}; retire it instead",

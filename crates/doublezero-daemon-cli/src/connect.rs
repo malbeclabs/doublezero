@@ -7937,6 +7937,32 @@ mod tests {
             .autosubscribe = bits;
     }
 
+    /// The lines that `connect ibrl` prints after the DoubleZero ID when it provisions
+    /// 1.2.3.4 on the first fixture device.
+    fn ibrl_on_device1_lines() -> Vec<String> {
+        [
+            "⚡  Provisioning for IP: 1.2.3.4",
+            "    Creating account...",
+            "    Device selected: device1",
+            "    Tunnel Src: 1.2.3.4",
+            "    Tunnel Dst: 5.6.7.1",
+            "    DoubleZero IP: 10.1.1.1",
+            "    Session: BGP Session Up",
+        ]
+        .map(String::from)
+        .to_vec()
+    }
+
+    /// Compares every line of a `connect` output. The first two lines name the network and the
+    /// random DoubleZero ID of the test payer, so only their prefix is compared.
+    fn assert_connect_output(output: &str, expected: &[String]) {
+        let lines = output.lines().map(String::from).collect::<Vec<_>>();
+        assert!(lines.len() >= 2, "{output}");
+        assert_eq!(lines[0], "⚡  Connecting to devnet...", "{output}");
+        assert!(lines[1].starts_with("    DoubleZero ID: "), "{output}");
+        assert_eq!(lines[2..], *expected, "{output}");
+    }
+
     #[test]
     fn test_autosubscribe_groups_keeps_the_flagged_roles_the_pass_allows() {
         let group = |autosubscribe: u8, status: MulticastGroupStatus| MulticastGroup {
@@ -8038,7 +8064,8 @@ mod tests {
             let (device2_pk, _) = fixture.add_device(DeviceType::Hybrid, 110, true);
 
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            let ibrl_user_pk = Pubkey::new_unique();
+            fixture.expect_create_user_with_tenant(ibrl_user_pk, &ibrl_user, None);
             let mcast_user = fixture.create_user(UserType::Multicast, device2_pk, "1.2.3.4");
             fixture.expect_create_subscribe_user(
                 Pubkey::new_unique(),
@@ -8050,15 +8077,20 @@ mod tests {
 
             let (result, output) = run(&fixture, ibrl_connect()).await;
             assert!(result.is_ok(), "{:?}", result.err());
-            assert!(
-                output.contains("Subscribing to (autosubscribe): flagged"),
-                "{output}"
-            );
-            assert!(
-                !output.contains("Publishing to (autosubscribe)"),
-                "{output}"
-            );
-            assert!(output.contains("✅  User Provisioned"), "{output}");
+            let mut expected = ibrl_on_device1_lines();
+            expected.extend([
+                "    Subscribing to (autosubscribe): flagged".to_string(),
+                format!(
+                    "    Creating separate Multicast user for concurrent tunnels (IBRL user: {ibrl_user_pk})"
+                ),
+                "    Device selected: device2".to_string(),
+                "    Tunnel Src: 1.2.3.4".to_string(),
+                "    Tunnel Dst: 5.6.7.2".to_string(),
+                "    DoubleZero IP: 10.1.1.2".to_string(),
+                "    Session: BGP Session Up".to_string(),
+                "✅  User Provisioned".to_string(),
+            ]);
+            assert_connect_output(&output, &expected);
         });
     }
 
@@ -8078,8 +8110,9 @@ mod tests {
 
             let (result, output) = run(&fixture, ibrl_connect()).await;
             assert!(result.is_ok(), "{:?}", result.err());
-            assert!(!output.contains("(autosubscribe)"), "{output}");
-            assert!(output.contains("✅  User Provisioned"), "{output}");
+            let mut expected = ibrl_on_device1_lines();
+            expected.push("✅  User Provisioned".to_string());
+            assert_connect_output(&output, &expected);
         });
     }
 
@@ -8102,8 +8135,9 @@ mod tests {
 
             let (result, output) = run(&fixture, ibrl_connect()).await;
             assert!(result.is_ok(), "{:?}", result.err());
-            assert!(!output.contains("(autosubscribe)"), "{output}");
-            assert!(output.contains("✅  User Provisioned"), "{output}");
+            let mut expected = ibrl_on_device1_lines();
+            expected.push("✅  User Provisioned".to_string());
+            assert_connect_output(&output, &expected);
         });
     }
 
@@ -8123,12 +8157,17 @@ mod tests {
 
             let (result, output) = run(&fixture, ibrl_connect()).await;
             assert!(result.is_ok(), "{:?}", result.err());
-            assert!(
-                output.contains("IBRL is up, but the multicast autosubscribe failed"),
-                "{output}"
-            );
-            assert!(output.contains("doublezero connect multicast"), "{output}");
-            assert!(output.contains("✅  User Provisioned"), "{output}");
+            let mut expected = ibrl_on_device1_lines();
+            expected.extend([
+                "    Subscribing to (autosubscribe): flagged".to_string(),
+                "⚠️  IBRL is up, but the multicast autosubscribe failed: no tunnel endpoint is \
+                 free: every endpoint on the eligible device(s) is already carrying a tunnel \
+                 from this machine. Run 'doublezero connect multicast' to join the groups of \
+                 the AccessPass."
+                    .to_string(),
+                "✅  User Provisioned".to_string(),
+            ]);
+            assert_connect_output(&output, &expected);
         });
     }
 

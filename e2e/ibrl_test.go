@@ -250,7 +250,7 @@ func checkIBRLPostConnect(t *testing.T, dn *TestDevnet, device *devnet.Device, c
 				require.NoError(t, err)
 
 				for _, route := range routes {
-					if dst, ok := route["dst"].(string); ok && dst == "8.8.8.8" {
+					if dst, ok := route["dst"].(string); ok && dst == "192.0.2.1" {
 						matchingRoute = route
 						break
 					}
@@ -260,13 +260,13 @@ func checkIBRLPostConnect(t *testing.T, dn *TestDevnet, device *devnet.Device, c
 					break
 				}
 
-				dn.log.Debug("no route to 8.8.8.8 found, retrying...", "routes", routes)
+				dn.log.Debug("no route to 192.0.2.1 found, retrying...", "routes", routes)
 
 				time.Sleep(1 * time.Second)
 			}
-			require.NotNil(t, matchingRoute, "no route to 8.8.8.8 found")
+			require.NotNil(t, matchingRoute, "no route to 192.0.2.1 found")
 
-			require.Equal(t, "8.8.8.8", matchingRoute["dst"])
+			require.Equal(t, "192.0.2.1", matchingRoute["dst"])
 			require.Equal(t, "169.254.0.0", matchingRoute["gateway"])
 			require.Equal(t, "doublezero0", matchingRoute["dev"])
 			require.Equal(t, client.CYOANetworkIP, matchingRoute["prefsrc"])

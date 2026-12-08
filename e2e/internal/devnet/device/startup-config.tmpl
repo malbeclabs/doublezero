@@ -149,7 +149,7 @@ system l1
 !
 interface Loopback0
   vrf vrf1
-  ip address 8.8.8.8/32
+  ip address 192.0.2.1/32
 !
 interface Ethernet1
    no switchport
@@ -167,7 +167,7 @@ ip routing
 router bgp 65342
    router-id 10.10.10.10
    vrf vrf1
-     network 8.8.8.8/32 route-map e2e
+     network 192.0.2.1/32 route-map e2e
 !
 router multicast
    ipv4

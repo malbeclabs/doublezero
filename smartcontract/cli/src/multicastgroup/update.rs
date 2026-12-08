@@ -465,14 +465,16 @@ mod tests {
             "both",
         ])
         .unwrap();
-        assert!(TestCli::try_parse_from([
+        let err = TestCli::try_parse_from([
             "test",
             "--pubkey",
             pubkey.as_str(),
             "--autosubscribe",
             "all",
         ])
-        .is_err());
+        .err()
+        .unwrap();
+        assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
 
         let mut output = Vec::new();
         let ctx = cli_context_default_for_tests();

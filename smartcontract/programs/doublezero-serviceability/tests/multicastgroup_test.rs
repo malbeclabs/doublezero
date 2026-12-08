@@ -12,11 +12,13 @@ use doublezero_serviceability::{
     resource::ResourceType,
     state::{multicastgroup::*, permission::permission_flags},
 };
+use solana_program::program_error::ProgramError;
 use solana_program_test::*;
 use solana_sdk::{
-    instruction::AccountMeta,
+    instruction::{AccountMeta, InstructionError},
     pubkey::Pubkey,
     signature::{Keypair, Signer},
+    transaction::TransactionError,
 };
 
 mod test_helpers;
@@ -1056,23 +1058,38 @@ async fn test_multicastgroup_update_refuses_an_undefined_autosubscribe_bit() {
         create_group_for_autosubscribe(&mut banks_client, program_id, &payer, recent_blockhash)
             .await;
 
-    let err = try_execute_transaction(
-        &mut banks_client,
-        recent_blockhash,
+    let mut transaction = create_transaction(
         program_id,
-        DoubleZeroInstruction::UpdateMulticastGroup(MulticastGroupUpdateArgs {
+        &DoubleZeroInstruction::UpdateMulticastGroup(MulticastGroupUpdateArgs {
             autosubscribe: Some(0x04),
             ..Default::default()
         }),
-        vec![
+        &vec![
             AccountMeta::new(multicastgroup_pubkey, false),
             AccountMeta::new(globalstate_pubkey, false),
         ],
         &payer,
-    )
-    .await
-    .unwrap_err();
-    assert_custom_error(&err, DoubleZeroError::InvalidArgument);
+    );
+    transaction.sign(&[&payer], wait_for_new_blockhash(&mut banks_client).await);
+    let outcome = banks_client
+        .process_transaction_with_metadata(transaction)
+        .await
+        .expect("banks client failure");
+    let ProgramError::Custom(invalid_argument) = DoubleZeroError::InvalidArgument.into() else {
+        panic!("InvalidArgument must map to ProgramError::Custom");
+    };
+    assert_eq!(
+        outcome.result.unwrap_err(),
+        TransactionError::InstructionError(0, InstructionError::Custom(invalid_argument))
+    );
+    // Other checks in the update path also return InvalidArgument, so pin the undefined-bit
+    // check by its message. It is the last program log before "consumed" and "failed".
+    let logs = outcome.metadata.expect("metadata").log_messages;
+    assert_eq!(
+        logs[logs.len() - 3],
+        "Program log: Invalid autosubscribe: 0x04. Only the bits 0x03 are defined",
+        "{logs:#?}"
+    );
 
     let unchanged = get_account_data(&mut banks_client, multicastgroup_pubkey)
         .await

@@ -115,9 +115,9 @@ pub fn get_feed_pda(program_id: &Pubkey, code: &str, exchange: &Pubkey) -> (Pubk
 
 /// One bond mirror per bond, seeded by the `builder-bond` account it mirrors.
 ///
-/// Not seeded by the builder. RFC-29 is one feed per bond, and a second feed needs a second
-/// bond, so a builder key would give one mirror per builder and let two feeds pass the coverage
-/// check against a single bond.
+/// Not seeded by the builder. A bond backs one stream, and a second stream needs a second bond,
+/// so a builder key would give one mirror per builder and let two streams pass the coverage check
+/// against a single bond.
 pub fn get_bond_mirror_pda(program_id: &Pubkey, bond_ref: &Pubkey) -> (Pubkey, u8) {
     Pubkey::find_program_address(
         &[SEED_PREFIX, SEED_BOND_MIRROR, bond_ref.as_ref()],

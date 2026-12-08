@@ -61,7 +61,7 @@ impl fmt::Display for BondTier {
 ///
 /// One mirror per bond. `bond_ref` is the PDA seed, so it is immutable. RFC-29 collateralizes
 /// each feed on its own bond, so the mirror is keyed on the bond and not on the builder, and
-/// `feed_key` records the one feed that bond has been spent on.
+/// `feed_key` records the first feed that bond backs.
 #[derive(BorshSerialize, BorshDeserialize, Debug, PartialEq, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BondMirror {
@@ -120,22 +120,34 @@ pub struct BondMirror {
             deserialize_with = "doublezero_program_common::serializer::deserialize_pubkey_from_string"
         )
     )]
-    /// The feed this bond has been spent on, default until a feed claims it. `CreateFeed` sets it
-    /// and refuses a bond that already carries one, which is what makes RFC-29's one feed per
-    /// bond true. A relayer updating the mirror must carry this value forward, not zero it.
+    /// The first feed this bond backs, default until a feed claims it. `CreateFeed` sets it on
+    /// the first feed and leaves it on every later one. A relayer updating the mirror must carry
+    /// this value forward, not zero it.
     pub feed_key: Pubkey, // 32
     /// How many multicast groups this bond has created. `CreateMulticastGroup` refuses a bond
     /// at `MAX_GROUPS_PER_BOND`, because each group takes an address from a pool every feed
     /// shares. It never goes down: deleting a group does not give the bond another one. A relayer
     /// updating the mirror must carry it forward, or every write resets the limit.
     pub groups_created: u8, // 1
+    /// How many feeds this bond has created. One bond may back many feeds, all on one stream.
+    /// It never goes down. A relayer updating the mirror must carry it forward.
+    pub feeds_created: u8, // 1
+    /// SHA-256 of the code of the stream this bond backs. All zero until the first feed claims
+    /// the bond. Every later feed must name the same stream. A relayer updating the mirror must
+    /// carry it forward.
+    pub stream_code_hash: [u8; 32], // 32
+}
+
+/// The hash `BondMirror.stream_code_hash` holds for a stream code.
+pub fn stream_code_hash(code: &str) -> [u8; 32] {
+    solana_program::hash::hashv(&[code.as_bytes()]).to_bytes()
 }
 
 impl fmt::Display for BondMirror {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "account_type: {}, owner: {}, bump_seed: {}, bond_ref: {}, builder: {}, tier: {}, committed_rate_bits_per_sec: {}, source_slot: {}, relayer: {}, feed_key: {}, groups_created: {}",
+            "account_type: {}, owner: {}, bump_seed: {}, bond_ref: {}, builder: {}, tier: {}, committed_rate_bits_per_sec: {}, source_slot: {}, relayer: {}, feed_key: {}, groups_created: {}, feeds_created: {}, stream_code_hash: {}",
             self.account_type,
             self.owner,
             self.bump_seed,
@@ -146,7 +158,12 @@ impl fmt::Display for BondMirror {
             self.source_slot,
             self.relayer,
             self.feed_key,
-            self.groups_created
+            self.groups_created,
+            self.feeds_created,
+            self.stream_code_hash
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
         )
     }
 }
@@ -168,6 +185,8 @@ impl TryFrom<&[u8]> for BondMirror {
             relayer: BorshDeserialize::deserialize(&mut data).unwrap_or_default(),
             feed_key: BorshDeserialize::deserialize(&mut data).unwrap_or_default(),
             groups_created: BorshDeserialize::deserialize(&mut data).unwrap_or_default(),
+            feeds_created: BorshDeserialize::deserialize(&mut data).unwrap_or_default(),
+            stream_code_hash: BorshDeserialize::deserialize(&mut data).unwrap_or_default(),
         };
 
         if out.account_type != AccountType::BondMirror {
@@ -230,6 +249,8 @@ mod tests {
             relayer: Pubkey::new_unique(),
             feed_key: Pubkey::default(),
             groups_created: 0,
+            feeds_created: 0,
+            stream_code_hash: [0; 32],
         }
     }
 
@@ -242,6 +263,19 @@ mod tests {
         val2.validate().unwrap();
         assert_eq!(val, val2);
         assert_eq!(data.len(), borsh::object_length(&val).unwrap());
+    }
+
+    /// A mirror written before the stream fields existed is 33 bytes short. It reads as zero.
+    #[test]
+    fn test_old_layout_reads_zero_stream() {
+        let mut val = mirror(BondTier::UpTo1Gbps);
+        val.feeds_created = 3;
+        val.stream_code_hash = stream_code_hash("perps");
+        let mut data = borsh::to_vec(&val).unwrap();
+        data.truncate(data.len() - 33);
+        let old = BondMirror::try_from(&data[..]).unwrap();
+        assert_eq!(old.feeds_created, 0);
+        assert_eq!(old.stream_code_hash, [0; 32]);
     }
 
     #[test]

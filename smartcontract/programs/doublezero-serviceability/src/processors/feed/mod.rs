@@ -14,7 +14,7 @@ use crate::{
     serializer::try_acc_write,
     state::{
         accesspass::AccessPass,
-        bond_mirror::BondMirror,
+        bond_mirror::{stream_code_hash, BondMirror},
         feed::{Feed, FeedStatus},
         globalstate::GlobalState,
         multicastgroup::MulticastGroup,
@@ -97,7 +97,7 @@ pub(crate) fn remove_feed_from_groups(
 /// A seat on a feed lets its holder join every group the feed lists ([`check_feed_covers_group`]),
 /// so a feed the builder admits with its own bond may list only its own groups. A group with no bond
 /// can only have been given to the builder by an admin, since a builder creates groups on a bond. A
-/// group on another of the builder's bonds is refused, because each bond backs one feed. Each
+/// group on another of the builder's bonds is refused, because each bond backs one stream. Each
 /// group's account must be among `group_accounts`, in any order.
 pub(crate) fn check_groups_on_bond(
     program_id: &Pubkey,
@@ -286,10 +286,11 @@ where
 
 /// Whether the bond behind `feed` still covers the rate it publishes at.
 ///
-/// Not the same question `CreateFeed` asks. Creation claims an unspent bond, so it requires
-/// `feed_key` to be empty; here the feed already holds the claim, so the mirror must name this
-/// feed and no other. What both check is the tier, because a mirror can be corrected downward
-/// while a feed sits halted.
+/// The feed must be the mirror's first feed, or its code must match the stream the bond backs.
+/// The first feed passes whatever the stream is. An old mirror can take another code as its
+/// stream after that feed was made. The caller has checked that the program owns the feed, and
+/// `CreateFeed` made it at its own address, so `feed_key` is the feed's address. The tier is
+/// checked too, because a mirror can be corrected downward while a feed sits halted.
 pub fn require_bond_still_covers(
     program_id: &Pubkey,
     mirror_account: &AccountInfo,
@@ -309,11 +310,13 @@ pub fn require_bond_still_covers(
         msg!("Bond mirror names a different bond or builder");
         return Err(DoubleZeroError::InvalidArgument);
     }
-    // The claim has to point back at this feed. A mirror claimed by another feed is not this
-    // feed's cover, whatever its tier says.
-    if &mirror.feed_key != feed_key {
-        msg!("Bond mirror is claimed by feed {}", mirror.feed_key);
-        return Err(DoubleZeroError::InvalidArgument);
+    // The mirror's first feed always passes. An old mirror may take another code as its stream
+    // after that feed was made.
+    let on_stream =
+        mirror.feed_key == *feed_key || mirror.stream_code_hash == stream_code_hash(&feed.code);
+    if !on_stream {
+        msg!("Bond mirror backs another stream");
+        return Err(DoubleZeroError::FeedNotOnBondStream);
     }
 
     if !mirror.tier.covers(feed.committed_rate_bits_per_sec) {

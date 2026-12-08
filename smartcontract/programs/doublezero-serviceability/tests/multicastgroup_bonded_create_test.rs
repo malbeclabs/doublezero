@@ -524,7 +524,7 @@ async fn test_a_bonded_group_may_use_its_whole_tier() {
     c.assert_created(group, &args, mirror, mirror_before).await;
 }
 
-/// A mirror written before `groups_created` existed is one byte short. The first bonded create
+/// A mirror written before `groups_created` existed is 34 bytes short. The first bonded create
 /// reads its count as zero and grows the account to hold it. Live testnet mirrors take this path.
 #[tokio::test]
 async fn test_a_mirror_from_before_the_count_takes_its_first_group() {
@@ -544,10 +544,13 @@ async fn test_a_mirror_from_before_the_count_takes_its_first_group() {
         relayer: Pubkey::new_unique(),
         feed_key: Pubkey::default(),
         groups_created: 0,
+        feeds_created: 0,
+        stream_code_hash: [0; 32],
     };
     let mut data = borsh::to_vec(&old).unwrap();
-    // `groups_created` is the last field and one byte wide. Dropping it gives the old layout.
-    data.pop();
+    // `groups_created` and the two stream fields are the last 34 bytes. Dropping them gives the
+    // old layout.
+    data.truncate(data.len() - 34);
     let old_len = data.len();
 
     let mut c = cluster_with_accounts(program_id, &[(mirror, data)]).await;
@@ -559,7 +562,7 @@ async fn test_a_mirror_from_before_the_count_takes_its_first_group() {
     let account = c.banks_client.get_account(mirror).await.unwrap().unwrap();
     assert_eq!(
         account.data.len(),
-        old_len + 1,
+        old_len + 34,
         "the mirror grew to hold the count"
     );
 }

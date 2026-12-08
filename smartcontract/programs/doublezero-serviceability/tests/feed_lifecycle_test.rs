@@ -127,6 +127,8 @@ async fn bonded_feed_owned_by(
         relayer: Pubkey::new_unique(),
         feed_key: Pubkey::default(),
         groups_created: 0,
+        feeds_created: 0,
+        stream_code_hash: [0; 32],
     })
     .unwrap();
 
@@ -394,6 +396,8 @@ fn seeded_feed(
         // The feed already holds the claim; this is not a creation.
         feed_key,
         groups_created: 0,
+        feeds_created: 0,
+        stream_code_hash: [0; 32],
     };
 
     (
@@ -577,6 +581,8 @@ async fn test_a_feed_cannot_resume_beyond_its_bond() {
         relayer: Pubkey::new_unique(),
         feed_key,
         groups_created: 0,
+        feeds_created: 0,
+        stream_code_hash: [0; 32],
     })
     .unwrap();
 
@@ -595,6 +601,225 @@ async fn test_a_feed_cannot_resume_beyond_its_bond() {
     )
     .await;
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::BondDoesNotCoverRate));
+}
+
+/// One bond backs one stream in two metros. The second metro's feed halts and resumes on that
+/// bond, though the mirror's `feed_key` names the first feed.
+#[tokio::test]
+async fn test_the_second_metro_feed_halts_and_resumes() {
+    let builder = test_payer();
+    let (mut banks_client, program_id, payer, globalstate, first, mirror) =
+        bonded_feed_owned_by(&builder, "perps").await;
+    let group = feed_groups(&mut banks_client, first).await[0];
+    let bond_ref = feed_of(&mut banks_client, first).await.bond_ref;
+
+    let exchange = Pubkey::new_unique();
+    let (second, _) = get_feed_pda(&program_id, "perps", &exchange);
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction_with_extra_accounts(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::CreateFeed(FeedCreateArgs {
+            code: "perps".to_string(),
+            name: "Bonded".to_string(),
+            exchange,
+            group_count: 1,
+            builder: builder.pubkey(),
+            bond_ref,
+            spec_id: "top-of-book@v1.0.0".to_string(),
+            sla_hash: [9u8; 32],
+            committed_rate_bits_per_sec: ONE_GBPS,
+            ..Default::default()
+        }),
+        feed_accounts(second, globalstate),
+        &payer,
+        &[
+            AccountMeta::new(group, false),
+            AccountMeta::new(mirror, false),
+        ],
+    )
+    .await;
+
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::HaltFeed(FeedHaltArgs {}),
+        feed_accounts(second, globalstate),
+        &builder,
+    )
+    .await;
+    assert_eq!(
+        feed_status(&mut banks_client, second).await,
+        FeedStatus::Halted
+    );
+
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction_with_extra_accounts(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::ResumeFeed(FeedResumeArgs {}),
+        feed_accounts(second, globalstate),
+        &builder,
+        &[AccountMeta::new_readonly(mirror, false)],
+    )
+    .await;
+    assert_eq!(
+        feed_status(&mut banks_client, second).await,
+        FeedStatus::Active
+    );
+}
+
+/// A mirror written before the stream fields existed names its one feed and holds no stream. That
+/// feed still resumes.
+#[tokio::test]
+async fn test_an_old_mirror_still_resumes_its_feed() {
+    let builder = test_payer();
+    let program_id = Pubkey::new_unique();
+    let bond_ref = Pubkey::new_unique();
+    let (feed_key, feed_data, mirror_key, mirror_data) = seeded_feed(
+        program_id,
+        "old",
+        Pubkey::new_unique(),
+        builder.pubkey(),
+        FeedStatus::Halted,
+        builder.pubkey(),
+        bond_ref,
+    );
+    let (mut banks_client, payer, recent_blockhash) = init_test_with_accounts(
+        program_id,
+        &[(feed_key, feed_data), (mirror_key, mirror_data)],
+    )
+    .await;
+    init_globalstate(&mut banks_client, program_id, &payer, recent_blockhash).await;
+    let (globalstate, _) = get_globalstate_pda(&program_id);
+
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction_with_extra_accounts(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::ResumeFeed(FeedResumeArgs {}),
+        feed_accounts(feed_key, globalstate),
+        &builder,
+        &[AccountMeta::new_readonly(mirror_key, false)],
+    )
+    .await;
+    assert_eq!(
+        feed_status(&mut banks_client, feed_key).await,
+        FeedStatus::Active
+    );
+}
+
+/// An old mirror names feed "a" and holds no stream. Feed "b" in another metro sets the stream
+/// from its own code. Feed "a" still halts and resumes. A third code is refused.
+#[tokio::test]
+async fn test_an_old_mirrors_first_feed_resumes_after_another_code_joins() {
+    let builder = test_payer();
+    let program_id = Pubkey::new_unique();
+    let bond_ref = Pubkey::new_unique();
+    let (first, feed_data, mirror, mirror_data) = seeded_feed(
+        program_id,
+        "a",
+        Pubkey::new_unique(),
+        builder.pubkey(),
+        FeedStatus::Active,
+        Pubkey::default(),
+        bond_ref,
+    );
+    let (mut banks_client, payer, recent_blockhash) =
+        init_test_with_accounts(program_id, &[(first, feed_data), (mirror, mirror_data)]).await;
+    init_globalstate_and_config(&mut banks_client, program_id, &payer, recent_blockhash).await;
+    let (globalstate, _) = get_globalstate_pda(&program_id);
+    let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
+
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::SetFeatureFlags(SetFeatureFlagsArgs {
+            feature_flags: FeatureFlag::AllowBondedFeeds.to_mask(),
+        }),
+        vec![AccountMeta::new(globalstate, false)],
+        &payer,
+    )
+    .await;
+
+    let create_args = |code: &str, exchange: Pubkey| {
+        DoubleZeroInstruction::CreateFeed(FeedCreateArgs {
+            code: code.to_string(),
+            name: "Bonded".to_string(),
+            exchange,
+            group_count: 1,
+            builder: builder.pubkey(),
+            bond_ref,
+            spec_id: "top-of-book@v1.0.0".to_string(),
+            sla_hash: [9u8; 32],
+            committed_rate_bits_per_sec: ONE_GBPS,
+            ..Default::default()
+        })
+    };
+    let extra = [
+        AccountMeta::new(groups[0], false),
+        AccountMeta::new(mirror, false),
+    ];
+
+    let exchange_b = Pubkey::new_unique();
+    let (second, _) = get_feed_pda(&program_id, "b", &exchange_b);
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction_with_extra_accounts(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        create_args("b", exchange_b),
+        feed_accounts(second, globalstate),
+        &payer,
+        &extra,
+    )
+    .await;
+
+    let exchange_c = Pubkey::new_unique();
+    let (third, _) = get_feed_pda(&program_id, "c", &exchange_c);
+    let result = try_execute_and_get_error(
+        &mut banks_client,
+        program_id,
+        create_args("c", exchange_c),
+        feed_accounts(third, globalstate),
+        &payer,
+        &extra,
+    )
+    .await;
+    assert_custom_at_ix0(&result, custom_code(DoubleZeroError::FeedNotOnBondStream));
+
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::HaltFeed(FeedHaltArgs {}),
+        feed_accounts(first, globalstate),
+        &builder,
+    )
+    .await;
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction_with_extra_accounts(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::ResumeFeed(FeedResumeArgs {}),
+        feed_accounts(first, globalstate),
+        &builder,
+        &[AccountMeta::new_readonly(mirror, false)],
+    )
+    .await;
+    assert_eq!(
+        feed_status(&mut banks_client, first).await,
+        FeedStatus::Active
+    );
 }
 
 /// A bonded feed cannot resume without its mirror. Omitting the account must not read as "no
@@ -1311,6 +1536,8 @@ async fn test_a_feed_cannot_activate_beyond_its_bond() {
         relayer: Pubkey::new_unique(),
         feed_key,
         groups_created: 0,
+        feeds_created: 0,
+        stream_code_hash: [0; 32],
     })
     .unwrap();
 
@@ -1435,6 +1662,8 @@ async fn test_a_builder_in_the_foundation_allowlist_still_cannot_activate() {
         relayer: Pubkey::new_unique(),
         feed_key,
         groups_created: 0,
+        feeds_created: 0,
+        stream_code_hash: [0; 32],
     };
     program_test.add_account(
         mirror_key,
@@ -1501,6 +1730,8 @@ async fn test_a_seeded_feed_matches_what_create_feed_writes() {
         relayer: Pubkey::new_unique(),
         feed_key: Pubkey::default(),
         groups_created: 0,
+        feeds_created: 0,
+        stream_code_hash: [0; 32],
     })
     .unwrap();
 

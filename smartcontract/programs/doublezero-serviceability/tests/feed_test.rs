@@ -8,7 +8,9 @@ use doublezero_serviceability::{
     processors::{
         bond_mirror::write::BondMirrorWriteArgs,
         feed::{
-            create::FeedCreateArgs, delete::FeedDeleteArgs, retire::FeedRetireArgs,
+            create::{FeedCreateArgs, MAX_FEEDS_PER_BOND},
+            delete::FeedDeleteArgs,
+            retire::FeedRetireArgs,
             update::FeedUpdateArgs,
         },
         globalstate::setfeatureflags::SetFeatureFlagsArgs,
@@ -23,7 +25,7 @@ use doublezero_serviceability::{
     resource::ResourceType,
     state::{
         accounttype::AccountType,
-        bond_mirror::{BondMirror, BondTier},
+        bond_mirror::{stream_code_hash, BondMirror, BondTier},
         feature_flags::FeatureFlag,
         feed::{Feed, FeedChain, FeedStatus},
         permission::permission_flags,
@@ -660,6 +662,8 @@ fn bond_mirror(bond_ref: Pubkey, builder: Pubkey, tier: BondTier, bump_seed: u8)
         relayer: Pubkey::new_unique(),
         feed_key: Pubkey::default(),
         groups_created: 0,
+        feeds_created: 0,
+        stream_code_hash: [0; 32],
     })
     .unwrap()
 }
@@ -697,6 +701,23 @@ async fn init_bonded_for(
     Pubkey,
     Pubkey,
 ) {
+    init_bonded_with(builder, |bond_ref, bump| {
+        bond_mirror(bond_ref, builder, tier, bump)
+    })
+    .await
+}
+
+/// [`init_bonded_for`], with the mirror bytes from `mirror(bond_ref, bump)`.
+async fn init_bonded_with(
+    builder: Pubkey,
+    mirror: impl FnOnce(Pubkey, u8) -> Vec<u8>,
+) -> (
+    BanksClient,
+    Pubkey,
+    solana_sdk::signature::Keypair,
+    Pubkey,
+    Pubkey,
+) {
     let program_id = Pubkey::new_unique();
     let bond_ref = Pubkey::new_unique();
     let (mirror_pubkey, bump) = get_bond_mirror_pda(&program_id, &bond_ref);
@@ -704,11 +725,7 @@ async fn init_bonded_for(
     let (mut banks_client, payer, recent_blockhash) = init_test_with_owned_accounts(
         program_id,
         &[
-            (
-                mirror_pubkey,
-                bond_mirror(bond_ref, builder, tier, bump),
-                program_id,
-            ),
+            (mirror_pubkey, mirror(bond_ref, bump), program_id),
             (
                 builder_group(&program_id),
                 multicast_group(builder, bond_ref),
@@ -966,64 +983,255 @@ async fn test_feed_create_without_bond_mirror_rejected() {
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::BondDoesNotCoverRate));
 }
 
-/// RFC-29 is one feed per bond: a second feed needs a second bond, and each feed is
-/// collateralized on its own, so slashing one never reaches another. The first feed spends the
-/// bond, and a second feed pointed at the same one is refused even though the tier still covers
-/// its rate.
-#[tokio::test]
-async fn test_feed_create_second_feed_on_same_bond_rejected() {
-    let (mut banks_client, program_id, payer, globalstate_pubkey, builder, bond_ref) =
-        init_bonded(BondTier::UpTo5Gbps).await;
-    let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
-
-    let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
-    let exchange = Pubkey::new_unique();
-
-    let (first_pubkey, _) = get_feed_pda(&program_id, "firstfeed", &exchange);
-    let mut first = bonded_args("firstfeed", exchange);
-    first.builder = builder;
-    first.bond_ref = bond_ref;
-
-    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
-    execute_transaction_with_extra_accounts(
-        &mut banks_client,
-        recent_blockhash,
-        program_id,
-        DoubleZeroInstruction::CreateFeed(first),
-        feed_accounts(first_pubkey, globalstate_pubkey),
-        &payer,
-        &[
-            AccountMeta::new(groups[0], false),
-            AccountMeta::new(mirror_pubkey, false),
-        ],
-    )
-    .await;
-
-    // A different feed, same bond, a rate the tier still covers.
-    let (second_pubkey, _) = get_feed_pda(&program_id, "secondfeed", &exchange);
-    let mut second = bonded_args("secondfeed", exchange);
-    second.builder = builder;
-    second.bond_ref = bond_ref;
-
-    let result = try_execute_and_get_error(
-        &mut banks_client,
-        program_id,
-        DoubleZeroInstruction::CreateFeed(second),
-        feed_accounts(second_pubkey, globalstate_pubkey),
-        &payer,
-        &[
-            AccountMeta::new(groups[0], false),
-            AccountMeta::new(mirror_pubkey, false),
-        ],
-    )
-    .await;
-
-    assert_custom_at_ix0(&result, custom_code(DoubleZeroError::BondAlreadyBacksFeed));
+/// One bond, the accounts a bonded create needs, and the group each feed lists.
+struct OnBond {
+    program_id: Pubkey,
+    globalstate: Pubkey,
+    builder: Pubkey,
+    bond_ref: Pubkey,
+    group: Pubkey,
 }
 
-/// A bonded feed cannot be deleted. Its bond mirror records this feed to enforce one feed per
-/// bond, so closing the feed would leave the builder's bond backing nothing and still refusing
-/// to back anything else. Retirement is the path out, and it lands with the lifecycle work.
+impl OnBond {
+    fn mirror(&self) -> Pubkey {
+        get_bond_mirror_pda(&self.program_id, &self.bond_ref).0
+    }
+
+    /// Create bonded feed `code` in `exchange`, signed by `payer`. Returns the feed's address.
+    async fn create(
+        &self,
+        banks_client: &mut BanksClient,
+        payer: &solana_sdk::signature::Keypair,
+        code: &str,
+        exchange: Pubkey,
+    ) -> (
+        Pubkey,
+        Result<(), solana_sdk::transaction::TransactionError>,
+    ) {
+        let (feed_pubkey, _) = get_feed_pda(&self.program_id, code, &exchange);
+        let mut args = bonded_args(code, exchange);
+        args.builder = self.builder;
+        args.bond_ref = self.bond_ref;
+        let result = try_execute_and_get_error(
+            banks_client,
+            self.program_id,
+            DoubleZeroInstruction::CreateFeed(args),
+            feed_accounts(feed_pubkey, self.globalstate),
+            payer,
+            &[
+                AccountMeta::new(self.group, false),
+                AccountMeta::new(self.mirror(), false),
+            ],
+        )
+        .await;
+        (feed_pubkey, result)
+    }
+
+    async fn read_mirror(&self, banks_client: &mut BanksClient) -> BondMirror {
+        get_account_data(banks_client, self.mirror())
+            .await
+            .expect("Unable to get BondMirror")
+            .get_bond_mirror()
+            .unwrap()
+    }
+}
+
+/// A bond on the catalog path: the foundation payer creates feeds for a builder that holds
+/// nothing.
+async fn admin_on_bond() -> (BanksClient, solana_sdk::signature::Keypair, OnBond) {
+    let (mut banks_client, program_id, payer, globalstate, builder, bond_ref) =
+        init_bonded(BondTier::UpTo5Gbps).await;
+    let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
+    let bond = OnBond {
+        program_id,
+        globalstate,
+        builder,
+        bond_ref,
+        group: groups[0],
+    };
+    (banks_client, payer, bond)
+}
+
+/// A bond on the builder's own path: the builder signs, and lists its own group.
+async fn builder_on_bond_with(
+    mirror: impl FnOnce(Pubkey, u8) -> Vec<u8>,
+) -> (BanksClient, solana_sdk::signature::Keypair, OnBond) {
+    let builder = test_payer();
+    let (banks_client, program_id, _foundation, globalstate, bond_ref) =
+        init_bonded_with(builder.pubkey(), mirror).await;
+    let bond = OnBond {
+        program_id,
+        globalstate,
+        builder: builder.pubkey(),
+        bond_ref,
+        group: builder_group(&program_id),
+    };
+    (banks_client, builder, bond)
+}
+
+/// A mirror whose bond already backs `feeds_created` feeds of stream `code`.
+fn claimed_mirror(
+    builder: Pubkey,
+    code: &str,
+    feeds_created: u8,
+) -> impl FnOnce(Pubkey, u8) -> Vec<u8> {
+    let hash = stream_code_hash(code);
+    move |bond_ref, bump| {
+        let mut mirror =
+            BondMirror::try_from(&bond_mirror(bond_ref, builder, BondTier::UpTo5Gbps, bump)[..])
+                .unwrap();
+        mirror.feed_key = Pubkey::new_unique();
+        mirror.feeds_created = feeds_created;
+        mirror.stream_code_hash = hash;
+        borsh::to_vec(&mirror).unwrap()
+    }
+}
+
+/// One bond backs one stream in many metros. The second metro's feed takes the same bond, and
+/// `feed_key` keeps pointing at the first feed.
+#[tokio::test]
+async fn test_a_bond_backs_its_stream_in_a_second_metro() {
+    let (mut banks_client, payer, bond) = admin_on_bond().await;
+
+    let (first, result) = bond
+        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .await;
+    result.expect("the first metro should claim the bond");
+    let (_, result) = bond
+        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .await;
+    result.expect("a second metro on the same stream should share the bond");
+
+    let mirror = bond.read_mirror(&mut banks_client).await;
+    assert_eq!(mirror.feeds_created, 2);
+    assert_eq!(mirror.feed_key, first);
+    assert_eq!(mirror.stream_code_hash, stream_code_hash("perps"));
+}
+
+/// A bond backs one stream. A feed with another code needs another bond, in the same metro or
+/// not.
+#[tokio::test]
+async fn test_a_bond_refuses_a_second_stream() {
+    let builder = test_payer().pubkey();
+    let (mut banks_client, payer, bond) = builder_on_bond_with(|bond_ref, bump| {
+        bond_mirror(bond_ref, builder, BondTier::UpTo5Gbps, bump)
+    })
+    .await;
+    let exchange = Pubkey::new_unique();
+
+    let (_, result) = bond
+        .create(&mut banks_client, &payer, "perps", exchange)
+        .await;
+    result.expect("the first feed should claim the bond");
+
+    for exchange in [exchange, Pubkey::new_unique()] {
+        let (_, result) = bond
+            .create(&mut banks_client, &payer, "options", exchange)
+            .await;
+        assert_custom_at_ix0(&result, custom_code(DoubleZeroError::FeedNotOnBondStream));
+    }
+    assert_eq!(bond.read_mirror(&mut banks_client).await.feeds_created, 1);
+}
+
+/// A bond backs at most `MAX_FEEDS_PER_BOND` feeds. The 64th fits, the 65th does not.
+#[tokio::test]
+async fn test_a_bond_refuses_its_sixty_fifth_feed() {
+    let (mut banks_client, payer, bond) = admin_on_bond().await;
+
+    for _ in 0..MAX_FEEDS_PER_BOND - 1 {
+        let (_, result) = bond
+            .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+            .await;
+        result.expect("a feed below the limit should fit");
+    }
+    assert_eq!(
+        bond.read_mirror(&mut banks_client).await.feeds_created,
+        MAX_FEEDS_PER_BOND - 1
+    );
+
+    let (_, result) = bond
+        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .await;
+    result.expect("the 64th feed should fit");
+    assert_eq!(
+        bond.read_mirror(&mut banks_client).await.feeds_created,
+        MAX_FEEDS_PER_BOND
+    );
+
+    let (_, result) = bond
+        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .await;
+    assert_custom_at_ix0(&result, custom_code(DoubleZeroError::BondFeedLimitReached));
+}
+
+/// A second create in the same metro fails on the feed that is already there, and the failed
+/// create does not use up one of the bond's feeds.
+#[tokio::test]
+async fn test_a_repeat_metro_fails_without_moving_the_counter() {
+    let (mut banks_client, payer, bond) = admin_on_bond().await;
+    let exchange = Pubkey::new_unique();
+
+    let (_, result) = bond
+        .create(&mut banks_client, &payer, "perps", exchange)
+        .await;
+    result.expect("the first feed should claim the bond");
+    let (_, result) = bond
+        .create(&mut banks_client, &payer, "perps", exchange)
+        .await;
+
+    assert_eq!(
+        result,
+        Err(solana_sdk::transaction::TransactionError::InstructionError(
+            0,
+            solana_sdk::instruction::InstructionError::AccountAlreadyInitialized
+        ))
+    );
+    assert_eq!(bond.read_mirror(&mut banks_client).await.feeds_created, 1);
+}
+
+/// An admin creating a bonded feed is held to the bond's stream too. The catalog permission
+/// lets the admin act for the builder. It does not let the bond back a second stream.
+#[tokio::test]
+async fn test_an_admin_bonded_feed_obeys_the_stream() {
+    let (mut banks_client, payer, bond) = admin_on_bond().await;
+
+    let (_, result) = bond
+        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .await;
+    result.expect("the first feed should claim the bond");
+    let (_, result) = bond
+        .create(&mut banks_client, &payer, "options", Pubkey::new_unique())
+        .await;
+
+    assert_custom_at_ix0(&result, custom_code(DoubleZeroError::FeedNotOnBondStream));
+}
+
+/// A mirror written before the stream fields existed has a feed but no stream. The next create
+/// sets the stream from its own code and counts the old feed.
+#[tokio::test]
+async fn test_an_old_mirror_takes_the_next_code() {
+    let builder = test_payer().pubkey();
+    let (mut banks_client, payer, bond) = builder_on_bond_with(move |bond_ref, bump| {
+        let mut data = claimed_mirror(builder, "unused", 0)(bond_ref, bump);
+        // The old layout ends before `feeds_created` and `stream_code_hash`.
+        data.truncate(data.len() - 33);
+        data
+    })
+    .await;
+
+    let (_, result) = bond
+        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .await;
+    result.expect("an old mirror should take the next code");
+
+    let mirror = bond.read_mirror(&mut banks_client).await;
+    assert_eq!(mirror.stream_code_hash, stream_code_hash("perps"));
+    assert_eq!(mirror.feeds_created, 2);
+}
+
+/// A bonded feed cannot be deleted. Its bond mirror counts this feed and may name it as the first
+/// feed the bond backs, so closing the feed would leave the mirror out of step with the ledger.
+/// Retirement is the path out, and it lands with the lifecycle work.
 #[tokio::test]
 async fn test_bonded_feed_cannot_be_deleted() {
     let (mut banks_client, program_id, payer, globalstate_pubkey, builder, bond_ref) =
@@ -1239,10 +1447,9 @@ async fn test_builder_grants_its_own_publish_rights() {
 /// A relayer updating a mirror must not wipe the feed that claimed the bond.
 ///
 /// The cross-instruction invariant between A3 and A6, and the one a relayer could break by
-/// accident. `CreateFeed` writes `feed_key` to spend the bond, which is what makes RFC-29's one
-/// feed per bond true. A relayer rebuilding the mirror from Solana alone would zero it and the
-/// bond would back two feeds, so `WriteBondMirror` carries the value forward and never takes it
-/// from the caller.
+/// accident. `CreateFeed` writes `feed_key` when the first feed claims the bond. A relayer
+/// rebuilding the mirror from Solana alone would zero it, so `WriteBondMirror` carries the value
+/// forward and never takes it from the caller.
 #[tokio::test]
 async fn test_a_mirror_update_keeps_the_claiming_feed() {
     // Deliberately not `init_bonded`, which plants the mirror by writing account bytes. Every hop
@@ -1362,6 +1569,125 @@ async fn test_a_mirror_update_keeps_the_claiming_feed() {
         after.feed_key, feed_pubkey,
         "the bond is still spent on its feed"
     );
+}
+
+/// A relayer updating a mirror must not forget which stream the bond backs.
+#[tokio::test]
+async fn test_a_mirror_update_keeps_the_stream() {
+    // Deliberately not `init_bonded`, which plants the mirror by writing account bytes. Every hop
+    // here goes through a real instruction, so the create path is exercised too rather than
+    // assumed.
+    let program_id = Pubkey::new_unique();
+    let builder = Pubkey::new_unique();
+    let bond_ref = Pubkey::new_unique();
+
+    let (mut banks_client, payer, recent_blockhash) =
+        init_test_with_accounts(program_id, &[]).await;
+    let globalstate_pubkey =
+        init_globalstate(&mut banks_client, program_id, &payer, recent_blockhash).await;
+    let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
+    enable_bonded_feeds(&mut banks_client, program_id, globalstate_pubkey, &payer).await;
+
+    // The foundation payer grants itself BOND_ORACLE and writes the first mirror, which is what
+    // the relayer will do.
+    let (permission_pubkey, _) = get_permission_pda(&program_id, &payer.pubkey());
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::CreatePermission(PermissionCreateArgs {
+            user_payer: payer.pubkey(),
+            permissions: permission_flags::BOND_ORACLE,
+        }),
+        vec![
+            AccountMeta::new(permission_pubkey, false),
+            AccountMeta::new_readonly(globalstate_pubkey, false),
+        ],
+        &payer,
+    )
+    .await;
+
+    let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction_with_extra_accounts(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::WriteBondMirror(BondMirrorWriteArgs {
+            bond_ref,
+            builder,
+            tier: BondTier::UpTo1Gbps,
+            committed_rate_bits_per_sec: 1_000_000_000,
+            source_slot: 1,
+        }),
+        vec![
+            AccountMeta::new(mirror_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &payer,
+        &[AccountMeta::new_readonly(permission_pubkey, false)],
+    )
+    .await;
+
+    let exchange = Pubkey::new_unique();
+    let (feed_pubkey, _) = get_feed_pda(&program_id, "perps", &exchange);
+
+    let mut args = bonded_args("perps", exchange);
+    args.builder = builder;
+    args.bond_ref = bond_ref;
+
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction_with_extra_accounts(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::CreateFeed(args),
+        feed_accounts(feed_pubkey, globalstate_pubkey),
+        &payer,
+        &[
+            AccountMeta::new(groups[0], false),
+            AccountMeta::new(mirror_pubkey, false),
+        ],
+    )
+    .await;
+
+    let claimed = get_account_data(&mut banks_client, mirror_pubkey)
+        .await
+        .unwrap()
+        .get_bond_mirror()
+        .unwrap();
+    assert_eq!(claimed.feed_key, feed_pubkey, "the feed spent the bond");
+
+    // The relayer re-mirrors at a newer slot, as it would after seeing the bond change on Solana.
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction_with_extra_accounts(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::WriteBondMirror(BondMirrorWriteArgs {
+            bond_ref,
+            builder,
+            tier: BondTier::Unmetered,
+            committed_rate_bits_per_sec: 1_000_000_000,
+            source_slot: claimed.source_slot + 1,
+        }),
+        vec![
+            AccountMeta::new(mirror_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &payer,
+        &[AccountMeta::new_readonly(permission_pubkey, false)],
+    )
+    .await;
+
+    let after = get_account_data(&mut banks_client, mirror_pubkey)
+        .await
+        .unwrap()
+        .get_bond_mirror()
+        .unwrap();
+    assert_eq!(after.feeds_created, 1);
+    assert_eq!(after.stream_code_hash, stream_code_hash("perps"));
 }
 
 /// RFC-29's claim, in one test. A builder holding no permission deploys a feed because it posted a

@@ -77,8 +77,11 @@ frontend for builder-deployed feeds.
    that is still short follows the current requirement. Otherwise a builder could
    open bonds at an old, lower requirement and fund them later.
 
-2. **One feed per bond.** A builder running a second feed posts a second bond. Each
-   feed has its own collateral, so losing one bond never touches another.
+2. **One stream per bond.** A bond backs the feeds of one stream. It backs one feed
+   in each metro, all under one feed code, up to 64 feeds. The bond is sized for the
+   stream, whatever the number of metros its feeds serve. A builder who runs a
+   second stream posts a second bond. Each stream has its own collateral, so losing
+   one bond never touches another stream.
 
 3. **Minimum hold.** A builder can't withdraw from a bond for 180 days after first
    funding it. Later deposits to that bond don't restart the clock, so a top-up after a requirement change
@@ -215,6 +218,8 @@ the publisher or subscriber involved. See [Revocation](#revocation).
 A forfeited bond is burned, not paid to anyone. Paying it out would reward people
 for another builder's failure, which gives them a reason to cause it. Burning it
 keeps forfeiture a deterrent and not a way to make money.
+
+A forfeited bond reaches every feed on it.
 
 ## Permissionless in practice
 

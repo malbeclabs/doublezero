@@ -258,6 +258,31 @@ async fn setup_user_onchain_allocation_test(
     )
     .await;
 
+    // CreateUser refuses a multicast user on a pass that lists no multicast group and no feed.
+    if user_type == UserType::Multicast {
+        let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
+        let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+        execute_transaction(
+            &mut banks_client,
+            recent_blockhash,
+            program_id,
+            DoubleZeroInstruction::AddMulticastGroupSubAllowlist(
+                AddMulticastGroupSubAllowlistArgs {
+                    client_ip: client_ip.into(),
+                    user_payer: payer.pubkey(),
+                },
+            ),
+            vec![
+                AccountMeta::new(groups[0], false),
+                AccountMeta::new(accesspass_pubkey, false),
+                AccountMeta::new(globalstate_pubkey, false),
+                AccountMeta::new(payer.pubkey(), false),
+            ],
+            &payer,
+        )
+        .await;
+    }
+
     // Create User — atomic create+allocate+activate via onchain allocation.
     let (user_pubkey, _) = get_user_pda(&program_id, &client_ip.into(), user_type);
 
@@ -1733,6 +1758,25 @@ async fn test_multicast_publisher_block_deallocation_and_reuse() {
     )
     .await;
 
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::AddMulticastGroupPubAllowlist(AddMulticastGroupPubAllowlistArgs {
+            client_ip: client_ip_2.into(),
+            user_payer: payer.pubkey(),
+        }),
+        vec![
+            AccountMeta::new(mgroup_pubkey, false),
+            AccountMeta::new(accesspass2_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+            AccountMeta::new(payer.pubkey(), false),
+        ],
+        &payer,
+    )
+    .await;
+
     let (user2_pubkey, _) = get_user_pda(&program_id, &client_ip_2.into(), UserType::Multicast);
     let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
     execute_transaction(
@@ -1756,25 +1800,6 @@ async fn test_multicast_publisher_block_deallocation_and_reuse() {
             AccountMeta::new(multicast_publisher_block_pubkey, false),
             AccountMeta::new(tunnel_ids_pubkey, false),
             AccountMeta::new(dz_prefix_block_pubkey, false),
-        ],
-        &payer,
-    )
-    .await;
-
-    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
-    execute_transaction(
-        &mut banks_client,
-        recent_blockhash,
-        program_id,
-        DoubleZeroInstruction::AddMulticastGroupPubAllowlist(AddMulticastGroupPubAllowlistArgs {
-            client_ip: client_ip_2.into(),
-            user_payer: payer.pubkey(),
-        }),
-        vec![
-            AccountMeta::new(mgroup_pubkey, false),
-            AccountMeta::new(accesspass2_pubkey, false),
-            AccountMeta::new(globalstate_pubkey, false),
-            AccountMeta::new(payer.pubkey(), false),
         ],
         &payer,
     )

@@ -170,7 +170,7 @@ async fn create_and_activate_user(
         recent_blockhash,
         env.program_id,
         DoubleZeroInstruction::SetAccessPass(SetAccessPassArgs {
-            accesspass_type: pass_type,
+            accesspass_type: pass_type.clone(),
             client_ip,
             last_access_epoch: 9999,
             allow_multiple_ip: false,
@@ -186,6 +186,10 @@ async fn create_and_activate_user(
         &env.payer,
     )
     .await;
+
+    if matches!(pass_type, AccessPassType::EdgeSeat(_)) {
+        seed_feed_seat(env, accesspass_pubkey).await;
+    }
 
     let (user_pubkey, _) = get_user_pda(&env.program_id, &client_ip, user_type);
     let (user_tunnel_block_pda, _, _) =
@@ -230,8 +234,9 @@ async fn create_and_activate_user(
     (accesspass_pubkey, user_pubkey)
 }
 
-/// Rewrite the EdgeSeat pass to carry one feed seat with a user on it, and give the user that
-/// same feed in `feed_pks`, bypassing the real provisioning path. That real path is
+/// Rewrite the EdgeSeat pass to carry one feed seat with a user on it, bypassing the real
+/// provisioning path. `CreateUser` refuses a multicast user on a pass with no feed, so this runs
+/// before the user exists. `seed_user_feed` gives the user the feed after `CreateUser`. That real path is
 /// `SetAccessPassFeeds` (see `set_access_pass_feeds_test.rs`), but it only puts the seat on the
 /// pass — it needs a caller with a permissioned authority (foundation allowlist or
 /// `ACCESS_PASS_ADMIN`) and does not tick `current_users` or touch a user. Recording the feed on
@@ -243,13 +248,7 @@ async fn create_and_activate_user(
 /// This is the only way to put a real seat in front of `process_delete_user`'s
 /// `release_feed_seats` call without that extra machinery; a feedless EdgeSeat pass makes that
 /// call a no-op and never exercises the release path a `DeleteEdgeSeatUser` must perform.
-async fn seed_feed_seat(
-    env: &mut TestEnv,
-    accesspass_pubkey: Pubkey,
-    user_pubkey: Pubkey,
-) -> Pubkey {
-    let feed_key = Pubkey::new_unique();
-
+async fn seed_feed_seat(env: &mut TestEnv, accesspass_pubkey: Pubkey) {
     let mut accesspass_account = env
         .context
         .banks_client
@@ -259,7 +258,7 @@ async fn seed_feed_seat(
         .expect("access pass must exist");
     let mut accesspass = AccessPass::try_from(&accesspass_account.data[..]).unwrap();
     accesspass.accesspass_type = AccessPassType::EdgeSeat(vec![FeedSeat {
-        feed_key,
+        feed_key: Pubkey::new_unique(),
         max_users: 1,
         max_future_users: 1,
         current_users: 1,
@@ -272,6 +271,19 @@ async fn seed_feed_seat(
         &accesspass_pubkey,
         &AccountSharedData::from(accesspass_account),
     );
+}
+
+/// Give the user the feed of the seat that `seed_feed_seat` put on the pass.
+async fn seed_user_feed(env: &mut TestEnv, accesspass_pubkey: Pubkey, user_pubkey: Pubkey) {
+    let accesspass_account = env
+        .context
+        .banks_client
+        .get_account(accesspass_pubkey)
+        .await
+        .unwrap()
+        .expect("access pass must exist");
+    let accesspass = AccessPass::try_from(&accesspass_account.data[..]).unwrap();
+    let feed_key = accesspass.feed_seats()[0].feed_key;
 
     let mut user_account = env
         .context
@@ -285,8 +297,6 @@ async fn seed_feed_seat(
     user_account.data = borsh::to_vec(&user).unwrap();
     env.context
         .set_account(&user_pubkey, &AccountSharedData::from(user_account));
-
-    feed_key
 }
 
 #[tokio::test]
@@ -313,7 +323,7 @@ async fn delete_refuses_a_user_of_another_kind() {
             create_and_activate_user(&mut env, client_ip, user_type, pass_type.clone()).await;
 
         if matches!(pass_type, AccessPassType::EdgeSeat(_)) {
-            seed_feed_seat(&mut env, accesspass_pubkey, user_pubkey).await;
+            seed_user_feed(&mut env, accesspass_pubkey, user_pubkey).await;
         }
 
         let (matching, other) = delete_instructions(&pass_type);

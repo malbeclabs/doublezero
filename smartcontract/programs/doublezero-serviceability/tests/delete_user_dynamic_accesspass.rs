@@ -1,10 +1,12 @@
 use doublezero_serviceability::{
+    error::DoubleZeroError,
     instructions::*,
     pda::*,
     processors::{
         accesspass::set::SetAccessPassArgs,
         contributor::create::ContributorCreateArgs,
         device::update::DeviceUpdateArgs,
+        multicastgroup::allowlist::subscriber::add::AddMulticastGroupSubAllowlistArgs,
         user::{create::*, delete::*},
         *,
     },
@@ -223,6 +225,30 @@ async fn setup_test_env() -> TestEnv {
     }
 }
 
+/// Create a multicast group and add it to the subscriber allowlist of the access pass.
+async fn add_sub_allowlist(env: &mut TestEnv, accesspass_ip: Ipv4Addr, accesspass_pubkey: Pubkey) {
+    let groups =
+        create_multicast_groups(&mut env.banks_client, env.program_id, &env.payer, 1).await;
+    let recent_blockhash = wait_for_new_blockhash(&mut env.banks_client).await;
+    execute_transaction(
+        &mut env.banks_client,
+        recent_blockhash,
+        env.program_id,
+        DoubleZeroInstruction::AddMulticastGroupSubAllowlist(AddMulticastGroupSubAllowlistArgs {
+            client_ip: accesspass_ip,
+            user_payer: env.payer.pubkey(),
+        }),
+        vec![
+            AccountMeta::new(groups[0], false),
+            AccountMeta::new(accesspass_pubkey, false),
+            AccountMeta::new(env.globalstate_pubkey, false),
+            AccountMeta::new(env.payer.pubkey(), false),
+        ],
+        &env.payer,
+    )
+    .await;
+}
+
 /// Create an access pass, create a user, and activate it. Returns (accesspass_pubkey, user_pubkey).
 async fn create_and_activate_user(
     env: &mut TestEnv,
@@ -261,6 +287,10 @@ async fn create_and_activate_user(
         &env.payer,
     )
     .await;
+
+    if user_type == UserType::Multicast {
+        add_sub_allowlist(env, accesspass_ip, accesspass_pubkey).await;
+    }
 
     let (user_pubkey, _) = get_user_pda(&env.program_id, &user_ip, user_type);
 
@@ -587,14 +617,14 @@ async fn test_delete_multicast_user_dynamic_pass() {
     assert_eq!(user.user_type, UserType::Multicast);
     assert_eq!(user.status, UserStatus::Activated);
 
-    // A multicast user with no group is counted in the connection count only.
+    // A prepaid pass counts its multicast user too.
     let pass = get_account_data(&mut env.banks_client, accesspass_pubkey)
         .await
         .unwrap()
         .get_accesspass()
         .unwrap();
     assert_eq!(pass.unicast_user_count, 0);
-    assert_eq!(pass.public_multicast_user_count, 0);
+    assert_eq!(pass.public_multicast_user_count, 1);
     assert_eq!(pass.connection_count, 1);
 
     let recent_blockhash = env
@@ -708,10 +738,19 @@ async fn try_create_user(
     .await
 }
 
+fn assert_create_error(err: BanksClientError, expected: DoubleZeroError) {
+    match err {
+        BanksClientError::TransactionError(err) => {
+            assert_custom_at_ix0(&Err(err), custom_code(expected))
+        }
+        other => panic!("expected a transaction error, got {other:?}"),
+    }
+}
+
 /// EdgeSeat passes admit at most `max_unicast_users` unicast and `max_public_multicast_users` multicast
-/// users; the (N+1)th unicast user is rejected with the per-category error. A multicast user with
-/// no group is admitted with no feed, and the pass counts it in the connection count only. The
-/// pass lives at the UNSPECIFIED PDA so distinct client IPs all map to the same seat.
+/// users. The (N+1)th of either is rejected with the per-category error. A multicast user needs a
+/// pass that lists a multicast group or a feed, and it counts against the multicast cap. The pass
+/// lives at the UNSPECIFIED PDA so distinct client IPs all map to the same seat.
 #[tokio::test]
 async fn test_edge_seat_user_caps_enforced() {
     let mut env = setup_test_env().await;
@@ -767,12 +806,20 @@ async fn test_edge_seat_user_caps_enforced() {
         "expected AccessPassMaxUnicastUsersExceeded (Custom(89)), got: {err:?}"
     );
 
-    // A multicast user with no feed and no group is admitted. It is not counted in the public
-    // multicast count until it joins a public group or a feed.
+    // The pass lists no multicast group and no feed, so a multicast user is refused.
     let mcast_ip: Ipv4Addr = [100, 0, 0, 12].into();
+    let err = try_create_user(&mut env, mcast_ip, UserType::Multicast, accesspass_pubkey)
+        .await
+        .expect_err("a multicast user on a pass with no group and no feed should be refused");
+    assert_create_error(err, DoubleZeroError::AccessPassGrantsNoMulticast);
+
+    add_sub_allowlist(&mut env, Ipv4Addr::UNSPECIFIED, accesspass_pubkey).await;
+
+    // The pass now lists a group. The multicast user is admitted with no group and no feed, and
+    // it takes the only multicast slot of the pass.
     try_create_user(&mut env, mcast_ip, UserType::Multicast, accesspass_pubkey)
         .await
-        .expect("bare multicast user on a feedless EdgeSeat pass should be admitted");
+        .expect("a multicast user on a pass that lists a group should be admitted");
 
     let (mcast_user_pubkey, _) = get_user_pda(&env.program_id, &mcast_ip, UserType::Multicast);
     let user = get_account_data(&mut env.banks_client, mcast_user_pubkey)
@@ -782,16 +829,18 @@ async fn test_edge_seat_user_caps_enforced() {
         .unwrap();
     assert!(user.subscribers.is_empty());
     assert!(user.feed_pks.is_empty());
+    assert!(user.holds_pass_seat);
 
-    // A second multicast user with no group is admitted too, because the pass does not count it.
-    try_create_user(
+    // A second multicast user exceeds the multicast cap of the pass.
+    let err = try_create_user(
         &mut env,
         [100, 0, 0, 13].into(),
         UserType::Multicast,
         accesspass_pubkey,
     )
     .await
-    .expect("a second multicast user with no group should be admitted");
+    .expect_err("second multicast user should exceed the cap");
+    assert_create_error(err, DoubleZeroError::AccessPassMaxMulticastUsersExceeded);
 
     let pass = get_account_data(&mut env.banks_client, accesspass_pubkey)
         .await
@@ -799,6 +848,6 @@ async fn test_edge_seat_user_caps_enforced() {
         .get_accesspass()
         .unwrap();
     assert_eq!(pass.unicast_user_count, 1);
-    assert_eq!(pass.public_multicast_user_count, 0);
-    assert_eq!(pass.connection_count, 3);
+    assert_eq!(pass.public_multicast_user_count, 1);
+    assert_eq!(pass.connection_count, 2);
 }

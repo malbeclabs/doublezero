@@ -312,6 +312,8 @@ pub enum DoubleZeroError {
     FeedNotOnBondStream, // variant 146
     #[error("This bond has created the most feeds one bond may create")]
     BondFeedLimitReached, // variant 147
+    #[error("A multicast user needs an access pass that lists a multicast group or a feed")]
+    AccessPassGrantsNoMulticast, // variant 148
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -465,6 +467,7 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::DeviceAccountTooLarge => ProgramError::Custom(145),
             DoubleZeroError::FeedNotOnBondStream => ProgramError::Custom(146),
             DoubleZeroError::BondFeedLimitReached => ProgramError::Custom(147),
+            DoubleZeroError::AccessPassGrantsNoMulticast => ProgramError::Custom(148),
         }
     }
 }
@@ -619,6 +622,7 @@ impl From<u32> for DoubleZeroError {
             145 => DoubleZeroError::DeviceAccountTooLarge,
             146 => DoubleZeroError::FeedNotOnBondStream,
             147 => DoubleZeroError::BondFeedLimitReached,
+            148 => DoubleZeroError::AccessPassGrantsNoMulticast,
             _ => DoubleZeroError::Custom(e),
         }
     }
@@ -675,7 +679,7 @@ mod tests {
         }
 
         // EnumIter generates Custom(0) by default, so we explicitly test values
-        // outside the known variant range (currently 0-147) to ensure the conversion
+        // outside the known variant range (currently 0-148) to ensure the conversion
         // logic handles arbitrary custom codes correctly.
         for code in [1000u32, 100_000, u32::MAX] {
             let err = DoubleZeroError::Custom(code);

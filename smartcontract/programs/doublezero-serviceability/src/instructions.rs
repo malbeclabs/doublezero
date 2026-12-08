@@ -1632,6 +1632,7 @@ mod tests {
                 removed_group_count: 1,
                 expected_groups_hash: [7; 32],
                 feed_chain: None,
+                expected_name: None,
             }),
             "UpdateFeed",
         );

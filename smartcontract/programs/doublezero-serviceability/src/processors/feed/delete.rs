@@ -59,7 +59,7 @@ pub fn process_delete_feed(
     // The Index account of the feed's name, which the delete gives back. Optional for older
     // clients.
     let (name_index_account, authorize_candidates) =
-        split_feed_name_index(program_id, &feed.name, accounts_iter.collect());
+        split_feed_name_index(program_id, &feed.name, accounts_iter.collect())?;
 
     let globalstate = GlobalState::load(program_id, globalstate_account)?;
     authorize(

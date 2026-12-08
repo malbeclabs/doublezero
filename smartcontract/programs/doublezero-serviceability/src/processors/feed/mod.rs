@@ -47,19 +47,24 @@ pub(crate) fn next_group_accounts<'a, 'b: 'a>(
 /// The account is optional. A client from before feeds claimed their names does not send it, and
 /// the instruction then neither claims nor gives back a name, as before. The account is found by
 /// its address rather than its place, so it can ride after the groups and the bond mirror, and it
-/// is taken out of the rest so the Permission account is still what `authorize` reads next.
+/// is taken out of the rest so the Permission account is still what `authorize` reads next. The
+/// account may appear once: a second copy is refused rather than dropped.
 pub(crate) fn split_feed_name_index<'a, 'b: 'a>(
     program_id: &Pubkey,
     name: &str,
     tail: Vec<&'a AccountInfo<'b>>,
-) -> (Option<&'a AccountInfo<'b>>, Vec<&'a AccountInfo<'b>>) {
+) -> Result<(Option<&'a AccountInfo<'b>>, Vec<&'a AccountInfo<'b>>), ProgramError> {
     let (key, _) = get_feed_name_index_pda(program_id, name);
-    let found = tail.iter().copied().find(|account| account.key == &key);
-    let rest = tail
-        .into_iter()
-        .filter(|account| account.key != &key)
-        .collect();
-    (found, rest)
+    let (found, rest): (Vec<_>, Vec<_>) = tail.into_iter().partition(|account| account.key == &key);
+    if found.len() > 1 {
+        msg!(
+            "Pass the Index account of the feed name {:?} once, not {} times",
+            name,
+            found.len()
+        );
+        return Err(DoubleZeroError::InvalidArgument.into());
+    }
+    Ok((found.into_iter().next(), rest))
 }
 
 /// Check that `index_account` is the Index account of the feed name `name`, and return its bump.

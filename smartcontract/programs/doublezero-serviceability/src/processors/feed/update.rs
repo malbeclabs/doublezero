@@ -31,7 +31,8 @@ use solana_program::{
 /// new name, after the groups. The feed claims the new name and gives back the current one. When
 /// the two names are the same without ASCII case, they share one Index account, and the feed
 /// claims the name if it has no claim yet. That is how a feed created before feeds claimed their
-/// names gets its claim. Both accounts are optional, so an older client still renames a feed.
+/// names gets its claim. The accounts are optional, so an older client still renames a feed, but
+/// a rename to another name takes both accounts or neither.
 #[derive(BorshSerialize, BorshDeserializeIncremental, PartialEq, Debug, Clone, Default)]
 pub struct FeedUpdateArgs {
     pub name: Option<String>,
@@ -44,6 +45,10 @@ pub struct FeedUpdateArgs {
     pub expected_groups_hash: [u8; 32],
     #[incremental(default = None)]
     pub feed_chain: Option<FeedChain>,
+    /// The feed's name as the caller read it. When set, the update fails if the feed's name
+    /// changed since then, so a stale caller cannot undo a newer rename.
+    #[incremental(default = None)]
+    pub expected_name: Option<String>,
 }
 
 pub fn process_update_feed(
@@ -83,12 +88,18 @@ pub fn process_update_feed(
     let tail: Vec<&AccountInfo> = accounts_iter.collect();
     let (current_index_account, new_index_account, authorize_candidates) = match &value.name {
         Some(name) if !feed.name.eq_ignore_ascii_case(name) => {
-            let (current, rest) = split_feed_name_index(program_id, &feed.name, tail);
-            let (new, rest) = split_feed_name_index(program_id, name, rest);
+            let (current, rest) = split_feed_name_index(program_id, &feed.name, tail)?;
+            let (new, rest) = split_feed_name_index(program_id, name, rest)?;
+            // One account alone would claim the new name and keep the old claim, or give back the
+            // old name and claim nothing.
+            if current.is_some() != new.is_some() {
+                msg!("A rename takes the Index accounts of both the current and the new name, or neither");
+                return Err(DoubleZeroError::InvalidArgument.into());
+            }
             (current, new, rest)
         }
         Some(name) => {
-            let (same, rest) = split_feed_name_index(program_id, name, tail);
+            let (same, rest) = split_feed_name_index(program_id, name, tail)?;
             (None, same, rest)
         }
         None => (None, None, tail),
@@ -133,6 +144,17 @@ pub fn process_update_feed(
 
     if let Some(ref name) = value.name {
         validate_feed_name(name)?;
+    }
+    if let Some(expected_name) = &value.expected_name {
+        if &feed.name != expected_name {
+            msg!(
+                "Feed {} is named {:?}, not {:?}. Read the feed again",
+                feed_account.key,
+                feed.name,
+                expected_name
+            );
+            return Err(DoubleZeroError::InvalidArgument.into());
+        }
     }
     if (!added.is_empty() || !removed.is_empty())
         && value.expected_groups_hash != Feed::groups_hash(&feed.groups)

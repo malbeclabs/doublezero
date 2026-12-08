@@ -138,6 +138,7 @@ async fn test_feed_create_get_update_delete() {
             removed_group_count: 2,
             expected_groups_hash: Feed::groups_hash(&[groups[0], groups[1]]),
             feed_chain: None,
+            expected_name: None,
         }),
         vec![
             AccountMeta::new(feed_pubkey, false),

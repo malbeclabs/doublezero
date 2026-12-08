@@ -4,6 +4,7 @@
 //! claims or gives back nothing.
 
 use doublezero_serviceability::{
+    error::DoubleZeroError,
     instructions::DoubleZeroInstruction,
     pda::{get_feed_name_index_pda, get_feed_pda, get_globalstate_pda},
     processors::{
@@ -12,6 +13,7 @@ use doublezero_serviceability::{
     },
     state::{accounttype::AccountType, index::Index},
 };
+use solana_program::program_error::ProgramError;
 use solana_program_test::*;
 use solana_sdk::{
     instruction::{AccountMeta, InstructionError},
@@ -86,28 +88,55 @@ async fn create_feed(f: &mut Fixture, code: &str, name: &str) -> Pubkey {
     feed
 }
 
-/// Rename `feed` from `current` to `name`, passing the Index accounts of both names.
+/// Rename `feed` from `current` to `name`, passing the Index accounts of both names, or the one
+/// account when the names differ only in ASCII case.
 async fn try_rename_feed(
     f: &mut Fixture,
     feed: Pubkey,
     current: &str,
     name: &str,
 ) -> Result<(), TransactionError> {
+    let accounts = if current.eq_ignore_ascii_case(name) {
+        vec![feed_name_meta(&f.program_id, name)]
+    } else {
+        vec![
+            feed_name_meta(&f.program_id, current),
+            feed_name_meta(&f.program_id, name),
+        ]
+    };
+    try_rename_feed_with(f, feed, name, None, &accounts).await
+}
+
+/// Rename `feed` to `name` with the given trailing accounts and expected name.
+async fn try_rename_feed_with(
+    f: &mut Fixture,
+    feed: Pubkey,
+    name: &str,
+    expected_name: Option<&str>,
+    accounts: &[AccountMeta],
+) -> Result<(), TransactionError> {
     try_execute_and_get_error(
         &mut f.banks_client,
         f.program_id,
         DoubleZeroInstruction::UpdateFeed(FeedUpdateArgs {
             name: Some(name.to_string()),
+            expected_name: expected_name.map(str::to_string),
             ..Default::default()
         }),
         feed_accounts(feed, f.globalstate),
         &f.payer,
-        &[
-            feed_name_meta(&f.program_id, current),
-            feed_name_meta(&f.program_id, name),
-        ],
+        accounts,
     )
     .await
+}
+
+fn invalid_argument() -> Result<(), TransactionError> {
+    Err(TransactionError::InstructionError(
+        0,
+        InstructionError::from(u64::from(ProgramError::from(
+            DoubleZeroError::InvalidArgument,
+        ))),
+    ))
 }
 
 async fn feed_name(f: &mut Fixture, feed: Pubkey) -> String {
@@ -308,31 +337,110 @@ async fn test_feed_rename_from_an_older_client_leaves_the_claims() {
     assert_eq!(name_claim(&mut f, "Gamma").await, None);
 }
 
-/// A rename that sends only the Index account of the new name claims it and leaves the old claim.
+/// A rename to another name takes the Index accounts of both names or neither. One account alone
+/// would claim the new name and keep the old claim, or give back the old name and claim nothing.
 #[tokio::test]
-async fn test_feed_rename_with_only_the_new_name_account_claims_it() {
+async fn test_feed_rename_refuses_one_of_the_two_name_accounts() {
     let mut f = setup().await;
     let alpha = create_feed(&mut f, "alpha", "Alpha").await;
 
+    for only in ["Gamma", "Alpha"] {
+        let meta = feed_name_meta(&f.program_id, only);
+        assert_eq!(
+            try_rename_feed_with(&mut f, alpha, "Gamma", None, &[meta]).await,
+            invalid_argument(),
+            "only the account of {only}"
+        );
+    }
+    assert_eq!(feed_name(&mut f, alpha).await, "Alpha");
+    assert_eq!(
+        name_claim(&mut f, "Alpha").await.map(|index| index.pk),
+        Some(alpha)
+    );
+    assert_eq!(name_claim(&mut f, "Gamma").await, None);
+}
+
+/// An Index account that appears twice is refused rather than dropped.
+#[tokio::test]
+async fn test_feed_instructions_refuse_a_repeated_name_account() {
+    let mut f = setup().await;
+    let alpha = create_feed(&mut f, "alpha", "Alpha").await;
+
+    let alpha_meta = feed_name_meta(&f.program_id, "Alpha");
+    assert_eq!(
+        try_rename_feed_with(
+            &mut f,
+            alpha,
+            "ALPHA",
+            None,
+            &[alpha_meta.clone(), alpha_meta.clone()]
+        )
+        .await,
+        invalid_argument()
+    );
+    let gamma_meta = feed_name_meta(&f.program_id, "Gamma");
+    assert_eq!(
+        try_rename_feed_with(
+            &mut f,
+            alpha,
+            "Gamma",
+            None,
+            &[alpha_meta.clone(), gamma_meta.clone(), gamma_meta]
+        )
+        .await,
+        invalid_argument()
+    );
+
+    let exchange = Pubkey::new_unique();
+    let (beta, _) = get_feed_pda(&f.program_id, "beta", &exchange);
+    let beta_meta = feed_name_meta(&f.program_id, "Beta");
     let result = try_execute_and_get_error(
         &mut f.banks_client,
         f.program_id,
-        DoubleZeroInstruction::UpdateFeed(FeedUpdateArgs {
-            name: Some("Gamma".to_string()),
+        DoubleZeroInstruction::CreateFeed(FeedCreateArgs {
+            code: "beta".to_string(),
+            name: "Beta".to_string(),
+            exchange,
+            group_count: 1,
             ..Default::default()
         }),
-        feed_accounts(alpha, f.globalstate),
+        feed_accounts(beta, f.globalstate),
         &f.payer,
-        &[feed_name_meta(&f.program_id, "Gamma")],
+        &[
+            AccountMeta::new(f.group, false),
+            beta_meta.clone(),
+            beta_meta,
+        ],
     )
     .await;
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, invalid_argument());
+}
+
+/// A rename that names the feed's name as the caller read it fails when another rename landed
+/// first, so a stale caller cannot undo the newer rename.
+#[tokio::test]
+async fn test_feed_rename_refuses_a_stale_expected_name() {
+    let mut f = setup().await;
+    let alpha = create_feed(&mut f, "alpha", "Alpha").await;
     assert_eq!(
-        name_claim(&mut f, "Gamma").await.map(|index| index.pk),
-        Some(alpha)
+        try_rename_feed(&mut f, alpha, "Alpha", "Gamma").await,
+        Ok(())
+    );
+
+    let accounts = [feed_name_meta(&f.program_id, "Alpha")];
+    assert_eq!(
+        try_rename_feed_with(&mut f, alpha, "Alpha", Some("Alpha"), &accounts).await,
+        invalid_argument()
+    );
+    assert_eq!(feed_name(&mut f, alpha).await, "Gamma");
+
+    let accounts = [feed_name_meta(&f.program_id, "Gamma")];
+    assert_eq!(
+        try_rename_feed_with(&mut f, alpha, "Gamma", Some("Gamma"), &accounts).await,
+        Ok(())
     );
     assert_eq!(
-        name_claim(&mut f, "Alpha").await.map(|index| index.pk),
+        name_claim(&mut f, "Gamma").await.map(|index| index.pk),
         Some(alpha)
     );
 }

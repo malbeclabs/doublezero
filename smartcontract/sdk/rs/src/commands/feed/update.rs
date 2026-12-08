@@ -17,6 +17,9 @@ pub struct UpdateFeedCommand {
     /// Replacement multicast group set. `None` leaves the groups unchanged.
     pub groups: Option<Vec<Pubkey>>,
     pub feed_chain: Option<FeedChain>,
+    /// The name the caller read from the feed. When set, the command refuses a feed with another
+    /// name, and the program refuses the update if the name changes before the update lands.
+    pub expected_name: Option<String>,
 }
 
 impl UpdateFeedCommand {
@@ -70,15 +73,27 @@ impl UpdateFeedCommand {
             // gives that name back. A chain change costs no read. A swap of 20 groups for 20
             // others needs 40 group accounts, which do not fit in one transaction. Make that swap
             // in two updates.
-            let feed = if self.groups.is_some() || self.name.is_some() {
-                let AccountData::Feed(feed) = client.get(*pubkey)? else {
-                    eyre::bail!("{pubkey} is not a feed");
+            let feed =
+                if self.groups.is_some() || self.name.is_some() || self.expected_name.is_some() {
+                    let AccountData::Feed(feed) = client.get(*pubkey)? else {
+                        eyre::bail!("{pubkey} is not a feed");
+                    };
+                    Some(feed)
+                } else {
+                    None
                 };
-                Some(feed)
-            } else {
-                None
-            };
             let read_name = feed.as_ref().map(|feed| feed.name.as_str()).unwrap_or("");
+            if let Some(expected_name) = &self.expected_name {
+                if expected_name != read_name {
+                    eyre::bail!("feed {pubkey} is named {read_name}, not {expected_name}");
+                }
+            }
+            // A rename pins the name it read, so the program refuses it when another update
+            // renamed the feed first. The Index accounts below follow from this name.
+            let mut args = args.clone();
+            if self.name.is_some() {
+                args.expected_name = Some(read_name.to_string());
+            }
             let (read_groups, added, removed) = match (&self.groups, &feed) {
                 (Some(groups), Some(feed)) => (
                     feed.groups.clone(),
@@ -103,7 +118,7 @@ impl UpdateFeedCommand {
                 &read_groups,
                 &added,
                 &removed,
-                args.clone(),
+                args,
             ));
         }
         client.send_instructions(instructions)
@@ -161,8 +176,10 @@ mod tests {
             &[],
             &[],
             &[],
+            // The rename pins the name it read, so the program refuses it after a newer rename.
             FeedUpdateArgs {
                 name: Some("Test Feed".to_string()),
+                expected_name: Some("Old Feed".to_string()),
                 ..Default::default()
             },
         );
@@ -176,9 +193,25 @@ mod tests {
             name: Some("Test Feed".to_string()),
             groups: None,
             feed_chain: None,
+            expected_name: None,
         }
         .execute(&client);
         assert!(res.is_ok());
+
+        // A caller that read another name sends nothing.
+        let err = UpdateFeedCommand {
+            pubkeys: vec![pda_pubkey],
+            name: Some("Test Feed".to_string()),
+            groups: None,
+            feed_chain: None,
+            expected_name: Some("Older Feed".to_string()),
+        }
+        .execute(&client)
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("feed {pda_pubkey} is named Old Feed, not Older Feed")
+        );
     }
 
     // A group change sends only the groups that change, read against each feed's groups now.
@@ -224,6 +257,7 @@ mod tests {
             name: None,
             groups: Some(vec![kept, added]),
             feed_chain: None,
+            expected_name: None,
         }
         .execute(&client);
         assert!(res.is_ok(), "{res:?}");
@@ -263,6 +297,7 @@ mod tests {
             name: None,
             groups: None,
             feed_chain: Some(FeedChain::Solana),
+            expected_name: None,
         }
         .execute(&client);
         assert_eq!(res.unwrap(), signature);
@@ -296,6 +331,7 @@ mod tests {
             name: None,
             groups: None,
             feed_chain: Some(FeedChain::Solana),
+            expected_name: None,
         }
         .execute(&client);
         assert_eq!(res.unwrap(), signature);
@@ -310,6 +346,7 @@ mod tests {
             name: None,
             groups: Some(vec![group, group, Pubkey::new_unique()]),
             feed_chain: None,
+            expected_name: None,
         }
         .execute(&client)
         .unwrap_err();
@@ -323,6 +360,7 @@ mod tests {
             pubkeys: vec![Pubkey::new_unique()],
             name: None,
             groups: Some((0..21).map(|_| Pubkey::new_unique()).collect()),
+            expected_name: None,
             feed_chain: None,
         }
         .execute(&client)
@@ -341,6 +379,7 @@ mod tests {
             name: None,
             groups: None,
             feed_chain: Some(FeedChain::Solana),
+            expected_name: None,
         }
         .execute(&client)
         .unwrap_err();
@@ -355,6 +394,7 @@ mod tests {
                 .map(|_| Pubkey::new_unique())
                 .collect(),
             name: None,
+            expected_name: None,
             groups: None,
             feed_chain: Some(FeedChain::Solana),
         }

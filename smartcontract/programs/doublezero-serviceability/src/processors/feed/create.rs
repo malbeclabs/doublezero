@@ -93,7 +93,7 @@ pub fn process_create_feed(
     );
     // The Index account of the feed's name, which the feed claims. Optional for older clients.
     let (name_index_account, authorize_candidates) =
-        split_feed_name_index(program_id, &value.name, rest);
+        split_feed_name_index(program_id, &value.name, rest)?;
 
     assert!(payer_account.is_signer, "Payer must be a signer");
     assert_eq!(

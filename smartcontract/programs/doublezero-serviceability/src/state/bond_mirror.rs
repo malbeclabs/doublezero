@@ -120,9 +120,9 @@ pub struct BondMirror {
             deserialize_with = "doublezero_program_common::serializer::deserialize_pubkey_from_string"
         )
     )]
-    /// The first feed this bond backs, default until a feed claims it. `CreateFeed` sets it
-    /// and refuses a bond that already carries one, which is what makes RFC-29's one feed per
-    /// bond true. A relayer updating the mirror must carry this value forward, not zero it.
+    /// The first feed this bond backs, default until a feed claims it. `CreateFeed` sets it on
+    /// the first feed and leaves it on every later one. A relayer updating the mirror must carry
+    /// this value forward, not zero it.
     pub feed_key: Pubkey, // 32
     /// How many multicast groups this bond has created. `CreateMulticastGroup` refuses a bond
     /// at `MAX_GROUPS_PER_BOND`, because each group takes an address from a pool every feed

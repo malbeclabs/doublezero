@@ -96,7 +96,7 @@ mod tests {
     }
 
     /// Keyed on the bond, not the builder. Two bonds held by one builder mirror to two accounts,
-    /// which is what makes RFC-29's one feed per bond enforceable.
+    /// which is what lets each bond back its own stream.
     #[test]
     fn test_the_mirror_derives_from_the_bond_not_the_builder() {
         let program_id = Pubkey::new_unique();

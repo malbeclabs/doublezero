@@ -97,7 +97,7 @@ pub(crate) fn remove_feed_from_groups(
 /// A seat on a feed lets its holder join every group the feed lists ([`check_feed_covers_group`]),
 /// so a feed the builder admits with its own bond may list only its own groups. A group with no bond
 /// can only have been given to the builder by an admin, since a builder creates groups on a bond. A
-/// group on another of the builder's bonds is refused, because each bond backs one feed. Each
+/// group on another of the builder's bonds is refused, because each bond backs one stream. Each
 /// group's account must be among `group_accounts`, in any order.
 pub(crate) fn check_groups_on_bond(
     program_id: &Pubkey,

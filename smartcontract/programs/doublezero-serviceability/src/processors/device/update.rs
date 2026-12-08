@@ -314,6 +314,18 @@ pub fn process_update_device(
         device.code = code;
     }
     if let Some(device_type) = value.device_type {
+        // A transit device carries no users, so a device with users cannot become one.
+        if device_type == DeviceType::Transit
+            && device.device_type != DeviceType::Transit
+            && device.users_count > 0
+        {
+            msg!(
+                "Device {} has {} users; it can become a transit device only without users",
+                device.code,
+                device.users_count
+            );
+            return Err(DoubleZeroError::UserOnTransitDevice.into());
+        }
         device.device_type = device_type;
     }
     if let Some(public_ip) = value.public_ip {

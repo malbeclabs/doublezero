@@ -320,6 +320,8 @@ pub enum DoubleZeroError {
     FeedListsNoGroup, // variant 150
     #[error("A feed's builder must pass the Index account of each feed name the call claims or gives back")]
     FeedNameClaimMissing, // variant 151
+    #[error("A user can connect only to a hybrid or edge device, not to a transit device")]
+    UserOnTransitDevice, // variant 152
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -477,6 +479,7 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::DuplicateFeed => ProgramError::Custom(149),
             DoubleZeroError::FeedListsNoGroup => ProgramError::Custom(150),
             DoubleZeroError::FeedNameClaimMissing => ProgramError::Custom(151),
+            DoubleZeroError::UserOnTransitDevice => ProgramError::Custom(152),
         }
     }
 }
@@ -635,6 +638,7 @@ impl From<u32> for DoubleZeroError {
             149 => DoubleZeroError::DuplicateFeed,
             150 => DoubleZeroError::FeedListsNoGroup,
             151 => DoubleZeroError::FeedNameClaimMissing,
+            152 => DoubleZeroError::UserOnTransitDevice,
             _ => DoubleZeroError::Custom(e),
         }
     }
@@ -691,7 +695,7 @@ mod tests {
         }
 
         // EnumIter generates Custom(0) by default, so we explicitly test values
-        // outside the known variant range (currently 0-148) to ensure the conversion
+        // outside the known variant range (currently 0-152) to ensure the conversion
         // logic handles arbitrary custom codes correctly.
         for code in [1000u32, 100_000, u32::MAX] {
             let err = DoubleZeroError::Custom(code);

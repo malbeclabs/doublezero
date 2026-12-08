@@ -1756,8 +1756,15 @@ mod tests {
                 ..empty_list_cmd()
             },
         );
-        assert!(narrow.lines().next().unwrap().contains("z_contributor"));
-        assert!(narrow.lines().nth(1).unwrap().contains("beta"));
+        let cells =
+            |line: &str| -> Vec<String> { line.split('|').map(|c| c.trim().to_string()).collect() };
+        let header = cells(narrow.lines().next().unwrap());
+        let row = cells(narrow.lines().nth(1).unwrap());
+        assert_eq!(header[2], "contributor");
+        assert_eq!(header[3], "z_contributor");
+        assert_eq!(row[1], "alpha-to-beta");
+        assert_eq!(row[2], "alpha");
+        assert_eq!(row[3], "beta");
     }
 
     #[test]

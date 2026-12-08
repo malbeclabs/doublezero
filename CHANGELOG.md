@@ -8,9 +8,6 @@ All notable changes to this project will be documented in this file.
 
 ### Changes
 
-- CLI
-  - `doublezero status` shows the onchain status of the current device in a new `Device Status` column, and `--json` adds `current_device_status`. When the device is not activated, for example drained for maintenance, the table output ends with a warning. `doublezerod` sends the status in `/v2/status`. With an older daemon, the column shows `N/A`. (#2590)
-
 ## [v0.51.0](https://github.com/malbeclabs/doublezero/compare/client/v0.50.0...client/v0.51.0) - 2026-12-04
 
 ### Breaking

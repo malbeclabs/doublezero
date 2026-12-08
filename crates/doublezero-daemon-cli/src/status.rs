@@ -934,6 +934,19 @@ mod tests {
         String::from_utf8(out).unwrap()
     }
 
+    /// The cell under `column` in the first data row of the table output.
+    fn table_cell(output: &str, column: &str) -> String {
+        let mut lines = output.lines();
+        let header: Vec<&str> = lines.next().unwrap().split('|').map(str::trim).collect();
+        let row: Vec<&str> = lines.next().unwrap().split('|').map(str::trim).collect();
+        assert_eq!(header.len(), row.len(), "{output}");
+        let idx = header
+            .iter()
+            .position(|h| *h == column)
+            .unwrap_or_else(|| panic!("no {column} column: {output}"));
+        row[idx].to_string()
+    }
+
     #[test]
     fn test_status_drained_device_json() {
         let output = run_status(status_with_device_status("drained"), true);
@@ -947,12 +960,14 @@ mod tests {
     #[test]
     fn test_status_drained_device_table_warns() {
         let output = run_status(status_with_device_status("drained"), false);
-        assert!(output.contains("Device Status"), "{output}");
-        assert!(output.contains("drained"), "{output}");
-        assert!(
-            output.ends_with(
-                "\n⚠️  Current device dz1 is drained, not activated. The device may be under maintenance.\n"
-            ),
+        assert_eq!(table_cell(&output, "Current Device"), "dz1", "{output}");
+        assert_eq!(table_cell(&output, "Device Status"), "drained", "{output}");
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines.len(), 4, "{output}");
+        assert_eq!(lines[2], "", "{output}");
+        assert_eq!(
+            lines[3],
+            "⚠️  Current device dz1 is drained, not activated. The device may be under maintenance.",
             "{output}"
         );
     }
@@ -960,9 +975,12 @@ mod tests {
     #[test]
     fn test_status_activated_device_table_does_not_warn() {
         let output = run_status(status_with_device_status("activated"), false);
-        assert!(output.contains("Device Status"), "{output}");
-        assert!(output.contains("activated"), "{output}");
-        assert!(!output.contains("under maintenance"), "{output}");
+        assert_eq!(
+            table_cell(&output, "Device Status"),
+            "activated",
+            "{output}"
+        );
+        assert_eq!(output.lines().count(), 2, "{output}");
     }
 
     /// An older daemon sends no `current_device_status`: show N/A and do not warn.
@@ -991,7 +1009,8 @@ mod tests {
         assert_eq!(parsed[0].current_device_status, "N/A");
 
         let output = run_status(response, false);
-        assert!(!output.contains("under maintenance"), "{output}");
+        assert_eq!(table_cell(&output, "Device Status"), "N/A", "{output}");
+        assert_eq!(output.lines().count(), 2, "{output}");
     }
 
     #[test]
@@ -1005,8 +1024,9 @@ mod tests {
             },
             false,
         );
-        assert!(output.contains("Device Status"), "{output}");
-        assert!(!output.contains("under maintenance"), "{output}");
+        assert_eq!(table_cell(&output, "Current Device"), "N/A", "{output}");
+        assert_eq!(table_cell(&output, "Device Status"), "N/A", "{output}");
+        assert_eq!(output.lines().count(), 2, "{output}");
     }
 
     #[test]

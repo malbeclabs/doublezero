@@ -534,17 +534,17 @@ func requireUDPLivenessOnDZ0(t *testing.T, c *devnet.Client, host string, msg st
 
 func requireNoUDPLivenessOnDZ0(t *testing.T, c *devnet.Client, host string, msg string) {
 	t.Helper()
-	n, _, err := udpLivenessCaptureCount(t, c, "doublezero0", host, 1*time.Second, 1)
+	n, _, err := udpLivenessCaptureCount(t, c, "doublezero0", host, 3*time.Second, 1)
 	require.NoError(t, err)
 	require.Equal(t, 0, n, msg)
 }
 
 func requireNoUDPLivenessOnEth01(t *testing.T, c *devnet.Client, host string, msg string) {
 	t.Helper()
-	n, _, err := udpLivenessCaptureCount(t, c, "eth0", host, 1*time.Second, 1)
+	n, _, err := udpLivenessCaptureCount(t, c, "eth0", host, 3*time.Second, 1)
 	require.NoError(t, err)
 	require.Equal(t, 0, n, msg)
-	n, _, err = udpLivenessCaptureCount(t, c, "eth1", host, 1*time.Second, 1)
+	n, _, err = udpLivenessCaptureCount(t, c, "eth1", host, 3*time.Second, 1)
 	require.NoError(t, err)
 	require.Equal(t, 0, n, msg)
 }

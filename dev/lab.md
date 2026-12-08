@@ -97,4 +97,4 @@ docker exec dz-local-device-dz1 Cli -c "show ip bgp summary vrf all"
 - `doublezero user list` shows `bgp_status` `unknown` on the devnet even when BGP is up. Check the session with `doublezero status` on the host instead.
 
 - `dzctl` picks the CYOA subnet itself, so the host addresses can change between runs. `dev/lab.sh` reads them from Docker.
-- `8.8.8.8` is `dz1`'s `Loopback0` address on the devnet, so the hosts learn an `8.8.8.8` route over the tunnel.
+- `192.0.2.1` is `dz1`'s `Loopback0` address on the devnet, so the hosts learn a `192.0.2.1` route over the tunnel. It is in TEST-NET-1, which RFC 5737 reserves for documentation.

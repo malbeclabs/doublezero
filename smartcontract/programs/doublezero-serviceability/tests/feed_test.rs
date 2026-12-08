@@ -23,7 +23,7 @@ use doublezero_serviceability::{
     resource::ResourceType,
     state::{
         accounttype::AccountType,
-        bond_mirror::{BondMirror, BondTier},
+        bond_mirror::{stream_code_hash, BondMirror, BondTier},
         feature_flags::FeatureFlag,
         feed::{Feed, FeedChain, FeedStatus},
         permission::permission_flags,
@@ -660,6 +660,8 @@ fn bond_mirror(bond_ref: Pubkey, builder: Pubkey, tier: BondTier, bump_seed: u8)
         relayer: Pubkey::new_unique(),
         feed_key: Pubkey::default(),
         groups_created: 0,
+        feeds_created: 0,
+        stream_code_hash: [0; 32],
     })
     .unwrap()
 }
@@ -1362,6 +1364,126 @@ async fn test_a_mirror_update_keeps_the_claiming_feed() {
         after.feed_key, feed_pubkey,
         "the bond is still spent on its feed"
     );
+}
+
+/// A relayer updating a mirror must not forget which stream the bond backs.
+#[tokio::test]
+#[ignore = "Task 2 sets the stream fields"]
+async fn test_a_mirror_update_keeps_the_stream() {
+    // Deliberately not `init_bonded`, which plants the mirror by writing account bytes. Every hop
+    // here goes through a real instruction, so the create path is exercised too rather than
+    // assumed.
+    let program_id = Pubkey::new_unique();
+    let builder = Pubkey::new_unique();
+    let bond_ref = Pubkey::new_unique();
+
+    let (mut banks_client, payer, recent_blockhash) =
+        init_test_with_accounts(program_id, &[]).await;
+    let globalstate_pubkey =
+        init_globalstate(&mut banks_client, program_id, &payer, recent_blockhash).await;
+    let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
+    enable_bonded_feeds(&mut banks_client, program_id, globalstate_pubkey, &payer).await;
+
+    // The foundation payer grants itself BOND_ORACLE and writes the first mirror, which is what
+    // the relayer will do.
+    let (permission_pubkey, _) = get_permission_pda(&program_id, &payer.pubkey());
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::CreatePermission(PermissionCreateArgs {
+            user_payer: payer.pubkey(),
+            permissions: permission_flags::BOND_ORACLE,
+        }),
+        vec![
+            AccountMeta::new(permission_pubkey, false),
+            AccountMeta::new_readonly(globalstate_pubkey, false),
+        ],
+        &payer,
+    )
+    .await;
+
+    let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction_with_extra_accounts(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::WriteBondMirror(BondMirrorWriteArgs {
+            bond_ref,
+            builder,
+            tier: BondTier::UpTo1Gbps,
+            committed_rate_bits_per_sec: 1_000_000_000,
+            source_slot: 1,
+        }),
+        vec![
+            AccountMeta::new(mirror_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &payer,
+        &[AccountMeta::new_readonly(permission_pubkey, false)],
+    )
+    .await;
+
+    let exchange = Pubkey::new_unique();
+    let (feed_pubkey, _) = get_feed_pda(&program_id, "perps", &exchange);
+
+    let mut args = bonded_args("perps", exchange);
+    args.builder = builder;
+    args.bond_ref = bond_ref;
+
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction_with_extra_accounts(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::CreateFeed(args),
+        feed_accounts(feed_pubkey, globalstate_pubkey),
+        &payer,
+        &[
+            AccountMeta::new(groups[0], false),
+            AccountMeta::new(mirror_pubkey, false),
+        ],
+    )
+    .await;
+
+    let claimed = get_account_data(&mut banks_client, mirror_pubkey)
+        .await
+        .unwrap()
+        .get_bond_mirror()
+        .unwrap();
+    assert_eq!(claimed.feed_key, feed_pubkey, "the feed spent the bond");
+
+    // The relayer re-mirrors at a newer slot, as it would after seeing the bond change on Solana.
+    let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+    execute_transaction_with_extra_accounts(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::WriteBondMirror(BondMirrorWriteArgs {
+            bond_ref,
+            builder,
+            tier: BondTier::Unmetered,
+            committed_rate_bits_per_sec: 1_000_000_000,
+            source_slot: claimed.source_slot + 1,
+        }),
+        vec![
+            AccountMeta::new(mirror_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &payer,
+        &[AccountMeta::new_readonly(permission_pubkey, false)],
+    )
+    .await;
+
+    let after = get_account_data(&mut banks_client, mirror_pubkey)
+        .await
+        .unwrap()
+        .get_bond_mirror()
+        .unwrap();
+    assert_eq!(after.feeds_created, 1);
+    assert_eq!(after.stream_code_hash, stream_code_hash("perps"));
 }
 
 /// RFC-29's claim, in one test. A builder holding no permission deploys a feed because it posted a

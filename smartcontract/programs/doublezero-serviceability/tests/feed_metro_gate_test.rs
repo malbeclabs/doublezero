@@ -107,6 +107,8 @@ async fn setup_feed_fixture(client_ip: [u8; 4]) -> FeedFixture {
         relayer: Pubkey::new_unique(),
         feed_key: Pubkey::default(),
         groups_created: 0,
+        feeds_created: 0,
+        stream_code_hash: [0; 32],
     })
     .unwrap();
     program_test.add_account(

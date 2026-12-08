@@ -402,6 +402,26 @@ async fn test_user_create_refuses_transit_device() {
             DoubleZeroError::UserOnTransitDevice,
             "UpdateDevice to transit with a user",
         );
-        assert_eq!(s.device().await.device_type, DeviceType::Hybrid);
+
+        // Zeroing the user count in the same update does not get around it: the check reads
+        // the stored count. The payer is privileged, so it may set users_count.
+        let result = s
+            .try_update(DeviceUpdateArgs {
+                device_type: Some(DeviceType::Transit),
+                users_count: Some(0),
+                unicast_users_count: Some(0),
+                ..DeviceUpdateArgs::default()
+            })
+            .await;
+        assert_error(
+            result,
+            DoubleZeroError::UserOnTransitDevice,
+            "UpdateDevice to transit that also zeroes users_count",
+        );
+        let device = s.device().await;
+        assert_eq!(
+            (device.device_type, device.users_count),
+            (DeviceType::Hybrid, 1)
+        );
     }
 }

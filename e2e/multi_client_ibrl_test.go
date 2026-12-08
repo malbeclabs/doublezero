@@ -554,8 +554,7 @@ func udpLivenessCaptureCount(t *testing.T, c *devnet.Client, iface string, host 
 	var iargs []string
 	// We should only specify one interface at a time, or else the filters will not apply to them all.
 	iargs = append(iargs, "-i", iface)
-	// tshark reads the stderr of dumpcap as its control channel, so a libibverbs warning there stops the capture with 0 packets.
-	// tcpdump prints the warning and keeps capturing. On SIGINT it prints the count and exits 0.
+	// On SIGINT, tcpdump prints the count and exits 0.
 	cmd := fmt.Sprintf(`timeout -s INT --preserve-status %d tcpdump -n %s -c %d "udp port %d and host %s and not proto gre"`, int(duration.Seconds()), strings.Join(iargs, " "), stopAtPacketCount, routeLivenessPort, host)
 	args := append([]string{"bash", "-lc"}, cmd)
 	out, err := c.Exec(t.Context(), args)

@@ -185,8 +185,7 @@ impl PrecomputedDiscriminator for FeedDistributionJournal {
 }
 
 // ---------------------------------------------------------------------------
-// FeedPublisherRewards: where one Solana publisher is paid, and the terms it accepted. The gap
-// after the accepted slot is not mirrored.
+// FeedPublisherRewards: where one Solana publisher is paid, and the terms it accepted.
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
@@ -198,15 +197,20 @@ pub struct FeedPublisherRewards {
     _bump_seed: u8,
     _padding_0: [u8; 7],
     _flags: u64,
+    // Kept for a field of another program change.
+    _reserved_0: [u8; 8],
+    pub accepted_terms_slot: u64,
+    // Kept for a field of another program change.
+    _reserved_1: [u8; 16],
     /// The terms hash the publisher accepted at its last configure. All zero when it accepted
     /// none, as an account written before the terms existed reads.
     pub accepted_terms_sha256: [u8; 32],
-    pub accepted_terms_slot: u64,
 }
 
-// Mirrors the onchain `assert!(offset_of!(FeedPublisherRewards, accepted_terms_sha256) == 112)`.
-const _: () = assert!(std::mem::offset_of!(FeedPublisherRewards, accepted_terms_sha256) == 112);
-const _: () = assert!(std::mem::offset_of!(FeedPublisherRewards, accepted_terms_slot) == 144);
+// Mirrors the onchain offsets and size.
+const _: () = assert!(std::mem::offset_of!(FeedPublisherRewards, accepted_terms_slot) == 120);
+const _: () = assert!(std::mem::offset_of!(FeedPublisherRewards, accepted_terms_sha256) == 144);
+const _: () = assert!(std::mem::size_of::<FeedPublisherRewards>() == 176);
 
 impl PrecomputedDiscriminator for FeedPublisherRewards {
     const DISCRIMINATOR: Discriminator<8> =
@@ -343,12 +347,13 @@ mod tests {
 
     #[test]
     fn test_feed_publisher_rewards_reads_the_accepted_terms() {
-        // The program's 176-byte account: the accepted terms hash at byte 112 and its slot at 144.
+        // The program's 176-byte account: the accepted slot at byte 120 and the accepted terms
+        // hash at 144, with bytes 112..120 and 128..144 kept for other fields.
         let mut data = vec![0; DISCRIMINATOR_LEN + 176];
         data[..DISCRIMINATOR_LEN].copy_from_slice(FeedPublisherRewards::discriminator_slice());
         data[DISCRIMINATOR_LEN + 32..][..32].copy_from_slice(&[3; 32]);
-        data[DISCRIMINATOR_LEN + 112..][..32].copy_from_slice(&[8; 32]);
-        data[DISCRIMINATOR_LEN + 144..][..8].copy_from_slice(&9_876_u64.to_le_bytes());
+        data[DISCRIMINATOR_LEN + 120..][..8].copy_from_slice(&9_876_u64.to_le_bytes());
+        data[DISCRIMINATOR_LEN + 144..][..32].copy_from_slice(&[8; 32]);
 
         let (feed_publisher_rewards, _) =
             checked_from_bytes_with_discriminator::<FeedPublisherRewards>(&data).unwrap();

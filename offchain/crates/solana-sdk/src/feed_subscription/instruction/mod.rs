@@ -1,6 +1,6 @@
 pub mod account;
 
-use std::io;
+use std::io::{self, Read};
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use doublezero_program_tools::{DISCRIMINATOR_LEN, Discriminator};
@@ -30,7 +30,8 @@ pub enum FeedSubscriptionInstructionData {
         /// `None` when the validator identity signs the transaction.
         offchain_authorization: Option<ValidatorOffchainAuthorization>,
         /// The program's `terms_sha256`, all zero while it has none. The program records it as
-        /// accepted.
+        /// accepted. All zero sends no hash at all, the data from before the terms hash, which the
+        /// program reads as no terms.
         terms_sha256: [u8; 32],
     },
 }
@@ -66,6 +67,9 @@ impl BorshSerialize for FeedSubscriptionInstructionData {
                 Self::CONFIGURE_FEED_PUBLISHER_REWARDS.serialize(writer)?;
                 rewards_token_owner_key.serialize(writer)?;
                 offchain_authorization.serialize(writer)?;
+                if terms_sha256 == &[0; 32] {
+                    return Ok(());
+                }
                 terms_sha256.serialize(writer)
             }
         }
@@ -86,7 +90,15 @@ impl BorshDeserialize for FeedSubscriptionInstructionData {
                 let rewards_token_owner_key = Pubkey::deserialize_reader(reader)?;
                 let offchain_authorization =
                     Option::<ValidatorOffchainAuthorization>::deserialize_reader(reader)?;
-                let terms_sha256 = <[u8; 32]>::deserialize_reader(reader)?;
+                // Data that ends before the hash names no terms.
+                let mut terms_bytes = Vec::new();
+                reader.take(32).read_to_end(&mut terms_bytes)?;
+                let terms_sha256 = match terms_bytes.len() {
+                    0 => [0; 32],
+                    _ => terms_bytes.try_into().map_err(|_| {
+                        io::Error::new(io::ErrorKind::InvalidData, "Terms hash is cut short")
+                    })?,
+                };
                 Ok(Self::ConfigureFeedPublisherRewards {
                     rewards_token_owner_key,
                     offchain_authorization,
@@ -143,25 +155,28 @@ mod tests {
         offchain_bytes.push(1);
         offchain_bytes.extend_from_slice(&[0xEF, 0xBE, 0xAD, 0xDE, 0, 0, 0, 0]);
         offchain_bytes.extend_from_slice(&[7; 64]);
-        // The terms hash comes last on both paths.
-        direct_bytes.extend_from_slice(&[9; 32]);
-        offchain_bytes.extend_from_slice(&[9; 32]);
+        // Without terms, the bytes stop here, as they did before the terms hash existed.
+        let mut direct_terms_bytes = direct_bytes.clone();
+        let mut offchain_terms_bytes = offchain_bytes.clone();
+        // With terms, the hash comes last on both paths.
+        direct_terms_bytes.extend_from_slice(&[9; 32]);
+        offchain_terms_bytes.extend_from_slice(&[9; 32]);
 
-        // The program serializes these two instructions to the same bytes.
-        for (offchain_authorization, expected_bytes) in [
-            (None, direct_bytes),
-            (
-                Some(ValidatorOffchainAuthorization {
-                    deadline_slot: 0xdead_beef,
-                    signature: [7; 64],
-                }),
-                offchain_bytes,
-            ),
+        let offchain_authorization = Some(ValidatorOffchainAuthorization {
+            deadline_slot: 0xdead_beef,
+            signature: [7; 64],
+        });
+        // The program serializes these instructions to the same bytes.
+        for (offchain_authorization, terms_sha256, expected_bytes) in [
+            (None, [0; 32], direct_bytes),
+            (offchain_authorization.clone(), [0; 32], offchain_bytes),
+            (None, [9; 32], direct_terms_bytes),
+            (offchain_authorization, [9; 32], offchain_terms_bytes),
         ] {
             let ix = FeedSubscriptionInstructionData::ConfigureFeedPublisherRewards {
                 rewards_token_owner_key: Pubkey::new_from_array([3; 32]),
                 offchain_authorization,
-                terms_sha256: [9; 32],
+                terms_sha256,
             };
             let bytes = borsh::to_vec(&ix).unwrap();
             assert_eq!(bytes, expected_bytes);
@@ -172,13 +187,23 @@ mod tests {
         }
     }
 
-    // The program refuses the shorter data of a client from before the terms hash, so this copy
-    // must not decode it either.
+    // The program reads the data of a client from before the terms hash as no terms, and refuses
+    // a hash cut short.
     #[test]
-    fn test_configure_feed_publisher_rewards_without_terms_hash_is_refused() {
+    fn test_configure_feed_publisher_rewards_without_terms_hash_reads_no_terms() {
         let mut bytes = vec![79, 127, 26, 89, 7, 225, 23, 101];
         bytes.extend_from_slice(&[3; 32]);
         bytes.push(0);
+        assert_eq!(
+            FeedSubscriptionInstructionData::try_from_slice(&bytes).unwrap(),
+            FeedSubscriptionInstructionData::ConfigureFeedPublisherRewards {
+                rewards_token_owner_key: Pubkey::new_from_array([3; 32]),
+                offchain_authorization: None,
+                terms_sha256: [0; 32],
+            }
+        );
+
+        bytes.extend_from_slice(&[9; 31]);
         assert!(FeedSubscriptionInstructionData::try_from_slice(&bytes).is_err());
     }
 

@@ -71,8 +71,8 @@ impl PrepareOffchainMessageCommand {
         );
 
         let connection = crate::command::solana_connection(ctx, &self.connection_options);
-        // The message holds the hash of the terms in effect, so the program refuses it once the
-        // terms change.
+        // With terms, the message holds the hash in effect, so the program refuses it once the
+        // terms change. Without terms, it is the message from before the terms hash.
         let terms_sha256 = super::try_fetch_program_config(&connection)
             .await?
             .terms_sha256;
@@ -111,7 +111,7 @@ impl PrepareOffchainMessageCommand {
             terms_sha256,
             deadline_slot,
         }
-        .to_hex_encoded();
+        .to_signed_hex();
         let hex = std::str::from_utf8(&hex).expect("hex is ASCII");
 
         if self.json {

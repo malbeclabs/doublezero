@@ -394,6 +394,61 @@ mod tests {
         );
     }
 
+    // What `solana sign-offchain-message` signs: the v0 envelope around the hex.
+    fn sign_offchain_message(keypair: &Keypair, hex: &[u8]) -> Signature {
+        let mut envelope = b"\xffsolana offchain\x00\x00\x40\x00".to_vec();
+        envelope.extend_from_slice(hex);
+        keypair.sign_message(&envelope)
+    }
+
+    #[test]
+    fn test_offchain_signature_without_terms_is_over_the_v2_message() {
+        let keypair = Keypair::new();
+        let message = ConfigureFeedPublisherRewardsAuthMessage {
+            program_id: *ID,
+            genesis_hash: Pubkey::new_unique(),
+            node_id: keypair.pubkey(),
+            rewards_token_owner_key: Pubkey::new_unique(),
+            rewards_token_mint_key: Pubkey::new_unique(),
+            terms_sha256: [0; 32],
+            deadline_slot: 12_345,
+        };
+        let signature = sign_offchain_message(&keypair, &message.to_v2().to_hex_encoded());
+        try_check_offchain_signature(&message, &signature).unwrap();
+    }
+
+    #[test]
+    fn test_configure_without_terms_sends_the_data_from_before_terms() {
+        let signer = Keypair::new();
+        let node_id = signer.pubkey();
+        let wallet = Wallet {
+            connection: SolanaConnection::new("http://localhost:8899".to_owned()),
+            signer,
+            compute_unit_price_ix: None,
+            verbose: false,
+            fee_payer: None,
+            dry_run: false,
+        };
+        let rewards_token_owner_key = Pubkey::new_unique();
+
+        let instructions = try_configure_instructions(
+            &wallet,
+            &node_id,
+            &Pubkey::new_unique(),
+            &rewards_token_owner_key,
+            None,
+            [0; 32],
+        )
+        .unwrap();
+
+        // The data a CLI from before the terms hash sends: the discriminator in the onchain IDL,
+        // the owner, and no authorization.
+        let mut expected_data = vec![79, 127, 26, 89, 7, 225, 23, 101];
+        expected_data.extend_from_slice(rewards_token_owner_key.as_ref());
+        expected_data.push(0);
+        assert_eq!(instructions[0].data, expected_data);
+    }
+
     #[test]
     fn test_offchain_signature_over_other_terms_is_refused() {
         let keypair = Keypair::new();
@@ -406,10 +461,7 @@ mod tests {
             terms_sha256: [1; 32],
             deadline_slot: 12_345,
         };
-        // What `solana sign-offchain-message` signs: the v0 envelope around the hex.
-        let mut envelope = b"\xffsolana offchain\x00\x00\x40\x00".to_vec();
-        envelope.extend_from_slice(&message.to_hex_encoded());
-        let signature = keypair.sign_message(&envelope);
+        let signature = sign_offchain_message(&keypair, &message.to_hex_encoded());
         try_check_offchain_signature(&message, &signature).unwrap();
 
         // The admin set new terms after the validator signed.

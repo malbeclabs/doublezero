@@ -1251,7 +1251,7 @@ impl Connect {
 
         let code_of = |feed_pk: &Pubkey| feed_code_or_pubkey(feed_pk, &feeds);
 
-        let (join_user, device, held_feed_pks) = match &mcast_user {
+        let (join_user, device, held_feed_pks, subscribed_group_pks) = match &mcast_user {
             Some((pk, user)) => {
                 let device = ledger
                     .get_device(user.device_pk.to_string())
@@ -1270,7 +1270,12 @@ impl Connect {
                         );
                     }
                 }
-                (FeedJoinUser::Existing(*pk), device, user.feed_pks.clone())
+                (
+                    FeedJoinUser::Existing(*pk),
+                    device,
+                    user.feed_pks.clone(),
+                    user.subscribers.clone(),
+                )
             }
             None => {
                 let mut devices = ledger.list_device()?;
@@ -1431,6 +1436,7 @@ impl Connect {
                     },
                     device,
                     vec![],
+                    vec![],
                 )
             }
         };
@@ -1440,6 +1446,7 @@ impl Connect {
             &feeds,
             &device.exchange_pk,
             &held_feed_pks,
+            &subscribed_group_pks,
         );
 
         if !selection.held.is_empty() {
@@ -2820,6 +2827,7 @@ fn select_purchased_feeds(
     feeds: &HashMap<Pubkey, Feed>,
     device_exchange: &Pubkey,
     held_feed_pks: &[Pubkey],
+    subscribed_group_pks: &[Pubkey],
 ) -> FeedSelection {
     let mut selection = FeedSelection {
         join: Vec::new(),
@@ -2838,10 +2846,22 @@ fn select_purchased_feeds(
     // are not seats on this pass at all — the program's own MAX_USER_FEEDS check counts every held
     // feed, not just the ones this pass currently lists.
     let held_count = held_feed_pks.len();
+    let mut new_count = 0;
 
     for seat in ordered {
         if held_feed_pks.contains(&seat.feed_key) {
-            selection.held.push(seat.feed_key);
+            // A create that did not fit one transaction leaves a held feed without some of its
+            // groups. SubscribeFeed adds the missing groups and takes no second seat.
+            let missing_groups = feeds.get(&seat.feed_key).is_some_and(|feed| {
+                feed.groups
+                    .iter()
+                    .any(|group| !subscribed_group_pks.contains(group))
+            });
+            if missing_groups {
+                selection.join.push(seat.feed_key);
+            } else {
+                selection.held.push(seat.feed_key);
+            }
             continue;
         }
         let Some(feed) = feeds.get(&seat.feed_key) else {
@@ -2856,10 +2876,11 @@ fn select_purchased_feeds(
             selection.full.push(seat.feed_key);
             continue;
         }
-        if held_count + selection.join.len() >= MAX_USER_FEEDS {
+        if held_count + new_count >= MAX_USER_FEEDS {
             selection.over_feed_limit.push(seat.feed_key);
             continue;
         }
+        new_count += 1;
         selection.join.push(seat.feed_key);
     }
 
@@ -3018,7 +3039,7 @@ mod tests {
         feeds.insert(shreds_pk, feed_in("shreds", exchange));
         let seats = [seat(shreds_pk, 2, 0), seat(kalshi_pk, 1, 0)];
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[]);
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[], &[]);
 
         assert_eq!(selection.join, vec![kalshi_pk, shreds_pk]);
         assert!(selection.full.is_empty());
@@ -3035,7 +3056,7 @@ mod tests {
         feeds.insert(shreds_pk, feed_in("shreds", exchange));
         let seats = [seat(shreds_pk, 2, 1), seat(kalshi_pk, 1, 1)];
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[]);
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[], &[]);
 
         assert_eq!(selection.join, vec![shreds_pk]);
         assert_eq!(selection.full, vec![kalshi_pk]);
@@ -3051,7 +3072,13 @@ mod tests {
         // The seat is full precisely because this machine holds it.
         let seats = [seat(shreds_pk, 1, 1)];
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[shreds_pk]);
+        let selection = select_purchased_feeds(
+            &seats,
+            &feeds,
+            &exchange,
+            &[shreds_pk],
+            &feeds[&shreds_pk].groups,
+        );
 
         assert!(selection.join.is_empty());
         assert_eq!(selection.held, vec![shreds_pk]);
@@ -3059,6 +3086,29 @@ mod tests {
             selection.full.is_empty(),
             "a feed this machine holds must not also be reported full"
         );
+    }
+
+    // The user holds shreds and only g0 of its groups g0 and g1, so shreds goes into the join.
+    #[test]
+    fn test_select_purchased_feeds_joins_a_held_feed_with_missing_groups() {
+        let exchange = Pubkey::new_unique();
+        let shreds_pk = Pubkey::new_unique();
+        let (g0, g1) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let mut feeds = HashMap::new();
+        feeds.insert(
+            shreds_pk,
+            Feed {
+                groups: vec![g0, g1],
+                ..feed_in("shreds", exchange)
+            },
+        );
+        let seats = [seat(shreds_pk, 1, 1)];
+
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[shreds_pk], &[g0]);
+
+        assert_eq!(selection.join, vec![shreds_pk]);
+        assert!(selection.held.is_empty());
+        assert!(selection.full.is_empty());
     }
 
     /// A feed serving another exchange lands in other_metro, never in join.
@@ -3072,7 +3122,7 @@ mod tests {
         feeds.insert(far_pk, feed_in("kalshi", away));
         let seats = [seat(near_pk, 1, 0), seat(far_pk, 1, 0)];
 
-        let selection = select_purchased_feeds(&seats, &feeds, &here, &[]);
+        let selection = select_purchased_feeds(&seats, &feeds, &here, &[], &[]);
 
         assert_eq!(selection.join, vec![near_pk]);
         assert_eq!(selection.other_metro, vec![far_pk]);
@@ -3085,7 +3135,7 @@ mod tests {
         let missing_pk = Pubkey::new_unique();
         let seats = [seat(missing_pk, 1, 0)];
 
-        let selection = select_purchased_feeds(&seats, &HashMap::new(), &exchange, &[]);
+        let selection = select_purchased_feeds(&seats, &HashMap::new(), &exchange, &[], &[]);
 
         assert!(selection.join.is_empty());
         assert_eq!(selection.unknown, vec![missing_pk]);
@@ -3105,7 +3155,7 @@ mod tests {
             seats.push(seat(feed_pk, 1, 0));
         }
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[]);
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[], &[]);
 
         assert_eq!(selection.join.len(), MAX_USER_FEEDS);
         assert_eq!(selection.over_feed_limit.len(), 2);
@@ -3127,7 +3177,7 @@ mod tests {
             seats.push(seat(feed_pk, 1, 0));
         }
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[]);
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[], &[]);
 
         assert_eq!(selection.join.len(), 3);
         assert!(selection.over_feed_limit.is_empty());
@@ -3162,7 +3212,18 @@ mod tests {
             seats.push(seat(feed_pk, 1, 0));
         }
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &held_feed_pks);
+        let subscribed_group_pks: Vec<Pubkey> = held_feed_pks
+            .iter()
+            .flat_map(|pk| feeds[pk].groups.clone())
+            .collect();
+
+        let selection = select_purchased_feeds(
+            &seats,
+            &feeds,
+            &exchange,
+            &held_feed_pks,
+            &subscribed_group_pks,
+        );
 
         assert_eq!(selection.held.len(), held_count);
         assert_eq!(selection.join.len(), MAX_USER_FEEDS - held_count);
@@ -7005,6 +7066,7 @@ mod tests {
 
             let mut user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
             user.feed_pks = vec![shreds_pk];
+            user.subscribers = fixture.groups_of_feeds(&user.feed_pks);
             fixture.add_user(&user);
             // The tunnel was already provisioned on a previous run, so the re-run's
             // user_activated poll finds it immediately rather than timing out.
@@ -8018,6 +8080,7 @@ mod tests {
 
             let mut user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
             user.feed_pks = vec![shreds_pk];
+            user.subscribers = fixture.groups_of_feeds(&user.feed_pks);
             fixture.add_user(&user);
             fixture
                 .provisioned_services

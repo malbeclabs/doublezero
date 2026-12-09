@@ -31,9 +31,9 @@ pub struct CreateSubscribeUserCliCommand {
     /// Multicast group publisher Pubkey or code
     #[arg(long)]
     pub publisher: Option<String>,
-    /// Multicast group subscriber Pubkey or code
+    /// Multicast group subscriber Pubkey or code. Repeat the flag to send several groups.
     #[arg(long)]
-    pub subscriber: Option<String>,
+    pub subscriber: Vec<String>,
     /// Wait for the user to be activated
     #[arg(short, long, default_value_t = false)]
     pub wait: bool,
@@ -82,20 +82,21 @@ impl CreateSubscribeUserCliCommand {
             },
         };
 
-        let subscriber_pk = match self.subscriber {
-            None => None,
-            Some(subscriber) => match parse_pubkey(&subscriber) {
-                Some(pk) => Some(pk),
+        let mut subscriber_pks = Vec::with_capacity(self.subscriber.len());
+        for subscriber in &self.subscriber {
+            let subscriber_pk = match parse_pubkey(subscriber) {
+                Some(pk) => pk,
                 None => {
                     let (pubkey, _) = client
                         .get_multicastgroup(GetMulticastGroupCommand {
                             pubkey_or_code: subscriber.to_string(),
                         })
                         .map_err(|_| eyre::eyre!("MulticastGroup not found ({})", subscriber))?;
-                    Some(pubkey)
+                    pubkey
                 }
-            },
-        };
+            };
+            subscriber_pks.push(subscriber_pk);
+        }
 
         let owner_pk = self
             .owner
@@ -126,10 +127,12 @@ impl CreateSubscribeUserCliCommand {
             cyoa_type: UserCYOA::GREOverDIA,
             client_ip: self.client_ip,
             publisher: publisher_pk.is_some(),
-            subscriber: subscriber_pk.is_some(),
-            mgroup_pks: vec![publisher_pk
-                .or(subscriber_pk)
-                .ok_or(eyre::eyre!("Subscriber is required if publisher is not"))?],
+            subscriber: !subscriber_pks.is_empty(),
+            mgroup_pks: match publisher_pk {
+                Some(publisher_pk) => vec![publisher_pk],
+                None if !subscriber_pks.is_empty() => subscriber_pks,
+                None => eyre::bail!("Subscriber is required if publisher is not"),
+            },
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: owner_pk,
             feed_pks,
@@ -308,7 +311,7 @@ mod tests {
                 client_ip: [100, 0, 0, 1].into(),
                 allocate_addr: false,
                 publisher: None,
-                subscriber: Some(mgroup_pubkey.to_string()),
+                subscriber: vec![mgroup_pubkey.to_string()],
                 wait: false,
                 owner: None,
                 feed: vec![],
@@ -322,8 +325,7 @@ mod tests {
         );
     }
 
-    // Each pubkey `--feed` is passed straight through as a trailing Feed account for an
-    // EdgeSeat feed pass, in the order given.
+    // Each pubkey `--feed` and `--subscriber` is passed straight through, in the order given.
     #[test]
     fn test_cli_user_create_subscribe_with_feed_pubkeys() {
         let mut client = create_test_client();
@@ -411,6 +413,7 @@ mod tests {
         // and passes it straight through, without a get_feed registry lookup.
         let feed_pubkey = Pubkey::from_str_const("7CTniUa88iJKUHTrCkB4TjAoG6TD7AMivhQeuqN2LPtX");
         let second_feed_pubkey = Pubkey::new_from_array([7; 32]);
+        let second_mgroup_pubkey = Pubkey::new_from_array([8; 32]);
         client
             .expect_create_subscribe_user()
             .with(predicate::eq(CreateSubscribeUserCommand {
@@ -420,7 +423,7 @@ mod tests {
                 client_ip: [100, 0, 0, 1].into(),
                 publisher: false,
                 subscriber: true,
-                mgroup_pks: vec![mgroup_pubkey],
+                mgroup_pks: vec![mgroup_pubkey, second_mgroup_pubkey],
                 tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
                 owner: None,
                 feed_pks: vec![feed_pubkey, second_feed_pubkey],
@@ -444,7 +447,7 @@ mod tests {
                 client_ip: [100, 0, 0, 1].into(),
                 allocate_addr: false,
                 publisher: None,
-                subscriber: Some(mgroup_pubkey.to_string()),
+                subscriber: vec![mgroup_pubkey.to_string(), second_mgroup_pubkey.to_string()],
                 wait: false,
                 owner: None,
                 feed: vec![feed_pubkey.to_string(), second_feed_pubkey.to_string()],
@@ -594,7 +597,7 @@ mod tests {
                 client_ip: [100, 0, 0, 1].into(),
                 allocate_addr: false,
                 publisher: None,
-                subscriber: Some(mgroup_pubkey.to_string()),
+                subscriber: vec![mgroup_pubkey.to_string()],
                 wait: false,
                 owner: None,
                 feed: vec!["shreds-nyc".to_string()],
@@ -704,7 +707,7 @@ mod tests {
                 client_ip: [100, 0, 0, 1].into(),
                 allocate_addr: false,
                 publisher: None,
-                subscriber: Some(mgroup_pubkey.to_string()),
+                subscriber: vec![mgroup_pubkey.to_string()],
                 wait: false,
                 owner: None,
                 feed: vec!["shreds-nyc".to_string()],

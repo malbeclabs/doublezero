@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::Args;
 use doublezero_cli_core::CliContext;
 use doublezero_solana_client_tools::payer::{TransactionOutcome, Wallet};
@@ -12,6 +12,7 @@ use doublezero_solana_sdk::{
             account::ConfigureFeedPublisherRewardsAccounts,
         },
         state::find_feed_publisher_rewards_address,
+        types::ConfigureFeedPublisherRewardsAuthMessage,
     },
     try_build_instruction,
 };
@@ -27,12 +28,12 @@ use super::rewards_mint_arg::RewardsMintArg;
 /*
    # Direct path (the -k signer must be the validator identity)
    doublezero-solana feeds publisher-rewards configure \
-       --node-id <PUBKEY> --rewards-token-owner <WALLET> \
+       --node-id <PUBKEY> --rewards-token-owner <WALLET> --accept-terms \
        [--rewards-token-mint <MINT|2z|usdc|wsol>] [-k <KEYPAIR>]
 
    # Offchain path
    doublezero-solana feeds publisher-rewards configure \
-       --node-id <PUBKEY> --rewards-token-owner <WALLET> \
+       --node-id <PUBKEY> --rewards-token-owner <WALLET> --accept-terms \
        [--rewards-token-mint <MINT|2z|usdc|wsol>] \
        --signature <BASE58> --deadline-slot <ABS>
 */
@@ -65,6 +66,11 @@ pub struct ConfigureCommand {
     #[arg(long, requires = "signature")]
     deadline_slot: Option<u64>,
 
+    /// Accept the DoubleZero Terms of Use that the command prints. The program records their
+    /// hash for this validator. Required while the feed subscription program sets terms.
+    #[arg(long)]
+    accept_terms: bool,
+
     #[command(flatten)]
     write_opts: crate::command::WriteVerbOptions,
 }
@@ -81,6 +87,12 @@ impl ConfigureCommand {
         );
 
         let wallet = crate::command::build_wallet(ctx, self.write_opts)?;
+        // The program accepts only the hash in effect, so it comes from the program, not a flag.
+        let terms_sha256 = super::try_fetch_program_config(&wallet.connection)
+            .await?
+            .terms_sha256;
+        super::try_accept_terms(out, &terms_sha256, self.accept_terms)?;
+
         let wallet_key = wallet.pubkey();
         let offchain_authorization = try_offchain_authorization(
             &self.node_id,
@@ -96,6 +108,27 @@ impl ConfigureCommand {
             .await?;
         super::try_check_feed_publishers_reward_token(&wallet.connection, &rewards_token_mint_key)
             .await?;
+
+        // Checked here so a stale signature fails with a fix, not with a program error.
+        if let Some(authorization) = &offchain_authorization {
+            let genesis_hash = wallet
+                .connection
+                .get_genesis_hash()
+                .await
+                .context("reading the genesis hash")?;
+            try_check_offchain_signature(
+                &ConfigureFeedPublisherRewardsAuthMessage {
+                    program_id: *ID,
+                    genesis_hash: Pubkey::from(genesis_hash.to_bytes()),
+                    node_id: self.node_id,
+                    rewards_token_owner_key: self.rewards_token_owner_key,
+                    rewards_token_mint_key,
+                    terms_sha256,
+                    deadline_slot: authorization.deadline_slot,
+                },
+                &Signature::from(authorization.signature),
+            )?;
+        }
 
         writeln!(out, "Feed subscription - Configure Feed Publisher Rewards")?;
         writeln!(out, "Node ID:        {}", self.node_id)?;
@@ -113,6 +146,7 @@ impl ConfigureCommand {
             &rewards_token_mint_key,
             &self.rewards_token_owner_key,
             offchain_authorization,
+            terms_sha256,
         )?;
         let transaction = wallet.new_transaction(&instructions).await?;
         let tx_outcome = wallet.send_or_simulate_transaction(&transaction).await?;
@@ -133,6 +167,7 @@ fn try_configure_instructions(
     rewards_token_mint_key: &Pubkey,
     rewards_token_owner_key: &Pubkey,
     offchain_authorization: Option<ValidatorOffchainAuthorization>,
+    terms_sha256: [u8; 32],
 ) -> Result<Vec<Instruction>> {
     let is_node_signer = offchain_authorization.is_none();
     // On the direct path a `--fee-payer` funds a new account, so an identity with no SOL can
@@ -152,6 +187,7 @@ fn try_configure_instructions(
         &FeedSubscriptionInstructionData::ConfigureFeedPublisherRewards {
             rewards_token_owner_key: *rewards_token_owner_key,
             offchain_authorization,
+            terms_sha256,
         },
     )?;
 
@@ -167,6 +203,25 @@ fn try_configure_instructions(
     ];
     instructions.extend(wallet.compute_unit_price_ix.clone());
     Ok(instructions)
+}
+
+/// Refuse a signature the program would refuse. The message holds every flag and the terms hash
+/// in effect, so a signature made before the terms changed fails here.
+fn try_check_offchain_signature(
+    message: &ConfigureFeedPublisherRewardsAuthMessage,
+    signature: &Signature,
+) -> Result<()> {
+    ensure!(
+        message.has_valid_signature(signature),
+        "the signature is not the validator identity {}'s signature over the message for these \
+         flags and the terms in effect (SHA-256 {}). The terms may have changed since the \
+         message was signed. Run `doublezero-solana feeds publisher-rewards \
+         prepare-offchain-message` again with the same flags, sign its new hex, then pass the new \
+         `--signature` and `--deadline-slot` here",
+        message.node_id,
+        hex::encode(message.terms_sha256)
+    );
+    Ok(())
 }
 
 /// The authorization the instruction carries. Without one the validator identity signs the
@@ -300,6 +355,7 @@ mod tests {
                 &Pubkey::new_unique(),
                 &Pubkey::new_unique(),
                 offchain_authorization,
+                [3; 32],
             )
             .unwrap();
 
@@ -313,6 +369,58 @@ mod tests {
                 instructions[0].accounts[4],
                 AccountMeta::new(funding_key, true)
             );
+            // The terms hash is the last field of the instruction data.
+            assert!(instructions[0].data.ends_with(&[3; 32]));
         }
+    }
+
+    #[test]
+    fn test_accept_terms_is_a_flag() {
+        let args = [
+            "test",
+            "--node-id",
+            "11111111111111111111111111111111",
+            "--rewards-token-owner",
+            "11111111111111111111111111111111",
+        ];
+        assert!(!TestCli::try_parse_from(args).unwrap().cmd.accept_terms);
+        let mut accepted_args = args.to_vec();
+        accepted_args.push("--accept-terms");
+        assert!(
+            TestCli::try_parse_from(accepted_args)
+                .unwrap()
+                .cmd
+                .accept_terms
+        );
+    }
+
+    #[test]
+    fn test_offchain_signature_over_other_terms_is_refused() {
+        let keypair = Keypair::new();
+        let message = ConfigureFeedPublisherRewardsAuthMessage {
+            program_id: *ID,
+            genesis_hash: Pubkey::new_unique(),
+            node_id: keypair.pubkey(),
+            rewards_token_owner_key: Pubkey::new_unique(),
+            rewards_token_mint_key: Pubkey::new_unique(),
+            terms_sha256: [1; 32],
+            deadline_slot: 12_345,
+        };
+        // What `solana sign-offchain-message` signs: the v0 envelope around the hex.
+        let mut envelope = b"\xffsolana offchain\x00\x00\x40\x00".to_vec();
+        envelope.extend_from_slice(&message.to_hex_encoded());
+        let signature = keypair.sign_message(&envelope);
+        try_check_offchain_signature(&message, &signature).unwrap();
+
+        // The admin set new terms after the validator signed.
+        let new_terms = ConfigureFeedPublisherRewardsAuthMessage {
+            terms_sha256: [2; 32],
+            ..message
+        };
+        let error = try_check_offchain_signature(&new_terms, &signature)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&format!("(SHA-256 {})", "02".repeat(32))));
+        assert!(error.contains("prepare-offchain-message` again"));
     }
 }

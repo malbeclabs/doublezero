@@ -20,7 +20,8 @@ use doublezero_solana_sdk::{
         instruction::FeedSubscriptionInstructionData,
         state::{
             FEED_CHAIN_SOLANA, FeedDistribution, FeedDistributionJournal, FeedPublisherRewards,
-            find_feed_distribution_journal_address, find_feed_publisher_rewards_address,
+            ProgramConfig, find_feed_distribution_journal_address,
+            find_feed_publisher_rewards_address,
         },
     },
 };
@@ -90,7 +91,31 @@ struct StatusView {
     node_id: String,
     rewards_token_owner: Option<String>,
     rewards_token_mint: Option<String>,
+    terms: TermsView,
     months: Vec<MonthView>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct TermsView {
+    // The hex sha256 of the terms in effect, `None` while the program sets none.
+    terms_sha256: Option<String>,
+    terms_version: Option<&'static str>,
+    accepted: TermsAcceptance,
+    // When an acceptance of the previous terms stops counting. Set only for `Previous`.
+    previous_terms_end: Option<String>,
+    accepted_terms_sha256: Option<String>,
+    accepted_terms_slot: Option<u64>,
+    terms_hold_enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum TermsAcceptance {
+    NoTermsSet,
+    Current,
+    // The terms before the ones in effect, which still count for a time.
+    Previous,
+    NotAccepted,
 }
 
 #[derive(Serialize)]
@@ -142,6 +167,8 @@ impl StatusCommand {
                     })
             })
             .transpose()?;
+
+        let program_config = super::try_fetch_program_config(&connection).await?;
 
         let network_env = connection
             .try_network_environment()
@@ -500,6 +527,18 @@ impl StatusCommand {
                 .map(|feed_publisher_rewards| {
                     feed_publisher_rewards.rewards_token_mint_key.to_string()
                 }),
+            terms: terms_view(
+                &program_config,
+                feed_publisher_rewards
+                    .as_ref()
+                    .map(|feed_publisher_rewards| {
+                        (
+                            feed_publisher_rewards.accepted_terms_sha256,
+                            feed_publisher_rewards.accepted_terms_slot,
+                        )
+                    }),
+                unix_timestamp,
+            ),
             months: month_views,
         };
         if self.json {
@@ -530,6 +569,7 @@ impl StatusCommand {
                 )?;
             }
         }
+        write_terms_view(out, &view.terms)?;
 
         let rows = view.months.into_iter().map(|month_view| {
             let paid = if month_view.paid.is_empty() {
@@ -572,6 +612,82 @@ impl StatusCommand {
     }
 }
 
+// What the program reads when it decides whether to hold this validator's payout. `accepted` is
+// the hash and slot in the validator's account, `None` when it has no account.
+fn terms_view(
+    program_config: &ProgramConfig,
+    accepted: Option<([u8; 32], u64)>,
+    unix_timestamp: i64,
+) -> TermsView {
+    // Zero is no acceptance, as in the program.
+    let accepted = accepted.filter(|(accepted_terms_sha256, _)| accepted_terms_sha256 != &[0; 32]);
+    let accepted_terms_sha256 = accepted.map(|(accepted_terms_sha256, _)| accepted_terms_sha256);
+    let has_terms = program_config.terms_sha256 != [0; 32];
+    let acceptance = if !has_terms {
+        TermsAcceptance::NoTermsSet
+    } else if accepted_terms_sha256 == Some(program_config.terms_sha256) {
+        TermsAcceptance::Current
+    } else if accepted_terms_sha256 == Some(program_config.previous_terms_sha256)
+        && unix_timestamp < program_config.previous_terms_end_timestamp
+    {
+        TermsAcceptance::Previous
+    } else {
+        TermsAcceptance::NotAccepted
+    };
+    TermsView {
+        terms_sha256: has_terms.then(|| hex::encode(program_config.terms_sha256)),
+        terms_version: super::terms_version(&program_config.terms_sha256),
+        accepted: acceptance,
+        previous_terms_end: (acceptance == TermsAcceptance::Previous)
+            .then(|| DateTime::from_timestamp(program_config.previous_terms_end_timestamp, 0))
+            .flatten()
+            .map(|end| end.format("%Y-%m-%d %H:%M UTC").to_string()),
+        accepted_terms_sha256: accepted_terms_sha256.map(hex::encode),
+        accepted_terms_slot: accepted.map(|(_, accepted_terms_slot)| accepted_terms_slot),
+        terms_hold_enabled: program_config.is_terms_hold_enabled(),
+    }
+}
+
+fn write_terms_view(out: &mut impl Write, terms: &TermsView) -> Result<()> {
+    let accepted = match terms.accepted {
+        TermsAcceptance::NoTermsSet => "no terms set".to_string(),
+        TermsAcceptance::Current => match terms.terms_version {
+            Some(version) => format!("yes, version {version}"),
+            None => "yes".to_string(),
+        },
+        TermsAcceptance::Previous => format!(
+            "the previous terms, which count until {}",
+            terms.previous_terms_end.as_deref().unwrap_or_default()
+        ),
+        TermsAcceptance::NotAccepted => "no".to_string(),
+    };
+    writeln!(out, "Terms accepted: {accepted}")?;
+    match (&terms.accepted_terms_sha256, terms.accepted_terms_slot) {
+        (Some(accepted_terms_sha256), Some(accepted_terms_slot)) => writeln!(
+            out,
+            "Accepted terms: {accepted_terms_sha256} at slot {accepted_terms_slot}"
+        )?,
+        _ => writeln!(out, "Accepted terms: none")?,
+    }
+    writeln!(
+        out,
+        "Terms hold:     {}",
+        if terms.terms_hold_enabled {
+            "on"
+        } else {
+            "off"
+        }
+    )?;
+    if terms.terms_hold_enabled && terms.accepted == TermsAcceptance::NotAccepted {
+        writeln!(
+            out,
+            "\nThe program holds this validator's rewards until it accepts the terms in effect. \
+             Run `doublezero-solana feeds publisher-rewards configure` with `--accept-terms`."
+        )?;
+    }
+    Ok(())
+}
+
 // Truncates to three decimal places and drops trailing zeros.
 fn format_token_amount(amount: u64, decimals: u8) -> String {
     let amount = u128::from(amount);
@@ -587,7 +703,103 @@ fn format_token_amount(amount: u64, decimals: u8) -> String {
 
 #[cfg(test)]
 mod tests {
+    use solana_sdk::account::Account;
+
     use super::*;
+
+    // The program config account with these terms, as the program writes it.
+    fn program_config(
+        flags: u64,
+        terms_sha256: [u8; 32],
+        previous_terms_sha256: [u8; 32],
+        previous_terms_end_timestamp: i64,
+    ) -> ProgramConfig {
+        let mut data = ProgramConfig::discriminator_slice().to_vec();
+        data.extend_from_slice(&flags.to_le_bytes());
+        data.resize(DISCRIMINATOR_LEN + 264, 0);
+        data.extend_from_slice(&terms_sha256);
+        data.extend_from_slice(&previous_terms_sha256);
+        data.extend_from_slice(&previous_terms_end_timestamp.to_le_bytes());
+        let account = Account {
+            data,
+            ..Default::default()
+        };
+        *ZeroCopyAccountOwnedData::<ProgramConfig>::from_account(&account).unwrap()
+    }
+
+    fn terms_output(terms: &TermsView) -> String {
+        let mut out = Vec::new();
+        write_terms_view(&mut out, terms).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    const TERMS_HOLD_ENABLED: u64 = 1 << 18;
+    // 2027-01-01 00:00 UTC.
+    const PREVIOUS_TERMS_END: i64 = 1_798_761_600;
+
+    #[test]
+    fn test_terms_status_for_each_acceptance() {
+        let config = program_config(TERMS_HOLD_ENABLED, [1; 32], [2; 32], PREVIOUS_TERMS_END);
+
+        let current = terms_view(&config, Some(([1; 32], 400)), PREVIOUS_TERMS_END);
+        assert_eq!(current.accepted, TermsAcceptance::Current);
+        assert_eq!(
+            terms_output(&current),
+            format!(
+                "Terms accepted: yes\n\
+                 Accepted terms: {} at slot 400\n\
+                 Terms hold:     on\n",
+                "01".repeat(32)
+            )
+        );
+
+        let previous = terms_view(&config, Some(([2; 32], 300)), PREVIOUS_TERMS_END - 1);
+        assert_eq!(previous.accepted, TermsAcceptance::Previous);
+        assert!(terms_output(&previous).starts_with(
+            "Terms accepted: the previous terms, which count until 2027-01-01 00:00 UTC\n"
+        ));
+
+        // At the end time the previous terms stop counting, as in the program.
+        let expired = terms_view(&config, Some(([2; 32], 300)), PREVIOUS_TERMS_END);
+        assert_eq!(expired.accepted, TermsAcceptance::NotAccepted);
+        assert!(terms_output(&expired).ends_with(
+            "Terms hold:     on\n\n\
+             The program holds this validator's rewards until it accepts the terms in effect. \
+             Run `doublezero-solana feeds publisher-rewards configure` with `--accept-terms`.\n"
+        ));
+
+        // An account with no acceptance, or no account, accepted nothing.
+        for accepted in [Some(([0; 32], 0)), None] {
+            let view = terms_view(&config, accepted, 0);
+            assert_eq!(view.accepted, TermsAcceptance::NotAccepted);
+            assert!(terms_output(&view).contains("Accepted terms: none\n"));
+        }
+    }
+
+    #[test]
+    fn test_terms_status_without_terms_or_hold() {
+        let view = terms_view(&program_config(0, [0; 32], [0; 32], 0), None, 0);
+        assert_eq!(view.terms_sha256, None);
+        assert_eq!(
+            terms_output(&view),
+            "Terms accepted: no terms set\nAccepted terms: none\nTerms hold:     off\n"
+        );
+    }
+
+    #[test]
+    fn test_terms_status_names_a_known_version() {
+        let terms_3_0 =
+            hex::decode("e74ec1d6913cee38f097f9bee3c0fc6afe09a763334213101de11581e330e07c")
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let view = terms_view(
+            &program_config(0, terms_3_0, [0; 32], 0),
+            Some((terms_3_0, 7)),
+            0,
+        );
+        assert!(terms_output(&view).starts_with("Terms accepted: yes, version 3.0\n"));
+    }
 
     #[test]
     fn test_format_token_amount_truncates_to_three_decimals() {

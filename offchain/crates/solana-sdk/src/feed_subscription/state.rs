@@ -68,11 +68,13 @@ pub fn find_feed_publishers_reward_token_address(mint_key: &Pubkey) -> (Pubkey, 
 }
 
 // ---------------------------------------------------------------------------
-// ProgramConfig: only the leading flags and the oracle key, which is all the CLI reads. A checked
-// read accepts a prefix of the account, so the rest of the onchain layout is not mirrored here.
+// ProgramConfig: the flags, the oracle key and the terms hashes, which is all the CLI reads. The
+// program allocates the account at 10 KiB and a checked read accepts a prefix, so the fields past
+// the terms are not mirrored here.
 // ---------------------------------------------------------------------------
 
 const PROGRAM_CONFIG_FLAG_IS_PAUSED_BIT: u64 = 1 << 0;
+const PROGRAM_CONFIG_FLAG_TERMS_HOLD_ENABLED_BIT: u64 = 1 << 18;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
@@ -83,14 +85,29 @@ pub struct ProgramConfig {
     _padding_0: [u8; 4],
     _min_burn_2z: u64,
     pub oracle_key: Pubkey,
+    _validator_client_rewards: [u8; 144],
+    _guardian_key: Pubkey,
+    /// The sha256 of the Protocol Terms text in effect. All zero while the program has none.
+    pub terms_sha256: [u8; 32],
+    /// The hash `terms_sha256` replaced. An acceptance of it still counts until
+    /// `previous_terms_end_timestamp`.
+    pub previous_terms_sha256: [u8; 32],
+    pub previous_terms_end_timestamp: i64,
 }
 
-// Mirrors the onchain `assert!(offset_of!(ProgramConfig, oracle_key) == 56)`.
+// Mirrors the onchain offset and size asserts.
 const _: () = assert!(std::mem::offset_of!(ProgramConfig, oracle_key) == 56);
+const _: () = assert!(std::mem::offset_of!(ProgramConfig, terms_sha256) == 264);
+const _: () = assert!(std::mem::size_of::<ProgramConfig>() == 336);
 
 impl ProgramConfig {
     pub fn is_paused(&self) -> bool {
         self.flags & PROGRAM_CONFIG_FLAG_IS_PAUSED_BIT != 0
+    }
+
+    /// Whether the program holds the payout of a publisher that has not accepted the terms.
+    pub fn is_terms_hold_enabled(&self) -> bool {
+        self.flags & PROGRAM_CONFIG_FLAG_TERMS_HOLD_ENABLED_BIT != 0
     }
 }
 
@@ -168,8 +185,8 @@ impl PrecomputedDiscriminator for FeedDistributionJournal {
 }
 
 // ---------------------------------------------------------------------------
-// FeedPublisherRewards: where one Solana publisher is paid. Only the node ID, owner and mint are
-// mirrored, which is all the CLI reads.
+// FeedPublisherRewards: where one Solana publisher is paid, and the terms it accepted. The gap
+// after the accepted slot is not mirrored.
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
@@ -178,7 +195,18 @@ pub struct FeedPublisherRewards {
     pub node_id: Pubkey,
     pub rewards_token_owner_key: Pubkey,
     pub rewards_token_mint_key: Pubkey,
+    _bump_seed: u8,
+    _padding_0: [u8; 7],
+    _flags: u64,
+    /// The terms hash the publisher accepted at its last configure. All zero when it accepted
+    /// none, as an account written before the terms existed reads.
+    pub accepted_terms_sha256: [u8; 32],
+    pub accepted_terms_slot: u64,
 }
+
+// Mirrors the onchain `assert!(offset_of!(FeedPublisherRewards, accepted_terms_sha256) == 112)`.
+const _: () = assert!(std::mem::offset_of!(FeedPublisherRewards, accepted_terms_sha256) == 112);
+const _: () = assert!(std::mem::offset_of!(FeedPublisherRewards, accepted_terms_slot) == 144);
 
 impl PrecomputedDiscriminator for FeedPublisherRewards {
     const DISCRIMINATOR: Discriminator<8> =
@@ -276,13 +304,17 @@ mod tests {
     }
 
     #[test]
-    fn test_program_config_reads_the_pause_bit_and_oracle_key_from_a_prefix() {
-        // The program's 232-byte account, with the oracle key at byte 56.
+    fn test_program_config_reads_the_flags_oracle_key_and_terms_from_a_prefix() {
+        // The start of the program's 10 KiB account: the oracle key at byte 56, the terms hash at
+        // byte 264, the previous hash at 296 and its end time at 328.
         let account_data = |flags: u64| {
-            let mut data = vec![0; DISCRIMINATOR_LEN + 232];
+            let mut data = vec![0; DISCRIMINATOR_LEN + 10_240];
             data[..DISCRIMINATOR_LEN].copy_from_slice(ProgramConfig::discriminator_slice());
             data[DISCRIMINATOR_LEN..][..8].copy_from_slice(&flags.to_le_bytes());
             data[DISCRIMINATOR_LEN + 56..][..32].copy_from_slice(&[5; 32]);
+            data[DISCRIMINATOR_LEN + 264..][..32].copy_from_slice(&[6; 32]);
+            data[DISCRIMINATOR_LEN + 296..][..32].copy_from_slice(&[7; 32]);
+            data[DISCRIMINATOR_LEN + 328..][..8].copy_from_slice(&1_234_i64.to_le_bytes());
             data
         };
 
@@ -290,12 +322,42 @@ mod tests {
         let (config, _) =
             checked_from_bytes_with_discriminator::<ProgramConfig>(&running_data).unwrap();
         assert!(!config.is_paused());
+        assert!(!config.is_terms_hold_enabled());
         assert_eq!(config.oracle_key, Pubkey::new_from_array([5; 32]));
+        assert_eq!(config.terms_sha256, [6; 32]);
+        assert_eq!(config.previous_terms_sha256, [7; 32]);
+        assert_eq!(config.previous_terms_end_timestamp, 1_234);
 
         let paused_data = account_data(0b0101);
         let (config, _) =
             checked_from_bytes_with_discriminator::<ProgramConfig>(&paused_data).unwrap();
         assert!(config.is_paused());
+
+        // Bit 18 is the terms hold.
+        let held_data = account_data(1 << 18);
+        let (config, _) =
+            checked_from_bytes_with_discriminator::<ProgramConfig>(&held_data).unwrap();
+        assert!(!config.is_paused());
+        assert!(config.is_terms_hold_enabled());
+    }
+
+    #[test]
+    fn test_feed_publisher_rewards_reads_the_accepted_terms() {
+        // The program's 176-byte account: the accepted terms hash at byte 112 and its slot at 144.
+        let mut data = vec![0; DISCRIMINATOR_LEN + 176];
+        data[..DISCRIMINATOR_LEN].copy_from_slice(FeedPublisherRewards::discriminator_slice());
+        data[DISCRIMINATOR_LEN + 32..][..32].copy_from_slice(&[3; 32]);
+        data[DISCRIMINATOR_LEN + 112..][..32].copy_from_slice(&[8; 32]);
+        data[DISCRIMINATOR_LEN + 144..][..8].copy_from_slice(&9_876_u64.to_le_bytes());
+
+        let (feed_publisher_rewards, _) =
+            checked_from_bytes_with_discriminator::<FeedPublisherRewards>(&data).unwrap();
+        assert_eq!(
+            feed_publisher_rewards.rewards_token_owner_key,
+            Pubkey::new_from_array([3; 32])
+        );
+        assert_eq!(feed_publisher_rewards.accepted_terms_sha256, [8; 32]);
+        assert_eq!(feed_publisher_rewards.accepted_terms_slot, 9_876);
     }
 
     #[test]

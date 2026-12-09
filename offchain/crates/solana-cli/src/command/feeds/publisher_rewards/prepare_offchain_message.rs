@@ -13,7 +13,7 @@ use super::rewards_mint_arg::RewardsMintArg;
 
 /*
    doublezero-solana feeds publisher-rewards prepare-offchain-message \
-       --node-id <PUBKEY> --rewards-token-owner <WALLET> \
+       --node-id <PUBKEY> --rewards-token-owner <WALLET> --accept-terms \
        [--rewards-token-mint <MINT|2z|usdc|wsol>] \
        [--deadline-slot <ABS> | --valid-for <DURATION>] [--json]
 */
@@ -46,7 +46,12 @@ pub struct PrepareOffchainMessageCommand {
     #[arg(long, value_parser = humantime::parse_duration)]
     valid_for: Option<Duration>,
 
-    /// Print JSON instead of the summary.
+    /// Accept the DoubleZero Terms of Use that the command prints. The signed message holds
+    /// their hash. Required while the feed subscription program sets terms.
+    #[arg(long)]
+    accept_terms: bool,
+
+    /// Print JSON instead of the summary. The terms print to stderr.
     #[arg(long)]
     json: bool,
 
@@ -66,6 +71,18 @@ impl PrepareOffchainMessageCommand {
         );
 
         let connection = crate::command::solana_connection(ctx, &self.connection_options);
+        // The message holds the hash of the terms in effect, so the program refuses it once the
+        // terms change.
+        let terms_sha256 = super::try_fetch_program_config(&connection)
+            .await?
+            .terms_sha256;
+        // On stderr with `--json`, so the JSON stays parseable.
+        if self.json {
+            super::try_accept_terms(&mut std::io::stderr(), &terms_sha256, self.accept_terms)?;
+        } else {
+            super::try_accept_terms(out, &terms_sha256, self.accept_terms)?;
+        }
+
         let rewards_token_mint_key = self.rewards_token_mint.try_resolve(&connection).await?;
         super::try_check_feed_publishers_reward_token(&connection, &rewards_token_mint_key).await?;
 
@@ -91,6 +108,7 @@ impl PrepareOffchainMessageCommand {
             node_id: self.node_id,
             rewards_token_owner_key: self.rewards_token_owner_key,
             rewards_token_mint_key,
+            terms_sha256,
             deadline_slot,
         }
         .to_hex_encoded();
@@ -105,6 +123,7 @@ impl PrepareOffchainMessageCommand {
                     "deadline_slot": deadline_slot,
                     "cluster": cluster.get_name(),
                     "genesis_hash": genesis_hash.to_string(),
+                    "terms_sha256": hex::encode(terms_sha256),
                 })
             )?;
         } else {
@@ -127,8 +146,14 @@ impl PrepareOffchainMessageCommand {
                 out,
                 "  doublezero-solana feeds publisher-rewards configure \\
     --node-id {} --rewards-token-mint {rewards_token_mint_key} --rewards-token-owner {} \\
-    --deadline-slot {deadline_slot} --signature <BASE58>",
-                self.node_id, self.rewards_token_owner_key
+    --deadline-slot {deadline_slot} --signature <BASE58>{}",
+                self.node_id,
+                self.rewards_token_owner_key,
+                if self.accept_terms {
+                    " --accept-terms"
+                } else {
+                    ""
+                }
             )?;
         }
 

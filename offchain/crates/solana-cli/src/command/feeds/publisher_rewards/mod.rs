@@ -5,14 +5,15 @@ mod status;
 
 use std::io::Write;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use doublezero_cli_core::CliContext;
 use doublezero_solana_client_tools::{
     account::zero_copy::ZeroCopyAccountOwnedData, rpc::SolanaConnection,
 };
 use doublezero_solana_sdk::feed_subscription::state::{
-    FeedPublishersRewardToken, find_feed_publishers_reward_token_address,
+    FeedPublishersRewardToken, ProgramConfig, find_feed_publishers_reward_token_address,
+    find_program_config_address,
 };
 use solana_sdk::pubkey::Pubkey;
 
@@ -48,6 +49,77 @@ impl PublisherRewardsSubcommand {
     }
 }
 
+// Where a validator reads the terms that `configure` accepts.
+const TERMS_URL: &str = "https://doublezero.xyz/terms-protocol";
+
+// The versions of the DoubleZero Terms of Use this CLI knows, with the hex sha256 of their text.
+// A hash that is not here still works, but the CLI cannot name its version.
+const KNOWN_TERMS: &[(&str, &str)] = &[(
+    "3.0",
+    "e74ec1d6913cee38f097f9bee3c0fc6afe09a763334213101de11581e330e07c",
+)];
+
+fn terms_version(terms_sha256: &[u8; 32]) -> Option<&'static str> {
+    let terms_hex = hex::encode(terms_sha256);
+    KNOWN_TERMS
+        .iter()
+        .find(|(_, known_hex)| *known_hex == terms_hex)
+        .map(|(version, _)| *version)
+}
+
+async fn try_fetch_program_config(
+    connection: &SolanaConnection,
+) -> Result<ZeroCopyAccountOwnedData<ProgramConfig>> {
+    let program_config_key = find_program_config_address().0;
+    connection
+        .try_fetch_zero_copy_data_with_commitment(&program_config_key, connection.commitment())
+        .await
+        .with_context(|| {
+            format!("reading the feed subscription program config (PDA {program_config_key})")
+        })
+}
+
+/// Print the terms that a configure with `terms_sha256` accepts, then refuse without
+/// `--accept-terms`. All zero means the program has no terms, so there is nothing to accept.
+fn try_accept_terms(
+    out: &mut impl Write,
+    terms_sha256: &[u8; 32],
+    accept_terms: bool,
+) -> Result<()> {
+    if terms_sha256 == &[0; 32] {
+        writeln!(
+            out,
+            "Terms: the feed subscription program sets no terms, so this accepts none."
+        )?;
+        writeln!(out)?;
+        return Ok(());
+    }
+
+    let version = terms_version(terms_sha256);
+    writeln!(out, "DoubleZero Terms of Use")?;
+    writeln!(
+        out,
+        "  Version:  {}",
+        version.unwrap_or("unknown to this CLI, read the link")
+    )?;
+    writeln!(out, "  Link:     {TERMS_URL}")?;
+    writeln!(out, "  SHA-256:  {}", hex::encode(terms_sha256))?;
+    writeln!(out)?;
+    writeln!(
+        out,
+        "With --accept-terms, the validator identity accepts these terms."
+    )?;
+    writeln!(out)?;
+
+    ensure!(
+        accept_terms,
+        "configuring publisher rewards accepts the DoubleZero Terms of Use{} at {TERMS_URL}. Read \
+         them, then pass --accept-terms",
+        version.map_or_else(String::new, |version| format!(" version {version}"))
+    );
+    Ok(())
+}
+
 /// Refuse a mint the feed program has no reward token for, before a transaction or an offline
 /// signature is spent on it. A disabled mint passes with a warning, as the program accepts it.
 async fn try_check_feed_publishers_reward_token(
@@ -81,4 +153,70 @@ async fn try_check_feed_publishers_reward_token(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn terms_3_0() -> [u8; 32] {
+        hex::decode(KNOWN_TERMS[0].1).unwrap().try_into().unwrap()
+    }
+
+    fn accept_terms_output(terms_sha256: &[u8; 32], accept_terms: bool) -> (String, Result<()>) {
+        let mut out = Vec::new();
+        let result = try_accept_terms(&mut out, terms_sha256, accept_terms);
+        (String::from_utf8(out).unwrap(), result)
+    }
+
+    #[test]
+    fn test_known_terms_print_their_version() {
+        let (out, result) = accept_terms_output(&terms_3_0(), true);
+        result.unwrap();
+        assert_eq!(
+            out,
+            "DoubleZero Terms of Use\n  \
+             Version:  3.0\n  \
+             Link:     https://doublezero.xyz/terms-protocol\n  \
+             SHA-256:  e74ec1d6913cee38f097f9bee3c0fc6afe09a763334213101de11581e330e07c\n\n\
+             With --accept-terms, the validator identity accepts these terms.\n\n"
+        );
+    }
+
+    #[test]
+    fn test_terms_are_refused_without_the_flag() {
+        let (out, result) = accept_terms_output(&terms_3_0(), false);
+        // The terms print before the refusal, so the validator sees what to read.
+        assert!(out.starts_with("DoubleZero Terms of Use\n  Version:  3.0\n"));
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "configuring publisher rewards accepts the DoubleZero Terms of Use version 3.0 at \
+             https://doublezero.xyz/terms-protocol. Read them, then pass --accept-terms"
+        );
+    }
+
+    #[test]
+    fn test_unknown_terms_print_the_hash_and_continue() {
+        let (out, result) = accept_terms_output(&[0xab; 32], true);
+        result.unwrap();
+        assert!(out.contains("  Version:  unknown to this CLI, read the link\n"));
+        assert!(out.contains(&format!("  SHA-256:  {}\n", "ab".repeat(32))));
+
+        let (_, result) = accept_terms_output(&[0xab; 32], false);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "configuring publisher rewards accepts the DoubleZero Terms of Use at \
+             https://doublezero.xyz/terms-protocol. Read them, then pass --accept-terms"
+        );
+    }
+
+    #[test]
+    fn test_no_terms_need_no_flag() {
+        let (out, result) = accept_terms_output(&[0; 32], false);
+        result.unwrap();
+        assert_eq!(
+            out,
+            "Terms: the feed subscription program sets no terms, so this accepts none.\n\n"
+        );
+    }
 }

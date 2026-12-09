@@ -64,6 +64,9 @@ pub enum DzMode {
         /// Allocate a new address for the user
         #[arg(short, long, default_value_t = false)]
         allocate_addr: bool,
+        /// Provision only IBRL, and skip the multicast groups that are flagged for autosubscribe
+        #[arg(long, default_value_t = false)]
+        no_multicast: bool,
     },
     //EdgeFiltering,
     /// Provision a user in Multicast mode
@@ -712,15 +715,19 @@ impl Connect {
                     ledger, daemon, user_type, client_ip, tenant, ip_proof, &spinner, out,
                 )
                 .await?;
-                self.autosubscribe_multicast(
-                    ledger,
-                    daemon,
-                    client_ip,
-                    proof_client,
-                    &spinner,
-                    out,
-                )
-                .await?;
+                if self.no_multicast() {
+                    tracing::debug!("--no-multicast given; skipping multicast autosubscribe");
+                } else {
+                    self.autosubscribe_multicast(
+                        ledger,
+                        daemon,
+                        client_ip,
+                        proof_client,
+                        &spinner,
+                        out,
+                    )
+                    .await?;
+                }
                 true
             }
             ParsedDzMode::Multicast {
@@ -1203,8 +1210,13 @@ impl Connect {
                 spinner,
                 out,
             )
-            .await
-            .map(|_| ())
+            .await?;
+            writeln!(
+                out,
+                "    To leave these groups, run 'doublezero disconnect multicast', and pass \
+                 --no-multicast to later 'doublezero connect ibrl' runs."
+            )?;
+            eyre::Ok(())
         }
         .await;
 
@@ -1958,6 +1970,17 @@ impl Connect {
         Ok(())
     }
 
+    /// `connect ibrl --no-multicast`: the host stays IBRL-only, whatever groups are flagged.
+    fn no_multicast(&self) -> bool {
+        matches!(
+            self.dz_mode,
+            Some(DzMode::IBRL {
+                no_multicast: true,
+                ..
+            })
+        )
+    }
+
     fn parse_dz_mode(&self) -> eyre::Result<ParsedDzMode> {
         // `--tenant`/`--allocate-addr` belong to the bare form; the subcommand has
         // its own. Accepting them here would silently ignore what the caller typed.
@@ -1978,6 +2001,7 @@ impl Connect {
             DzMode::IBRL {
                 tenant,
                 allocate_addr,
+                ..
             } => {
                 if *allocate_addr {
                     Ok(ParsedDzMode::Ibrl(
@@ -4377,6 +4401,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4454,6 +4479,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -4531,6 +4557,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -4571,6 +4598,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -4609,6 +4637,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: true,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -4644,6 +4673,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -4680,6 +4710,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4735,6 +4766,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4764,6 +4796,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: true,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4792,6 +4825,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: true,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4816,6 +4850,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: true,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4843,6 +4878,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -5381,6 +5417,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -5688,6 +5725,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -5763,6 +5801,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -5797,6 +5836,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: Some(device.code.clone()), // Explicitly specify the device
                 ip_verifier_url: None,
@@ -5842,6 +5882,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: Some(device.code.clone()), // Explicitly specify the device
                 ip_verifier_url: None,
@@ -5866,6 +5907,7 @@ mod tests {
             dz_mode: Some(DzMode::IBRL {
                 tenant: Some("test-tenant".to_string()),
                 allocate_addr: false,
+                no_multicast: false,
             }),
             device: Some(code.to_string()),
             ..Default::default()
@@ -5972,6 +6014,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -6000,6 +6043,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None, // auto-select
                 ip_verifier_url: None,
@@ -6200,6 +6244,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -6227,6 +6272,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: Some("nonexistent-device".to_string()), // Device that doesn't exist
                 ip_verifier_url: None,
@@ -6261,6 +6307,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: true,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -6358,6 +6405,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -6406,6 +6454,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -7922,6 +7971,7 @@ mod tests {
             dz_mode: Some(DzMode::IBRL {
                 tenant: None,
                 allocate_addr: false,
+                no_multicast: false,
             }),
             ..Default::default()
         }
@@ -8088,10 +8138,70 @@ mod tests {
                 "    Tunnel Dst: 5.6.7.2".to_string(),
                 "    DoubleZero IP: 10.1.1.2".to_string(),
                 "    Session: BGP Session Up".to_string(),
+                "    To leave these groups, run 'doublezero disconnect multicast', and pass \
+                 --no-multicast to later 'doublezero connect ibrl' runs."
+                    .to_string(),
                 "✅  User Provisioned".to_string(),
             ]);
             assert_connect_output(&output, &expected);
         });
+    }
+
+    /// `connect ibrl --no-multicast` provisions only IBRL, even with a flagged group that the
+    /// pass allows. Any `create_subscribe_user` call would panic the mock.
+    #[test]
+    fn test_connect_ibrl_no_multicast_skips_autosubscribe() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (flagged_pk, _) = fixture.add_multicast_group("flagged", "239.0.0.1");
+            set_autosubscribe(
+                &fixture,
+                flagged_pk,
+                AUTOSUBSCRIBE_SUBSCRIBER | AUTOSUBSCRIBE_PUBLISHER,
+            );
+            {
+                let mut ap = fixture.accesspass.lock().unwrap();
+                ap.mgroup_pub_allowlist = vec![flagged_pk];
+                ap.mgroup_sub_allowlist = vec![flagged_pk];
+            }
+
+            let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
+            fixture.add_device(DeviceType::Hybrid, 110, true);
+            let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
+            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+
+            let command = Connect {
+                dz_mode: Some(DzMode::IBRL {
+                    tenant: None,
+                    allocate_addr: false,
+                    no_multicast: true,
+                }),
+                ..Default::default()
+            };
+            let (result, output) = run(&fixture, command).await;
+            assert!(result.is_ok(), "{:?}", result.err());
+            let mut expected = ibrl_on_device1_lines();
+            expected.push("✅  User Provisioned".to_string());
+            assert_connect_output(&output, &expected);
+        });
+    }
+
+    #[test]
+    fn test_connect_ibrl_parses_no_multicast() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct TestCli {
+            #[command(flatten)]
+            connect: Connect,
+        }
+
+        let cli = TestCli::try_parse_from(["test", "ibrl", "--no-multicast"]).unwrap();
+        assert!(cli.connect.no_multicast());
+        let cli = TestCli::try_parse_from(["test", "ibrl"]).unwrap();
+        assert!(!cli.connect.no_multicast());
+        // The flag belongs to `connect ibrl` only.
+        assert!(TestCli::try_parse_from(["test", "--no-multicast"]).is_err());
+        assert!(TestCli::try_parse_from(["test", "multicast", "--no-multicast"]).is_err());
     }
 
     /// Without a flagged group, `connect ibrl` creates no multicast user. Any
@@ -8719,6 +8829,7 @@ mod tests {
             dz_mode: Some(DzMode::IBRL {
                 tenant: None,
                 allocate_addr: false,
+                no_multicast: false,
             }),
             tenant: Some("my-tenant".to_string()),
             ..Default::default()
@@ -9079,6 +9190,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: None,
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -9124,6 +9236,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: None,
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -9185,6 +9298,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: None,
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 client_ip: Some(PINNED),
                 ..Default::default()

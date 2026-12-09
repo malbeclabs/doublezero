@@ -26,7 +26,10 @@ use doublezero_sdk::{
 use doublezero_serviceability::{
     pda::get_accesspass_pda,
     processors::multicastgroup::subscribe_feed::MAX_USER_FEEDS,
-    state::accesspass::{AccessPass, AccessPassType, FeedSeat},
+    state::{
+        accesspass::{AccessPass, AccessPassType, FeedSeat},
+        feed::FeedStatus,
+    },
 };
 use indicatif::ProgressBar;
 use solana_sdk::pubkey::Pubkey;
@@ -342,7 +345,7 @@ fn require_accesspass<L: LedgerClient, W: Write>(
 }
 
 /// Read the AccessPass that `--access-pass` selects for the user that a feed join creates.
-/// `CreateUser` accepts only the payer's pass at `client_ip` or at 0.0.0.0, and only a pass with
+/// `CreateSubscribeUser` accepts only the payer's pass at `client_ip` or at 0.0.0.0, and only a pass with
 /// feeds can serve the join.
 fn get_selected_accesspass<L: LedgerClient>(
     ledger: &L,
@@ -1166,7 +1169,7 @@ impl Connect {
             None => None,
             Some(join) => {
                 let result =
-                    self.execute_feed_join(ledger, join, client_ip, ip_proof, spinner, out);
+                    self.execute_feed_join(ledger, join, &feeds, client_ip, ip_proof, spinner, out);
                 if result.is_ok() {
                     writeln!(out, "    Joined feed(s): {}", sub_feeds.join(", "))?;
                 }
@@ -1243,7 +1246,7 @@ impl Connect {
             .iter()
             .find(|(_, u)| u.client_ip == client_ip && u.user_type == UserType::Multicast)
             .map(|(pk, u)| (*pk, u.clone()));
-        // A new user records --access-pass, and SubscribeFeed takes the seats from that pass.
+        // A new user records --access-pass, and the join takes the seats from that pass.
         let accesspass = match (&mcast_user, self.access_pass) {
             (None, Some(selected)) => get_selected_accesspass(ledger, client_ip, selected)?,
             _ => accesspass.clone(),
@@ -1251,7 +1254,7 @@ impl Connect {
 
         let code_of = |feed_pk: &Pubkey| feed_code_or_pubkey(feed_pk, &feeds);
 
-        let (join_user, device, held_feed_pks) = match &mcast_user {
+        let (join_user, device, held_feed_pks, subscribed_group_pks) = match &mcast_user {
             Some((pk, user)) => {
                 let device = ledger
                     .get_device(user.device_pk.to_string())
@@ -1270,7 +1273,12 @@ impl Connect {
                         );
                     }
                 }
-                (FeedJoinUser::Existing(*pk), device, user.feed_pks.clone())
+                (
+                    FeedJoinUser::Existing(*pk),
+                    device,
+                    user.feed_pks.clone(),
+                    user.subscribers.clone(),
+                )
             }
             None => {
                 let mut devices = ledger.list_device()?;
@@ -1355,7 +1363,7 @@ impl Connect {
                         }
                     }
                 }
-                // SubscribeFeed takes a pass seat from `accesspass`, which the new user records.
+                // The join takes a pass seat from `accesspass`, which the new user records.
                 require_free_pass_seat(&accesspass)?;
                 let exclude_ips = exclude_ips(&users, &client_ip, &devices);
                 let (device_pk, device, tunnel_endpoint) = self
@@ -1431,6 +1439,7 @@ impl Connect {
                     },
                     device,
                     vec![],
+                    vec![],
                 )
             }
         };
@@ -1440,6 +1449,7 @@ impl Connect {
             &feeds,
             &device.exchange_pk,
             &held_feed_pks,
+            &subscribed_group_pks,
         );
 
         if !selection.held.is_empty() {
@@ -1535,6 +1545,7 @@ impl Connect {
                 user: join_user,
                 feed_pks: selection.join,
             },
+            &feeds,
             client_ip,
             ip_proof,
             spinner,
@@ -1677,9 +1688,8 @@ impl Connect {
             }
         };
 
-        // Refuse here what the program would refuse after the create: by then the bare user
-        // would already exist, holding a multicast slot and a device seat for nothing.
-        // Read the pass that SubscribeFeed takes the seats from.
+        // Refuse here what the program would refuse in the create or in the SubscribeFeed after
+        // it. Read the pass that the join takes the seats from.
         let accesspass = match (mcast_user, self.access_pass) {
             (Some((user_pk, user)), _) => {
                 ledger.resolve_user_accesspass(*user_pk, user, self.access_pass)?
@@ -1743,7 +1753,8 @@ impl Connect {
                 remaining.len() + new_feeds
             );
         }
-        // SubscribeFeed takes a pass seat for a user that holds none. A new user holds none.
+        // The join takes a pass seat for a user that holds none. CreateSubscribeUser takes it for
+        // a new user.
         if mcast_user.is_none_or(|(_, user)| !user.holds_pass_seat) {
             require_free_pass_seat(&accesspass)?;
         }
@@ -1751,47 +1762,68 @@ impl Connect {
         Ok(join)
     }
 
-    /// Execute a validated join: create the bare user when needed (CreateUser is idempotent, so a
-    /// retry is safe), poll it to Activated, and send the SubscribeFeed.
+    /// Execute a validated join. For a new user, CreateSubscribeUser carries the feeds and groups
+    /// that fit one transaction, and SubscribeFeed joins the rest after the user activates.
+    #[allow(clippy::too_many_arguments)]
     fn execute_feed_join<L: LedgerClient, W: Write>(
         &self,
         ledger: &L,
         join: FeedJoin,
+        feeds: &HashMap<Pubkey, Feed>,
         client_ip: Ipv4Addr,
         ip_proof: &IpProofFetcher<'_>,
         spinner: &ProgressBar,
         out: &mut W,
     ) -> eyre::Result<()> {
-        let user_pk = match join.user {
-            FeedJoinUser::Existing(pk) => pk,
+        let (user_pk, subscribe_feed_pks) = match join.user {
+            FeedJoinUser::Existing(pk) => (pk, join.feed_pks),
             FeedJoinUser::Create {
                 device_pk,
                 tunnel_endpoint,
             } => {
+                let mut mgroup_pks: Vec<Pubkey> = Vec::new();
+                for feed_pk in &join.feed_pks {
+                    let feed = feeds
+                        .get(feed_pk)
+                        .ok_or_else(|| eyre::eyre!("feed {feed_pk} not found"))?;
+                    for group_pk in &feed.groups {
+                        if !mgroup_pks.contains(group_pk) {
+                            mgroup_pks.push(*group_pk);
+                        }
+                    }
+                }
+
                 writeln!(out, "    Creating account for IP: {client_ip}")?;
                 spinner.inc(1);
-                let user_pk = ledger.create_user(CreateUserCommand {
-                    user_type: UserType::Multicast,
-                    device_pk,
-                    cyoa_type: UserCYOA::GREOverDIA,
-                    client_ip,
-                    tunnel_endpoint,
-                    tenant_pk: None,
-                    accesspass_pk: self.access_pass,
-                    ip_proof: ip_proof.get(out)?,
-                })?;
+                let (user_pk, remaining_feed_pks) =
+                    ledger.create_subscribe_user(CreateSubscribeUserCommand {
+                        user_type: UserType::Multicast,
+                        device_pk,
+                        cyoa_type: UserCYOA::GREOverDIA,
+                        client_ip,
+                        mgroup_pks,
+                        publisher: false,
+                        subscriber: true,
+                        tunnel_endpoint,
+                        owner: None,
+                        feed_pks: join.feed_pks,
+                        accesspass_pk: self.access_pass,
+                        ip_proof: ip_proof.get(out)?,
+                    })?;
                 spinner.set_message("Multicast user created");
-                user_pk
+                (user_pk, remaining_feed_pks)
             }
         };
 
         self.poll_for_user_activated(ledger, &user_pk, spinner)?;
-        spinner.set_message("Joining feed(s)...");
-        ledger.subscribe_feed(SubscribeFeedCommand {
-            user_pk,
-            feed_pks: join.feed_pks,
-            accesspass_pk: self.access_pass,
-        })?;
+        if !subscribe_feed_pks.is_empty() {
+            spinner.set_message("Joining feed(s)...");
+            ledger.subscribe_feed(SubscribeFeedCommand {
+                user_pk,
+                feed_pks: subscribe_feed_pks,
+                accesspass_pk: self.access_pass,
+            })?;
+        }
         Ok(())
     }
 
@@ -2238,11 +2270,12 @@ impl Connect {
                     tunnel_endpoint,
                     owner: None,
                     feed_pks: vec![],
+                    accesspass_pk: None,
                     ip_proof: ip_proof.get(out)?,
                 });
 
                 let user_pk = match res {
-                    Ok(user_pk) => {
+                    Ok((user_pk, _)) => {
                         spinner.set_message("Multicast user created");
                         user_pk
                     }
@@ -2377,11 +2410,12 @@ impl Connect {
                     tunnel_endpoint,
                     owner: None,
                     feed_pks: vec![],
+                    accesspass_pk: None,
                     ip_proof: ip_proof.get(out)?,
                 });
 
                 let user_pk = match res {
-                    Ok(pubkey) => {
+                    Ok((pubkey, _)) => {
                         spinner.set_message("User created");
                         pubkey
                     }
@@ -2796,6 +2830,7 @@ fn select_purchased_feeds(
     feeds: &HashMap<Pubkey, Feed>,
     device_exchange: &Pubkey,
     held_feed_pks: &[Pubkey],
+    subscribed_group_pks: &[Pubkey],
 ) -> FeedSelection {
     let mut selection = FeedSelection {
         join: Vec::new(),
@@ -2814,10 +2849,25 @@ fn select_purchased_feeds(
     // are not seats on this pass at all — the program's own MAX_USER_FEEDS check counts every held
     // feed, not just the ones this pass currently lists.
     let held_count = held_feed_pks.len();
+    let mut new_count = 0;
 
     for seat in ordered {
         if held_feed_pks.contains(&seat.feed_key) {
-            selection.held.push(seat.feed_key);
+            // A create that did not fit one transaction leaves a held feed without some of its
+            // groups. SubscribeFeed adds the missing groups and takes no second seat.
+            // SubscribeFeed refuses a feed that is not active or retiring.
+            let missing_groups = feeds.get(&seat.feed_key).is_some_and(|feed| {
+                matches!(feed.status, FeedStatus::Active | FeedStatus::Retiring)
+                    && feed
+                        .groups
+                        .iter()
+                        .any(|group| !subscribed_group_pks.contains(group))
+            });
+            if missing_groups {
+                selection.join.push(seat.feed_key);
+            } else {
+                selection.held.push(seat.feed_key);
+            }
             continue;
         }
         let Some(feed) = feeds.get(&seat.feed_key) else {
@@ -2832,10 +2882,11 @@ fn select_purchased_feeds(
             selection.full.push(seat.feed_key);
             continue;
         }
-        if held_count + selection.join.len() >= MAX_USER_FEEDS {
+        if held_count + new_count >= MAX_USER_FEEDS {
             selection.over_feed_limit.push(seat.feed_key);
             continue;
         }
+        new_count += 1;
         selection.join.push(seat.feed_key);
     }
 
@@ -2994,7 +3045,7 @@ mod tests {
         feeds.insert(shreds_pk, feed_in("shreds", exchange));
         let seats = [seat(shreds_pk, 2, 0), seat(kalshi_pk, 1, 0)];
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[]);
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[], &[]);
 
         assert_eq!(selection.join, vec![kalshi_pk, shreds_pk]);
         assert!(selection.full.is_empty());
@@ -3011,13 +3062,14 @@ mod tests {
         feeds.insert(shreds_pk, feed_in("shreds", exchange));
         let seats = [seat(shreds_pk, 2, 1), seat(kalshi_pk, 1, 1)];
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[]);
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[], &[]);
 
         assert_eq!(selection.join, vec![shreds_pk]);
         assert_eq!(selection.full, vec![kalshi_pk]);
     }
 
-    /// A feed already held is reported as held and never re-joined, so a re-run is a no-op.
+    /// A held feed with all its groups is reported as held and not joined again, so a re-run is a
+    /// no-op.
     #[test]
     fn test_select_purchased_feeds_reports_held_feeds_separately() {
         let exchange = Pubkey::new_unique();
@@ -3027,7 +3079,13 @@ mod tests {
         // The seat is full precisely because this machine holds it.
         let seats = [seat(shreds_pk, 1, 1)];
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[shreds_pk]);
+        let selection = select_purchased_feeds(
+            &seats,
+            &feeds,
+            &exchange,
+            &[shreds_pk],
+            &feeds[&shreds_pk].groups,
+        );
 
         assert!(selection.join.is_empty());
         assert_eq!(selection.held, vec![shreds_pk]);
@@ -3035,6 +3093,53 @@ mod tests {
             selection.full.is_empty(),
             "a feed this machine holds must not also be reported full"
         );
+    }
+
+    // The user holds shreds and only g0 of its groups g0 and g1, so shreds goes into the join.
+    #[test]
+    fn test_select_purchased_feeds_joins_a_held_feed_with_missing_groups() {
+        let exchange = Pubkey::new_unique();
+        let shreds_pk = Pubkey::new_unique();
+        let (g0, g1) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let mut feeds = HashMap::new();
+        feeds.insert(
+            shreds_pk,
+            Feed {
+                groups: vec![g0, g1],
+                status: FeedStatus::Active,
+                ..feed_in("shreds", exchange)
+            },
+        );
+        let seats = [seat(shreds_pk, 1, 1)];
+
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[shreds_pk], &[g0]);
+
+        assert_eq!(selection.join, vec![shreds_pk]);
+        assert!(selection.held.is_empty());
+        assert!(selection.full.is_empty());
+    }
+
+    // SubscribeFeed refuses a halted feed, so a halted shreds with a missing group stays held.
+    #[test]
+    fn test_select_purchased_feeds_keeps_a_halted_feed_with_missing_groups_held() {
+        let exchange = Pubkey::new_unique();
+        let shreds_pk = Pubkey::new_unique();
+        let (g0, g1) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let mut feeds = HashMap::new();
+        feeds.insert(
+            shreds_pk,
+            Feed {
+                groups: vec![g0, g1],
+                status: FeedStatus::Halted,
+                ..feed_in("shreds", exchange)
+            },
+        );
+        let seats = [seat(shreds_pk, 1, 1)];
+
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[shreds_pk], &[g0]);
+
+        assert!(selection.join.is_empty());
+        assert_eq!(selection.held, vec![shreds_pk]);
     }
 
     /// A feed serving another exchange lands in other_metro, never in join.
@@ -3048,7 +3153,7 @@ mod tests {
         feeds.insert(far_pk, feed_in("kalshi", away));
         let seats = [seat(near_pk, 1, 0), seat(far_pk, 1, 0)];
 
-        let selection = select_purchased_feeds(&seats, &feeds, &here, &[]);
+        let selection = select_purchased_feeds(&seats, &feeds, &here, &[], &[]);
 
         assert_eq!(selection.join, vec![near_pk]);
         assert_eq!(selection.other_metro, vec![far_pk]);
@@ -3061,7 +3166,7 @@ mod tests {
         let missing_pk = Pubkey::new_unique();
         let seats = [seat(missing_pk, 1, 0)];
 
-        let selection = select_purchased_feeds(&seats, &HashMap::new(), &exchange, &[]);
+        let selection = select_purchased_feeds(&seats, &HashMap::new(), &exchange, &[], &[]);
 
         assert!(selection.join.is_empty());
         assert_eq!(selection.unknown, vec![missing_pk]);
@@ -3081,7 +3186,7 @@ mod tests {
             seats.push(seat(feed_pk, 1, 0));
         }
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[]);
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[], &[]);
 
         assert_eq!(selection.join.len(), MAX_USER_FEEDS);
         assert_eq!(selection.over_feed_limit.len(), 2);
@@ -3103,7 +3208,7 @@ mod tests {
             seats.push(seat(feed_pk, 1, 0));
         }
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[]);
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[], &[]);
 
         assert_eq!(selection.join.len(), 3);
         assert!(selection.over_feed_limit.is_empty());
@@ -3138,7 +3243,18 @@ mod tests {
             seats.push(seat(feed_pk, 1, 0));
         }
 
-        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &held_feed_pks);
+        let subscribed_group_pks: Vec<Pubkey> = held_feed_pks
+            .iter()
+            .flat_map(|pk| feeds[pk].groups.clone())
+            .collect();
+
+        let selection = select_purchased_feeds(
+            &seats,
+            &feeds,
+            &exchange,
+            &held_feed_pks,
+            &subscribed_group_pks,
+        );
 
         assert_eq!(selection.held.len(), held_count);
         assert_eq!(selection.join.len(), MAX_USER_FEEDS - held_count);
@@ -3699,6 +3815,77 @@ mod tests {
                 });
         }
 
+        fn groups_of_feeds(&self, feed_pks: &[Pubkey]) -> Vec<Pubkey> {
+            let feeds = self.feeds.lock().unwrap();
+            let mut group_pks: Vec<Pubkey> = Vec::new();
+            for feed_pk in feed_pks {
+                for group in &feeds[feed_pk].groups {
+                    if !group_pks.contains(group) {
+                        group_pks.push(*group);
+                    }
+                }
+            }
+            group_pks
+        }
+
+        /// Expect a new feed user: one CreateSubscribeUser that carries every feed and the groups
+        /// those feeds list.
+        pub fn expect_create_feed_user(
+            &mut self,
+            pk: Pubkey,
+            user: &User,
+            feed_pks: Vec<Pubkey>,
+            accesspass_pk: Option<Pubkey>,
+        ) {
+            self.expect_create_feed_user_with_remaining(pk, user, feed_pks, vec![], accesspass_pk);
+        }
+
+        /// The create returns `remaining_feed_pks` as the feeds that did not fit the transaction.
+        pub fn expect_create_feed_user_with_remaining(
+            &mut self,
+            pk: Pubkey,
+            user: &User,
+            feed_pks: Vec<Pubkey>,
+            remaining_feed_pks: Vec<Pubkey>,
+            accesspass_pk: Option<Pubkey>,
+        ) {
+            let command = CreateSubscribeUserCommand {
+                user_type: user.user_type,
+                device_pk: user.device_pk,
+                cyoa_type: UserCYOA::GREOverDIA,
+                client_ip: user.client_ip,
+                mgroup_pks: self.groups_of_feeds(&feed_pks),
+                publisher: false,
+                subscriber: true,
+                tunnel_endpoint: user.tunnel_endpoint,
+                owner: None,
+                feed_pks: feed_pks.clone(),
+                accesspass_pk,
+                ip_proof: None,
+            };
+
+            let users = self.users.clone();
+            let provisioned = self.provisioned_services.clone();
+            let mut user = user.clone();
+            user.feed_pks = feed_pks
+                .into_iter()
+                .filter(|pk| !remaining_feed_pks.contains(pk))
+                .collect();
+            user.subscribers = self.groups_of_feeds(&user.feed_pks);
+            self.ledger
+                .expect_create_subscribe_user()
+                .times(1)
+                .with(predicate::eq(command))
+                .returning_st(move |_| {
+                    users.lock().unwrap().insert(pk, user.clone());
+                    provisioned
+                        .lock()
+                        .unwrap()
+                        .insert(user.user_type.to_string());
+                    Ok((pk, remaining_feed_pks.clone()))
+                });
+        }
+
         pub fn expect_create_subscribe_user(
             &mut self,
             pk: Pubkey,
@@ -3734,6 +3921,7 @@ mod tests {
                 tunnel_endpoint: user.tunnel_endpoint,
                 owner: None,
                 feed_pks: vec![],
+                accesspass_pk: None,
                 ip_proof,
             };
 
@@ -3755,7 +3943,7 @@ mod tests {
                     let ut = user.user_type.to_string();
                     users.lock().unwrap().insert(pk, user.clone());
                     provisioned.lock().unwrap().insert(ut);
-                    Ok(pk)
+                    Ok((pk, vec![]))
                 });
         }
 
@@ -6080,10 +6268,10 @@ mod tests {
         });
     }
 
-    /// `--subscribe-feed` on a fresh IP creates a bare Multicast user (no group, no tenant), then
-    /// joins the feed with one SubscribeFeed covering it.
+    /// `--subscribe-feed` on a fresh IP creates a Multicast user with the feed and its groups in
+    /// one CreateSubscribeUser.
     #[test]
-    fn test_connect_command_subscribe_feed_creates_bare_user() {
+    fn test_connect_command_subscribe_feed_creates_user_with_feed() {
         block_on(async {
             let mut fixture = TestFixture::new();
             let (device_pk, device) = fixture.add_device(DeviceType::Hybrid, 100, true);
@@ -6093,8 +6281,7 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, None);
-            fixture.expect_subscribe_feed(user_pk, vec![feed_pk]);
+            fixture.expect_create_feed_user(user_pk, &user, vec![feed_pk], None);
 
             let command = Connect {
                 dz_mode: Some(DzMode::Multicast {
@@ -6116,6 +6303,37 @@ mod tests {
             assert!(result.is_ok(), "{:?}\n{output}", result.err());
             let lines: Vec<&str> = output.lines().collect();
             assert_eq!(lines[5], "    Joined feed(s): shreds", "{output}");
+        });
+    }
+
+    // The create returns kalshi as a feed that did not fit, so kalshi joins through SubscribeFeed.
+    #[test]
+    fn test_connect_command_subscribe_feed_sends_the_feeds_that_do_not_fit_with_subscribe_feed() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (device_pk, device) = fixture.add_device(DeviceType::Hybrid, 100, true);
+            let (g0, g1, g2) = (
+                Pubkey::new_unique(),
+                Pubkey::new_unique(),
+                Pubkey::new_unique(),
+            );
+            let shreds_pk = fixture.add_feed("shreds", device.exchange_pk, vec![g0, g1]);
+            let kalshi_pk = fixture.add_feed("kalshi", device.exchange_pk, vec![g2]);
+            fixture.seat_feeds(&[shreds_pk, kalshi_pk]);
+
+            let user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
+            let user_pk = Pubkey::new_unique();
+            fixture.expect_create_feed_user_with_remaining(
+                user_pk,
+                &user,
+                vec![shreds_pk, kalshi_pk],
+                vec![kalshi_pk],
+                None,
+            );
+            fixture.expect_subscribe_feed(user_pk, vec![kalshi_pk]);
+
+            let (result, output) = run(&fixture, feed_flags(&["shreds", "kalshi"], &[])).await;
+            assert!(result.is_ok(), "{:?}\n{output}", result.err());
         });
     }
 
@@ -6283,8 +6501,7 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, far_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, None);
-            fixture.expect_subscribe_feed(user_pk, vec![feed_pk]);
+            fixture.expect_create_feed_user(user_pk, &user, vec![feed_pk], None);
 
             let command = Connect {
                 dz_mode: Some(DzMode::Multicast {
@@ -6360,9 +6577,8 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, None);
             // Code order: kalshi before shreds.
-            fixture.expect_subscribe_feed(user_pk, vec![kalshi_pk, shreds_pk]);
+            fixture.expect_create_feed_user(user_pk, &user, vec![kalshi_pk, shreds_pk], None);
 
             let (result, output) = run(&fixture, bare_multicast()).await;
             assert!(result.is_ok(), "{:?}\n{output}", result.err());
@@ -6389,8 +6605,7 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, None);
-            fixture.expect_subscribe_feed(user_pk, vec![shreds_pk]);
+            fixture.expect_create_feed_user(user_pk, &user, vec![shreds_pk], None);
 
             let (result, output) = run(&fixture, bare_multicast()).await;
             assert!(result.is_ok(), "{:?}\n{output}", result.err());
@@ -6617,8 +6832,7 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, None);
-            fixture.expect_subscribe_feed(user_pk, vec![shreds_pk]);
+            fixture.expect_create_feed_user(user_pk, &user, vec![shreds_pk], None);
 
             let (result, output) = run(&fixture, feed_flags(&["shreds"], &[])).await;
             assert!(result.is_ok(), "{:?}\n{output}", result.err());
@@ -6732,18 +6946,7 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_accesspass(
-                user_pk,
-                &user,
-                None,
-                Some(selected_pk),
-                None,
-            );
-            fixture.expect_subscribe_feed_with_accesspass(
-                user_pk,
-                vec![shreds_pk],
-                Some(selected_pk),
-            );
+            fixture.expect_create_feed_user(user_pk, &user, vec![shreds_pk], Some(selected_pk));
 
             let command = Connect {
                 access_pass: Some(selected_pk),
@@ -6831,18 +7034,7 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_accesspass(
-                user_pk,
-                &user,
-                None,
-                Some(selected_pk),
-                None,
-            );
-            fixture.expect_subscribe_feed_with_accesspass(
-                user_pk,
-                vec![kalshi_pk],
-                Some(selected_pk),
-            );
+            fixture.expect_create_feed_user(user_pk, &user, vec![kalshi_pk], Some(selected_pk));
 
             let command = Connect {
                 access_pass: Some(selected_pk),
@@ -6905,6 +7097,7 @@ mod tests {
 
             let mut user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
             user.feed_pks = vec![shreds_pk];
+            user.subscribers = fixture.groups_of_feeds(&user.feed_pks);
             fixture.add_user(&user);
             // The tunnel was already provisioned on a previous run, so the re-run's
             // user_activated poll finds it immediately rather than timing out.
@@ -7020,8 +7213,7 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, near_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, None);
-            fixture.expect_subscribe_feed(user_pk, vec![kalshi_pk]);
+            fixture.expect_create_feed_user(user_pk, &user, vec![kalshi_pk], None);
 
             let (result, output) = run(&fixture, bare_multicast()).await;
             assert!(result.is_ok(), "{:?}\n{output}", result.err());
@@ -7055,8 +7247,7 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, far_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, None);
-            fixture.expect_subscribe_feed(user_pk, vec![kalshi_pk]);
+            fixture.expect_create_feed_user(user_pk, &user, vec![kalshi_pk], None);
 
             let (result, output) = run(&fixture, bare_multicast()).await;
             assert!(result.is_ok(), "{:?}\n{output}", result.err());
@@ -7089,8 +7280,7 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, far_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, None);
-            fixture.expect_subscribe_feed(user_pk, vec![kalshi_pk]);
+            fixture.expect_create_feed_user(user_pk, &user, vec![kalshi_pk], None);
 
             let (result, output) = run(&fixture, bare_multicast()).await;
             assert!(result.is_ok(), "{:?}\n{output}", result.err());
@@ -7133,8 +7323,7 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, far_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, None);
-            fixture.expect_subscribe_feed(user_pk, vec![kalshi_pk]);
+            fixture.expect_create_feed_user(user_pk, &user, vec![kalshi_pk], None);
 
             let (result, output) = run(&fixture, bare_multicast()).await;
             assert!(result.is_ok(), "{:?}\n{output}", result.err());
@@ -7162,8 +7351,7 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, far_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, None);
-            fixture.expect_subscribe_feed(user_pk, vec![kalshi_pk]);
+            fixture.expect_create_feed_user(user_pk, &user, vec![kalshi_pk], None);
 
             let (result, output) = run(&fixture, bare_multicast()).await;
             assert!(result.is_ok(), "{:?}\n{output}", result.err());
@@ -7771,8 +7959,7 @@ mod tests {
 
             let mcast_user = fixture.create_user(UserType::Multicast, device1_pk, "1.2.3.4");
             let mcast_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(mcast_pk, &mcast_user, None);
-            fixture.expect_subscribe_feed(mcast_pk, vec![feed_pk]);
+            fixture.expect_create_feed_user(mcast_pk, &mcast_user, vec![feed_pk], None);
 
             let (result, output) = run(&fixture, bare_connect()).await;
             assert!(result.is_ok(), "{:?}", result.err());
@@ -7924,6 +8111,7 @@ mod tests {
 
             let mut user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
             user.feed_pks = vec![shreds_pk];
+            user.subscribers = fixture.groups_of_feeds(&user.feed_pks);
             fixture.add_user(&user);
             fixture
                 .provisioned_services

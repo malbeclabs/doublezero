@@ -29,20 +29,20 @@ pub struct CreateSubscribeUserCliCommand {
     #[arg(short, long, default_value_t = false)]
     pub allocate_addr: bool,
     /// Multicast group publisher Pubkey or code
-    #[arg(long)]
+    #[arg(long, conflicts_with = "subscriber")]
     pub publisher: Option<String>,
-    /// Multicast group subscriber Pubkey or code
+    /// Multicast group subscriber Pubkey or code. Repeat the flag to send several groups.
     #[arg(long)]
-    pub subscriber: Option<String>,
+    pub subscriber: Vec<String>,
     /// Wait for the user to be activated
     #[arg(short, long, default_value_t = false)]
     pub wait: bool,
     /// Custom owner pubkey (foundation allowlist only)
     #[arg(long)]
     pub owner: Option<String>,
-    /// Feed pubkey or code for an EdgeSeat feed pass.
+    /// Feed pubkey or code for an EdgeSeat feed pass. Repeat the flag to send several feeds.
     #[arg(long)]
-    pub feed: Option<String>,
+    pub feed: Vec<String>,
 }
 
 impl CreateSubscribeUserCliCommand {
@@ -82,20 +82,21 @@ impl CreateSubscribeUserCliCommand {
             },
         };
 
-        let subscriber_pk = match self.subscriber {
-            None => None,
-            Some(subscriber) => match parse_pubkey(&subscriber) {
-                Some(pk) => Some(pk),
+        let mut subscriber_pks = Vec::with_capacity(self.subscriber.len());
+        for subscriber in &self.subscriber {
+            let subscriber_pk = match parse_pubkey(subscriber) {
+                Some(pk) => pk,
                 None => {
                     let (pubkey, _) = client
                         .get_multicastgroup(GetMulticastGroupCommand {
                             pubkey_or_code: subscriber.to_string(),
                         })
                         .map_err(|_| eyre::eyre!("MulticastGroup not found ({})", subscriber))?;
-                    Some(pubkey)
+                    pubkey
                 }
-            },
-        };
+            };
+            subscriber_pks.push(subscriber_pk);
+        }
 
         let owner_pk = self
             .owner
@@ -103,10 +104,10 @@ impl CreateSubscribeUserCliCommand {
             .map(|s| parse_pubkey(s).ok_or_else(|| eyre::eyre!("Invalid owner pubkey: {}", s)))
             .transpose()?;
 
-        let feed_pk = match self.feed {
-            None => None,
-            Some(feed) => match parse_pubkey(&feed) {
-                Some(pk) => Some(pk),
+        let mut feed_pks = Vec::with_capacity(self.feed.len());
+        for feed in &self.feed {
+            let feed_pk = match parse_pubkey(feed) {
+                Some(pk) => pk,
                 None => {
                     let (pubkey, _) = client
                         .get_feed(GetFeedCommand {
@@ -114,30 +115,52 @@ impl CreateSubscribeUserCliCommand {
                             exchange: None,
                         })
                         .map_err(|e| eyre::eyre!("Feed lookup failed ({feed}): {e}"))?;
-                    Some(pubkey)
+                    pubkey
                 }
-            },
-        };
+            };
+            feed_pks.push(feed_pk);
+        }
 
-        let (signature, pubkey) = client.create_subscribe_user(CreateSubscribeUserCommand {
+        let created = client.create_subscribe_user(CreateSubscribeUserCommand {
             user_type: UserType::Multicast,
             device_pk,
             cyoa_type: UserCYOA::GREOverDIA,
             client_ip: self.client_ip,
             publisher: publisher_pk.is_some(),
-            subscriber: subscriber_pk.is_some(),
-            mgroup_pks: vec![publisher_pk
-                .or(subscriber_pk)
-                .ok_or(eyre::eyre!("Subscriber is required if publisher is not"))?],
+            subscriber: !subscriber_pks.is_empty(),
+            mgroup_pks: match publisher_pk {
+                Some(publisher_pk) => vec![publisher_pk],
+                None if !subscriber_pks.is_empty() => subscriber_pks,
+                None => eyre::bail!("Subscriber is required if publisher is not"),
+            },
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: owner_pk,
-            feed_pks: feed_pk.into_iter().collect(),
+            feed_pks,
+            accesspass_pk: None,
             ip_proof: None,
         })?;
-        writeln!(out, "Signature: {signature}",)?;
+        writeln!(out, "Signature: {}", created.signature)?;
+        if !created.remaining_feed_pks.is_empty() {
+            let feeds: Vec<String> = created
+                .remaining_feed_pks
+                .iter()
+                .map(|pk| pk.to_string())
+                .collect();
+            writeln!(
+                out,
+                "Feeds to join after the user activates: {}",
+                feeds.join(", ")
+            )?;
+            writeln!(
+                out,
+                "Run 'doublezero connect multicast --subscribe-feed' on the client to join them."
+            )?;
+        }
 
         if self.wait {
-            let (_, user) = client.get_user(GetUserCommand { pubkey })?;
+            let (_, user) = client.get_user(GetUserCommand {
+                pubkey: created.user_pk,
+            })?;
             writeln!(out, "Status: {0}", user.status)?;
         }
 
@@ -164,9 +187,10 @@ mod tests {
     };
     use doublezero_sdk::{
         commands::{
-            device::get::GetDeviceCommand, feed::get::GetFeedCommand,
+            device::get::GetDeviceCommand,
+            feed::get::GetFeedCommand,
             multicastgroup::get::GetMulticastGroupCommand,
-            user::create_subscribe::CreateSubscribeUserCommand,
+            user::create_subscribe::{CreateSubscribeUserCommand, CreatedSubscribeUser},
         },
         AccountType, Device, DeviceStatus, DeviceType, Feed, MulticastGroup, MulticastGroupStatus,
         UserCYOA, UserType,
@@ -270,10 +294,17 @@ mod tests {
                 tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
                 owner: None,
                 feed_pks: vec![],
+                accesspass_pk: None,
                 ip_proof: None,
             }))
             .times(1)
-            .returning(move |_| Ok((signature, pda_pubkey)));
+            .returning(move |_| {
+                Ok(CreatedSubscribeUser {
+                    signature,
+                    user_pk: pda_pubkey,
+                    remaining_feed_pks: vec![],
+                })
+            });
 
         /*****************************************************************************************************/
         let mut output = Vec::new();
@@ -284,10 +315,10 @@ mod tests {
                 client_ip: [100, 0, 0, 1].into(),
                 allocate_addr: false,
                 publisher: None,
-                subscriber: Some(mgroup_pubkey.to_string()),
+                subscriber: vec![mgroup_pubkey.to_string()],
                 wait: false,
                 owner: None,
-                feed: None,
+                feed: vec![],
             }
             .execute(&ctx, &client, &mut output),
         );
@@ -298,10 +329,9 @@ mod tests {
         );
     }
 
-    // A pubkey `--feed` is passed straight through as the trailing Feed account for an
-    // EdgeSeat feed pass.
+    // Each pubkey `--feed` and `--subscriber` is passed straight through, in the order given.
     #[test]
-    fn test_cli_user_create_subscribe_with_feed_pubkey() {
+    fn test_cli_user_create_subscribe_with_feed_pubkeys() {
         let mut client = create_test_client();
 
         let (pda_pubkey, _bump_seed) = get_user_old_pda(&client.get_program_id(), 1);
@@ -386,6 +416,8 @@ mod tests {
         // A full-length pubkey (43-44 chars) so parse_pubkey takes the pubkey path
         // and passes it straight through, without a get_feed registry lookup.
         let feed_pubkey = Pubkey::from_str_const("7CTniUa88iJKUHTrCkB4TjAoG6TD7AMivhQeuqN2LPtX");
+        let second_feed_pubkey = Pubkey::new_from_array([7; 32]);
+        let second_mgroup_pubkey = Pubkey::new_from_array([8; 32]);
         client
             .expect_create_subscribe_user()
             .with(predicate::eq(CreateSubscribeUserCommand {
@@ -395,14 +427,21 @@ mod tests {
                 client_ip: [100, 0, 0, 1].into(),
                 publisher: false,
                 subscriber: true,
-                mgroup_pks: vec![mgroup_pubkey],
+                mgroup_pks: vec![mgroup_pubkey, second_mgroup_pubkey],
                 tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
                 owner: None,
-                feed_pks: vec![feed_pubkey],
+                feed_pks: vec![feed_pubkey, second_feed_pubkey],
+                accesspass_pk: None,
                 ip_proof: None,
             }))
             .times(1)
-            .returning(move |_| Ok((signature, pda_pubkey)));
+            .returning(move |_| {
+                Ok(CreatedSubscribeUser {
+                    signature,
+                    user_pk: pda_pubkey,
+                    remaining_feed_pks: vec![],
+                })
+            });
 
         let mut output = Vec::new();
         let ctx = cli_context_default_for_tests();
@@ -412,10 +451,10 @@ mod tests {
                 client_ip: [100, 0, 0, 1].into(),
                 allocate_addr: false,
                 publisher: None,
-                subscriber: Some(mgroup_pubkey.to_string()),
+                subscriber: vec![mgroup_pubkey.to_string(), second_mgroup_pubkey.to_string()],
                 wait: false,
                 owner: None,
-                feed: Some(feed_pubkey.to_string()),
+                feed: vec![feed_pubkey.to_string(), second_feed_pubkey.to_string()],
             }
             .execute(&ctx, &client, &mut output),
         );
@@ -542,10 +581,17 @@ mod tests {
                 tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
                 owner: None,
                 feed_pks: vec![resolved_feed_pubkey],
+                accesspass_pk: None,
                 ip_proof: None,
             }))
             .times(1)
-            .returning(move |_| Ok((signature, pda_pubkey)));
+            .returning(move |_| {
+                Ok(CreatedSubscribeUser {
+                    signature,
+                    user_pk: pda_pubkey,
+                    remaining_feed_pks: vec![],
+                })
+            });
 
         let mut output = Vec::new();
         let ctx = cli_context_default_for_tests();
@@ -555,14 +601,44 @@ mod tests {
                 client_ip: [100, 0, 0, 1].into(),
                 allocate_addr: false,
                 publisher: None,
-                subscriber: Some(mgroup_pubkey.to_string()),
+                subscriber: vec![mgroup_pubkey.to_string()],
                 wait: false,
                 owner: None,
-                feed: Some("shreds-nyc".to_string()),
+                feed: vec!["shreds-nyc".to_string()],
             }
             .execute(&ctx, &client, &mut output),
         );
         assert!(res.is_ok(), "{res:?}");
+    }
+
+    #[test]
+    fn test_cli_user_create_subscribe_refuses_publisher_with_subscriber() {
+        use clap::{error::ErrorKind, Parser};
+
+        #[derive(Parser, Debug)]
+        struct TestCli {
+            #[command(flatten)]
+            create: CreateSubscribeUserCliCommand,
+        }
+
+        let parse = |args: &[&str]| {
+            TestCli::try_parse_from(
+                ["test", "--device", "device1", "--client-ip", "100.0.0.1"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+            .map(|_| ())
+            .map_err(|e| e.kind())
+        };
+        assert_eq!(parse(&["--publisher", "mg1"]), Ok(()));
+        assert_eq!(
+            parse(&["--subscriber", "mg1", "--subscriber", "mg2"]),
+            Ok(())
+        );
+        assert_eq!(
+            parse(&["--publisher", "mg1", "--subscriber", "mg1"]),
+            Err(ErrorKind::ArgumentConflict)
+        );
     }
 
     // A get_feed failure (e.g. an ambiguous code spanning metros) is surfaced with the
@@ -665,10 +741,10 @@ mod tests {
                 client_ip: [100, 0, 0, 1].into(),
                 allocate_addr: false,
                 publisher: None,
-                subscriber: Some(mgroup_pubkey.to_string()),
+                subscriber: vec![mgroup_pubkey.to_string()],
                 wait: false,
                 owner: None,
-                feed: Some("shreds-nyc".to_string()),
+                feed: vec!["shreds-nyc".to_string()],
             }
             .execute(&ctx, &client, &mut output),
         );

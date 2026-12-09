@@ -40,9 +40,9 @@ pub struct CreateSubscribeUserCliCommand {
     /// Custom owner pubkey (foundation allowlist only)
     #[arg(long)]
     pub owner: Option<String>,
-    /// Feed pubkey or code for an EdgeSeat feed pass.
+    /// Feed pubkey or code for an EdgeSeat feed pass. Repeat the flag to send several feeds.
     #[arg(long)]
-    pub feed: Option<String>,
+    pub feed: Vec<String>,
 }
 
 impl CreateSubscribeUserCliCommand {
@@ -103,10 +103,10 @@ impl CreateSubscribeUserCliCommand {
             .map(|s| parse_pubkey(s).ok_or_else(|| eyre::eyre!("Invalid owner pubkey: {}", s)))
             .transpose()?;
 
-        let feed_pk = match self.feed {
-            None => None,
-            Some(feed) => match parse_pubkey(&feed) {
-                Some(pk) => Some(pk),
+        let mut feed_pks = Vec::with_capacity(self.feed.len());
+        for feed in &self.feed {
+            let feed_pk = match parse_pubkey(feed) {
+                Some(pk) => pk,
                 None => {
                     let (pubkey, _) = client
                         .get_feed(GetFeedCommand {
@@ -114,10 +114,11 @@ impl CreateSubscribeUserCliCommand {
                             exchange: None,
                         })
                         .map_err(|e| eyre::eyre!("Feed lookup failed ({feed}): {e}"))?;
-                    Some(pubkey)
+                    pubkey
                 }
-            },
-        };
+            };
+            feed_pks.push(feed_pk);
+        }
 
         let (signature, pubkey) = client.create_subscribe_user(CreateSubscribeUserCommand {
             user_type: UserType::Multicast,
@@ -131,7 +132,8 @@ impl CreateSubscribeUserCliCommand {
                 .ok_or(eyre::eyre!("Subscriber is required if publisher is not"))?],
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: owner_pk,
-            feed_pks: feed_pk.into_iter().collect(),
+            feed_pks,
+            accesspass_pk: None,
             ip_proof: None,
         })?;
         writeln!(out, "Signature: {signature}",)?;
@@ -270,6 +272,7 @@ mod tests {
                 tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
                 owner: None,
                 feed_pks: vec![],
+                accesspass_pk: None,
                 ip_proof: None,
             }))
             .times(1)
@@ -287,7 +290,7 @@ mod tests {
                 subscriber: Some(mgroup_pubkey.to_string()),
                 wait: false,
                 owner: None,
-                feed: None,
+                feed: vec![],
             }
             .execute(&ctx, &client, &mut output),
         );
@@ -298,10 +301,10 @@ mod tests {
         );
     }
 
-    // A pubkey `--feed` is passed straight through as the trailing Feed account for an
-    // EdgeSeat feed pass.
+    // Each pubkey `--feed` is passed straight through as a trailing Feed account for an
+    // EdgeSeat feed pass, in the order given.
     #[test]
-    fn test_cli_user_create_subscribe_with_feed_pubkey() {
+    fn test_cli_user_create_subscribe_with_feed_pubkeys() {
         let mut client = create_test_client();
 
         let (pda_pubkey, _bump_seed) = get_user_old_pda(&client.get_program_id(), 1);
@@ -386,6 +389,7 @@ mod tests {
         // A full-length pubkey (43-44 chars) so parse_pubkey takes the pubkey path
         // and passes it straight through, without a get_feed registry lookup.
         let feed_pubkey = Pubkey::from_str_const("7CTniUa88iJKUHTrCkB4TjAoG6TD7AMivhQeuqN2LPtX");
+        let second_feed_pubkey = Pubkey::new_from_array([7; 32]);
         client
             .expect_create_subscribe_user()
             .with(predicate::eq(CreateSubscribeUserCommand {
@@ -398,7 +402,8 @@ mod tests {
                 mgroup_pks: vec![mgroup_pubkey],
                 tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
                 owner: None,
-                feed_pks: vec![feed_pubkey],
+                feed_pks: vec![feed_pubkey, second_feed_pubkey],
+                accesspass_pk: None,
                 ip_proof: None,
             }))
             .times(1)
@@ -415,7 +420,7 @@ mod tests {
                 subscriber: Some(mgroup_pubkey.to_string()),
                 wait: false,
                 owner: None,
-                feed: Some(feed_pubkey.to_string()),
+                feed: vec![feed_pubkey.to_string(), second_feed_pubkey.to_string()],
             }
             .execute(&ctx, &client, &mut output),
         );
@@ -542,6 +547,7 @@ mod tests {
                 tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
                 owner: None,
                 feed_pks: vec![resolved_feed_pubkey],
+                accesspass_pk: None,
                 ip_proof: None,
             }))
             .times(1)
@@ -558,7 +564,7 @@ mod tests {
                 subscriber: Some(mgroup_pubkey.to_string()),
                 wait: false,
                 owner: None,
-                feed: Some("shreds-nyc".to_string()),
+                feed: vec!["shreds-nyc".to_string()],
             }
             .execute(&ctx, &client, &mut output),
         );
@@ -668,7 +674,7 @@ mod tests {
                 subscriber: Some(mgroup_pubkey.to_string()),
                 wait: false,
                 owner: None,
-                feed: Some("shreds-nyc".to_string()),
+                feed: vec!["shreds-nyc".to_string()],
             }
             .execute(&ctx, &client, &mut output),
         );

@@ -190,6 +190,13 @@ impl<C: CliCommand + Sync> doublezero_daemon_cli::LedgerClient for LedgerAdapter
         Ok(pubkey)
     }
 
+    fn create_subscribe_user_transaction_size(
+        &self,
+        cmd: doublezero_sdk::commands::user::create_subscribe::CreateSubscribeUserCommand,
+    ) -> eyre::Result<usize> {
+        self.client.create_subscribe_user_transaction_size(cmd)
+    }
+
     fn update_multicastgroup_roles(
         &self,
         cmd: doublezero_sdk::commands::multicastgroup::subscribe::UpdateMulticastGroupRolesCommand,

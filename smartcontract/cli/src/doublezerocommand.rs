@@ -284,6 +284,10 @@ pub trait CliCommand {
         &self,
         cmd: CreateSubscribeUserCommand,
     ) -> eyre::Result<(Signature, Pubkey)>;
+    fn create_subscribe_user_transaction_size(
+        &self,
+        cmd: CreateSubscribeUserCommand,
+    ) -> eyre::Result<usize>;
     fn get_user(&self, cmd: GetUserCommand) -> eyre::Result<(Pubkey, User)>;
     fn list_user(&self, cmd: ListUserCommand) -> eyre::Result<HashMap<Pubkey, User>>;
     fn update_user(&self, cmd: UpdateUserCommand) -> eyre::Result<Signature>;
@@ -736,6 +740,12 @@ impl CliCommand for CliCommandImpl<'_> {
         cmd: CreateSubscribeUserCommand,
     ) -> eyre::Result<(Signature, Pubkey)> {
         cmd.execute(self.client)
+    }
+    fn create_subscribe_user_transaction_size(
+        &self,
+        cmd: CreateSubscribeUserCommand,
+    ) -> eyre::Result<usize> {
+        cmd.transaction_size(self.client)
     }
     fn get_user(&self, cmd: GetUserCommand) -> eyre::Result<(Pubkey, User)> {
         cmd.execute(self.client)

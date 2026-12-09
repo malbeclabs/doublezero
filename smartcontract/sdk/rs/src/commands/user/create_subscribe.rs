@@ -9,7 +9,9 @@ use doublezero_serviceability::{
 };
 use doublezero_serviceability_instruction::{compute_budget_prelude, user::create_subscribe_user};
 use eyre::Context;
-use solana_sdk::{message::Message, pubkey::Pubkey, signature::Signature};
+use solana_sdk::{
+    instruction::Instruction, message::Message, pubkey::Pubkey, signature::Signature,
+};
 use std::net::Ipv4Addr;
 
 use crate::{
@@ -22,7 +24,11 @@ use crate::{
 
 /// Solana's transaction wire-size limit (`solana_packet::PACKET_DATA_SIZE`, not
 /// re-exported by the SDK crates this one depends on).
-const PACKET_DATA_SIZE: usize = 1232;
+pub const PACKET_DATA_SIZE: usize = 1232;
+
+/// The bytes that one more group or feed adds to the transaction: its 32-byte key and its
+/// one-byte index in the instruction.
+pub const BYTES_PER_EXTRA_ACCOUNT: usize = 33;
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct CreateSubscribeUserCommand {
@@ -45,6 +51,9 @@ pub struct CreateSubscribeUserCommand {
     /// device's exchange and list at least one target multicast group. The user takes a seat
     /// on each feed.
     pub feed_pks: Vec<Pubkey>,
+    /// The AccessPass to attach. `None` attaches the one that `ResolveAccessPassCommand` finds
+    /// for the owner.
+    pub accesspass_pk: Option<Pubkey>,
     /// RFC-27 proof that the user's owner originated a request from `client_ip`, obtained from the
     /// DoubleZero IP verification service. Supplying it also pulls the Instructions sysvar into
     /// the account list and a native `Ed25519SigVerify` instruction into the transaction; leaving
@@ -56,29 +65,17 @@ pub struct CreateSubscribeUserCommand {
     pub ip_proof: Option<IpOwnershipProof>,
 }
 
+struct BuiltTransaction {
+    instructions: Vec<Instruction>,
+    user_pk: Pubkey,
+    size: usize,
+    group_count: usize,
+    dz_prefix_count: usize,
+}
+
 impl CreateSubscribeUserCommand {
     pub fn execute(&self, client: &dyn DoubleZeroClient) -> eyre::Result<(Signature, Pubkey)> {
-        // Deduplicate while preserving order: the processor rejects duplicate group
-        // accounts in a batch.
-        let mut mgroup_pks: Vec<Pubkey> = Vec::with_capacity(self.mgroup_pks.len());
-        for pk in &self.mgroup_pks {
-            if !mgroup_pks.contains(pk) {
-                mgroup_pks.push(*pk);
-            }
-        }
-        // `extra_group_count` is a u8 on the wire, so more extras cannot even be
-        // encoded; bail before the per-group validation round-trips. The real bound
-        // is the transaction size, checked below once the account list is known.
-        if mgroup_pks.len() > usize::from(u8::MAX) + 1 {
-            eyre::bail!(
-                "{} multicast groups can never fit one transaction; subscribe the rest via UpdateMulticastGroupRolesCommand",
-                mgroup_pks.len()
-            );
-        }
-        let (first_mgroup_pk, extra_mgroup_pks) = mgroup_pks
-            .split_first()
-            .ok_or_else(|| eyre::eyre!("At least one multicast group is required"))?;
-
+        let mgroup_pks = self.unique_mgroup_pks()?;
         for mgroup_pk in &mgroup_pks {
             let (_, mgroup) = GetMulticastGroupCommand {
                 pubkey_or_code: mgroup_pk.to_string(),
@@ -91,17 +88,89 @@ impl CreateSubscribeUserCommand {
             }
         }
 
+        let mut built = self.build(client, &mgroup_pks)?;
+        if built.size > PACKET_DATA_SIZE {
+            let over = built.size - PACKET_DATA_SIZE;
+            eyre::bail!(
+                "subscribing {} multicast groups at create builds a {}-byte transaction, \
+                 over the {PACKET_DATA_SIZE}-byte limit ({} dz_prefix account(s) \
+                 and {} feed(s) ride along); at most {} group(s) fit; subscribe the rest via \
+                 UpdateMulticastGroupRolesCommand after activation",
+                built.group_count,
+                built.size,
+                built.dz_prefix_count,
+                self.feed_pks.len(),
+                built
+                    .group_count
+                    .saturating_sub(over.div_ceil(BYTES_PER_EXTRA_ACCOUNT)),
+            );
+        }
+
+        let signature = match built.instructions.len() {
+            // No proof: the pre-RFC-27 single-instruction send, byte for byte.
+            1 => client.send_transaction(built.instructions.pop().expect("length checked"))?,
+            _ => client.send_instructions(built.instructions)?,
+        };
+
+        Ok((signature, built.user_pk))
+    }
+
+    /// The wire size in bytes of the transaction that `execute` sends, without the group checks
+    /// and without a send.
+    pub fn transaction_size(&self, client: &dyn DoubleZeroClient) -> eyre::Result<usize> {
+        let mgroup_pks = self.unique_mgroup_pks()?;
+        Ok(self.build(client, &mgroup_pks)?.size)
+    }
+
+    fn unique_mgroup_pks(&self) -> eyre::Result<Vec<Pubkey>> {
+        // Deduplicate while preserving order: the processor rejects duplicate group
+        // accounts in a batch.
+        let mut mgroup_pks: Vec<Pubkey> = Vec::with_capacity(self.mgroup_pks.len());
+        for pk in &self.mgroup_pks {
+            if !mgroup_pks.contains(pk) {
+                mgroup_pks.push(*pk);
+            }
+        }
+        if mgroup_pks.is_empty() {
+            eyre::bail!("At least one multicast group is required");
+        }
+        // `extra_group_count` is a u8 on the wire, so more extras cannot even be
+        // encoded. The real bound is the transaction size, which `build` measures.
+        if mgroup_pks.len() > usize::from(u8::MAX) + 1 {
+            eyre::bail!(
+                "{} multicast groups can never fit one transaction; subscribe the rest via UpdateMulticastGroupRolesCommand",
+                mgroup_pks.len()
+            );
+        }
+        Ok(mgroup_pks)
+    }
+
+    fn build(
+        &self,
+        client: &dyn DoubleZeroClient,
+        mgroup_pks: &[Pubkey],
+    ) -> eyre::Result<BuiltTransaction> {
+        let (first_mgroup_pk, extra_mgroup_pks) = mgroup_pks
+            .split_first()
+            .ok_or_else(|| eyre::eyre!("At least one multicast group is required"))?;
+
         // When a custom owner is set, look up the access pass for that owner
         let accesspass_payer = self.owner.unwrap_or_else(|| client.get_payer());
 
-        // ResolveAccessPassCommand prefers a shared dynamic (UNSPECIFIED) pass and falls
-        // back to the exact client-IP pass, matching the onchain create_user path.
-        let (accesspass_pk, _) = ResolveAccessPassCommand {
-            client_ip: self.client_ip,
-            user_payer: accesspass_payer,
-        }
-        .execute(client)?
-        .ok_or_else(|| eyre::eyre!("No Access Pass found for owner"))?;
+        let accesspass_pk = match self.accesspass_pk {
+            Some(accesspass_pk) => accesspass_pk,
+            // ResolveAccessPassCommand prefers a shared dynamic (UNSPECIFIED) pass and falls
+            // back to the exact client-IP pass, matching the onchain create_user path.
+            None => {
+                ResolveAccessPassCommand {
+                    client_ip: self.client_ip,
+                    user_payer: accesspass_payer,
+                }
+                .execute(client)?
+                .ok_or_else(|| eyre::eyre!("No Access Pass found for owner"))?
+                .0
+            }
+        };
 
         let program_id = client.get_program_id();
         let (pda_pubkey, _) = get_user_pda(&program_id, &self.client_ip, self.user_type);
@@ -150,9 +219,9 @@ impl CreateSubscribeUserCommand {
         );
 
         // Pair the creation with the Ed25519 instruction that proves its proof before measuring:
-        // RFC-27 adds that instruction and two account keys to the same transaction, so the group
-        // cap below has to be judged against what actually goes on the wire.
-        let mut instructions = match &self.ip_proof {
+        // RFC-27 adds that instruction and two account keys to the same transaction, so the size
+        // has to be judged against what actually goes on the wire.
+        let instructions = match &self.ip_proof {
             // `accesspass_payer` is the user's effective owner — the same key the program binds
             // the proof to.
             Some(proof) => instructions_with_ip_proof(
@@ -176,37 +245,26 @@ impl CreateSubscribeUserCommand {
         let mut all_instructions = vec![cu_limit, heap_frame];
         all_instructions.extend(instructions.iter().cloned());
         let message = Message::new(&all_instructions, Some(&client.get_payer()));
-        let tx_size = 1
+        let size = 1
             + 64 * usize::from(message.header.num_required_signatures)
             + message.serialize().len();
-        if tx_size > PACKET_DATA_SIZE {
-            // Every extra group past the fit costs its 32-byte key plus an index byte.
-            let over = tx_size - PACKET_DATA_SIZE;
-            eyre::bail!(
-                "subscribing {} multicast groups at create builds a {tx_size}-byte transaction, \
-                 over the {PACKET_DATA_SIZE}-byte limit ({dz_prefix_count} dz_prefix account(s) \
-                 and {} feed(s) ride along); at most {} group(s) fit; subscribe the rest via \
-                 UpdateMulticastGroupRolesCommand after activation",
-                mgroup_pks.len(),
-                self.feed_pks.len(),
-                mgroup_pks.len().saturating_sub(over.div_ceil(33)),
-            );
-        }
 
-        let signature = match instructions.len() {
-            // No proof: the pre-RFC-27 single-instruction send, byte for byte.
-            1 => client.send_transaction(instructions.pop().expect("length checked"))?,
-            _ => client.send_instructions(instructions)?,
-        };
-
-        Ok((signature, pda_pubkey))
+        Ok(BuiltTransaction {
+            instructions,
+            user_pk: pda_pubkey,
+            size,
+            group_count: mgroup_pks.len(),
+            dz_prefix_count,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        commands::user::create_subscribe::CreateSubscribeUserCommand,
+        commands::user::create_subscribe::{
+            CreateSubscribeUserCommand, BYTES_PER_EXTRA_ACCOUNT, PACKET_DATA_SIZE,
+        },
         tests::utils::{create_test_client, create_test_client_with_ip_verifier},
         DoubleZeroClient,
     };
@@ -336,6 +394,7 @@ mod tests {
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: None,
             feed_pks: vec![],
+            accesspass_pk: None,
             ip_proof: None,
         }
         .execute(&client);
@@ -444,6 +503,7 @@ mod tests {
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: None,
             feed_pks: vec![Pubkey::new_unique()],
+            accesspass_pk: None,
             ip_proof: None,
         }
         .execute(&client)
@@ -487,6 +547,7 @@ mod tests {
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: None,
             feed_pks: vec![Pubkey::new_unique()],
+            accesspass_pk: None,
             ip_proof: None,
         }
         .execute(&client);
@@ -540,10 +601,103 @@ mod tests {
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: None,
             feed_pks: vec![Pubkey::new_unique()],
+            accesspass_pk: None,
             ip_proof: None,
         }
         .execute(&client);
         assert!(res.is_ok(), "{res:?}");
+    }
+
+    #[test]
+    fn test_commands_user_create_subscribe_sends_the_selected_access_pass() {
+        let mut client = create_test_client();
+        let device_pk = Pubkey::new_unique();
+        let mgroup_pk = Pubkey::new_unique();
+        let client_ip = Ipv4Addr::new(192, 168, 1, 10);
+        let selected_pk = Pubkey::new_unique();
+        let mgroup = MulticastGroup {
+            status: MulticastGroupStatus::Activated,
+            ..Default::default()
+        };
+        client
+            .expect_get()
+            .with(predicate::eq(mgroup_pk))
+            .returning(move |_| Ok(AccountData::MulticastGroup(mgroup.clone())));
+        let device = Device {
+            account_type: AccountType::Device,
+            dz_prefixes: "10.0.0.0/24".parse().unwrap(),
+            ..Default::default()
+        };
+        client
+            .expect_get()
+            .with(predicate::eq(device_pk))
+            .returning(move |_| Ok(AccountData::Device(device.clone())));
+        client
+            .expect_send_transaction()
+            .times(1)
+            .returning(move |ix| {
+                assert_eq!(ix.accounts[3].pubkey, selected_pk);
+                Ok(Signature::new_unique())
+            });
+
+        let res = CreateSubscribeUserCommand {
+            user_type: UserType::Multicast,
+            device_pk,
+            cyoa_type: UserCYOA::GREOverDIA,
+            client_ip,
+            mgroup_pks: vec![mgroup_pk],
+            publisher: false,
+            subscriber: true,
+            tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
+            owner: None,
+            feed_pks: vec![Pubkey::new_unique()],
+            accesspass_pk: Some(selected_pk),
+            ip_proof: None,
+        }
+        .execute(&client);
+        assert!(res.is_ok(), "{res:?}");
+    }
+
+    #[test]
+    fn test_commands_user_create_subscribe_size_grows_by_one_account_per_group() {
+        let mut client = create_test_client();
+        let device_pk = Pubkey::new_unique();
+        let client_ip = Ipv4Addr::new(192, 168, 1, 10);
+        let mgroup_pks: Vec<Pubkey> = (0..15).map(|_| Pubkey::new_unique()).collect();
+        let payer = client.get_payer();
+        expect_create_lookups(
+            &mut client,
+            payer,
+            &mgroup_pks,
+            device_pk,
+            client_ip,
+            FIVE_PREFIXES,
+        );
+        let command = |mgroup_pks: Vec<Pubkey>| CreateSubscribeUserCommand {
+            user_type: UserType::Multicast,
+            device_pk,
+            cyoa_type: UserCYOA::GREOverDIA,
+            client_ip,
+            mgroup_pks,
+            publisher: false,
+            subscriber: true,
+            tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
+            owner: None,
+            feed_pks: vec![Pubkey::new_unique()],
+            accesspass_pk: None,
+            ip_proof: None,
+        };
+
+        let fits = command(mgroup_pks[..14].to_vec())
+            .transaction_size(&client)
+            .unwrap();
+        let over = command(mgroup_pks.clone())
+            .transaction_size(&client)
+            .unwrap();
+
+        assert!(fits <= PACKET_DATA_SIZE, "{fits} bytes");
+        assert_eq!(over, fits + BYTES_PER_EXTRA_ACCOUNT);
+        assert!(over > PACKET_DATA_SIZE, "{over} bytes");
     }
 
     /// The RFC-27 path on the `--owner` override: the access pass, and therefore the proof, belong
@@ -656,6 +810,7 @@ mod tests {
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner,
             feed_pks: vec![],
+            accesspass_pk: None,
             ip_proof,
         }
     }

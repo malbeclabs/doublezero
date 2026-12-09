@@ -114,6 +114,12 @@ pub trait LedgerClient: Send + Sync {
     /// the new user's pubkey.
     fn create_subscribe_user(&self, cmd: CreateSubscribeUserCommand) -> eyre::Result<Pubkey>;
 
+    /// The wire size in bytes of the transaction that `create_subscribe_user` sends for `cmd`.
+    fn create_subscribe_user_transaction_size(
+        &self,
+        cmd: CreateSubscribeUserCommand,
+    ) -> eyre::Result<usize>;
+
     /// Add or update a user's publisher/subscriber roles on a multicast group.
     fn update_multicastgroup_roles(
         &self,

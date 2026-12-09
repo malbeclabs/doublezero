@@ -16,6 +16,7 @@ use crate::{
         device::Device,
         feed::Feed,
         globalstate::GlobalState,
+        permission::permission_flags,
         user::{User, UserType},
     },
 };
@@ -146,19 +147,14 @@ pub fn load_context<'a, 'b>(
 }
 
 impl FeedSubscriptionContext<'_, '_> {
-    /// The pass's own `user_payer`, a foundation member, or a holder of `required_flag`.
+    /// The pass's own `user_payer`, or a holder of `FOUNDATION` or `required_flag`.
     pub fn authorize_payer(
         &self,
         program_id: &Pubkey,
         required_flag: u128,
         denied: DoubleZeroError,
     ) -> ProgramResult {
-        if self.accesspass.user_payer == *self.payer_account.key
-            || self
-                .globalstate
-                .foundation_allowlist
-                .contains(self.payer_account.key)
-        {
+        if self.accesspass.user_payer == *self.payer_account.key {
             return Ok(());
         }
         if authorize(
@@ -166,7 +162,7 @@ impl FeedSubscriptionContext<'_, '_> {
             &mut self.permission_account.into_iter(),
             self.payer_account.key,
             &self.globalstate,
-            required_flag,
+            required_flag | permission_flags::FOUNDATION,
         )
         .is_err()
         {

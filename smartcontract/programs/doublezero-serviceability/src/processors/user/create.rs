@@ -1,4 +1,5 @@
 use crate::{
+    authorize::split_trailing_payer_permission,
     error::DoubleZeroError,
     ip_proof::split_trailing_instructions_sysvar,
     seeds::{SEED_PREFIX, SEED_USER},
@@ -71,6 +72,9 @@ pub fn process_create_user(
     // Peel the optional trailing Instructions sysvar first, so the length arithmetic that detects
     // the optional tenant below counts only the accounts it has always counted.
     let (accounts, instructions_sysvar_account) = split_trailing_instructions_sysvar(accounts);
+    // Peel the payer's optional Permission PDA next, for the same reason. It is recognized by
+    // address, so a client that sends none keeps the layout it has always sent.
+    let (accounts, permission_account) = split_trailing_payer_permission(program_id, accounts);
 
     let accounts_iter = &mut accounts.iter();
 
@@ -83,8 +87,9 @@ pub fn process_create_user(
     // Account layout:
     //   [user, device, accesspass, globalstate,
     //    user_tunnel_block, multicast_publisher_block, device_tunnel_ids, dz_prefix_0..N,
-    //    optional_tenant, payer, system, optional_instructions_sysvar]
-    // The sysvar has already been split off above, so `accounts` here ends at `system`.
+    //    optional_tenant, payer, system, optional_permission, optional_instructions_sysvar]
+    // The sysvar and the Permission account have already been split off above, so `accounts`
+    // here ends at `system`.
     let (
         user_tunnel_block_ext,
         multicast_publisher_block_ext,
@@ -116,9 +121,9 @@ pub fn process_create_user(
         globalstate_account,
         tenant_account,
         payer_account,
-        // CreateUser never overrides the owner (owner_override is None below), so the
-        // owner-override authorization that consumes this is never reached.
-        permission_account: None,
+        // CreateUser never overrides the owner, but the device status and seat cap bypasses
+        // read the payer's FOUNDATION and QA grants from this account.
+        permission_account,
         instructions_sysvar_account,
     };
 

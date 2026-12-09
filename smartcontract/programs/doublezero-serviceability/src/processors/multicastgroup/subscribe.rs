@@ -299,15 +299,12 @@ pub fn process_update_multicastgroup_roles(
     );
 
     // The access pass must belong to the payer. If the payer differs, the payer
-    // must be a foundation member, or — for removal-only cleanup (no roles being
-    // granted) — hold USER_ADMIN. The USER_ADMIN path lets an operator strip a
-    // user's multicast roles as a prerequisite to deleting/request-banning that
-    // user.
-    if accesspass.user_payer != *payer_account.key
-        && !globalstate.foundation_allowlist.contains(payer_account.key)
-    {
-        // A caller who is neither the pass's user_payer nor a foundation member may still act on
-        // another owner's pass with the right permission, and the two operations require different
+    // must hold FOUNDATION, or the flag of the operation below. The USER_ADMIN path
+    // lets an operator strip a user's multicast roles as a prerequisite to
+    // deleting/request-banning that user.
+    if accesspass.user_payer != *payer_account.key {
+        // A caller who is not the pass's user_payer may still act on another owner's pass with
+        // FOUNDATION or with the right permission, and the two operations require different
         // grants:
         //   - Removal-only cleanup (stripping roles as a prerequisite to delete/request-ban) is a
         //     USER_ADMIN operation, as the Delete<Kind>User instructions / RequestBanUserCommand
@@ -329,7 +326,7 @@ pub fn process_update_multicastgroup_roles(
             &mut permission_account.into_iter(),
             payer_account.key,
             &globalstate,
-            required_flag,
+            required_flag | permission_flags::FOUNDATION,
         )
         .is_ok();
         if !authorized {

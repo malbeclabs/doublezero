@@ -17,11 +17,13 @@ use doublezero_serviceability::{
             set::SetAccessPassArgs,
             set_feeds::{FeedSeatConfig, SetAccessPassFeedsArgs},
         },
+        allowlist::foundation::add::AddFoundationAllowlistArgs,
         device::{
             create::DeviceCreateArgs, interface::create::DeviceInterfaceCreateArgs,
             update::DeviceUpdateArgs,
         },
         feed::create::{FeedCreateArgs, MAX_FEED_GROUPS},
+        globalstate::setfeatureflags::SetFeatureFlagsArgs,
         multicastgroup::{
             create::MulticastGroupCreateArgs,
             subscribe::UpdateMulticastGroupRolesArgs,
@@ -39,6 +41,7 @@ use doublezero_serviceability::{
     state::{
         accesspass::{AccessPass, AccessPassKind, AccessPassType, FeedSeat},
         device::DeviceType,
+        feature_flags::FeatureFlag,
         interface::{InterfaceCYOA, InterfaceDIA, LoopbackType, RoutingMode},
         multicastgroup::MulticastGroup,
         permission::permission_flags,
@@ -46,6 +49,7 @@ use doublezero_serviceability::{
     },
 };
 use doublezero_serviceability_instruction as dzi;
+use solana_program::program_error::ProgramError;
 use solana_program_test::*;
 use solana_sdk::{
     account::AccountSharedData,
@@ -2381,4 +2385,156 @@ async fn test_ibrl_user_with_an_older_membership_can_leave_the_group() {
     let pass = read_pass(&mut fixture).await;
     assert_eq!(pass.connection_count, 1);
     assert_eq!(pass.unicast_user_count, 1);
+}
+
+fn custom_code(err: DoubleZeroError) -> u32 {
+    let ProgramError::Custom(code) = ProgramError::from(err) else {
+        unreachable!("DoubleZeroError converts to ProgramError::Custom");
+    };
+    code
+}
+
+/// Sends `ix` alone, paid and signed by `signer`, so a failure carries instruction index 0.
+async fn send_as(
+    fixture: &mut Fixture,
+    signer: &Keypair,
+    ix: Instruction,
+) -> Result<(), BanksClientError> {
+    let mut tx = Transaction::new_with_payer(&[ix], Some(&signer.pubkey()));
+    tx.sign(
+        &[signer],
+        wait_for_new_blockhash(&mut fixture.banks_client).await,
+    );
+    fixture.banks_client.process_transaction(tx).await
+}
+
+/// In strict mode a foundation key that is on the allowlist but holds no Permission account may
+/// not join or leave a feed for another owner's pass. A key with only a FOUNDATION Permission
+/// account, and not on the allowlist, may do both.
+#[tokio::test]
+async fn test_feed_join_and_leave_for_another_owner_need_foundation_permission_in_strict_mode() {
+    let mut fixture = setup([100, 0, 0, 48]).await;
+    let (exchange, groups) = (fixture.exchange_pubkey, fixture.groups.clone());
+    let seed = create_feed(&mut fixture, "seed", exchange, vec![groups[0]]).await;
+    let target = create_feed(&mut fixture, "target", exchange, vec![groups[1]]).await;
+    set_accesspass_feeds(&mut fixture, vec![seat(seed, 1), seat(target, 1)]).await;
+    create_user_on(&mut fixture, seed, groups[0]).await;
+
+    let legacy_foundation = Keypair::new();
+    let foundation_holder = Keypair::new();
+    let payer = fixture.payer.insecure_clone();
+    for key in [&legacy_foundation, &foundation_holder] {
+        transfer(
+            &mut fixture.banks_client,
+            &payer,
+            &key.pubkey(),
+            10_000_000_000,
+        )
+        .await;
+    }
+    let globalstate = fixture.globalstate_pubkey;
+    let program_id = fixture.program_id;
+    let recent_blockhash = wait_for_new_blockhash(&mut fixture.banks_client).await;
+    execute_transaction(
+        &mut fixture.banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::AddFoundationAllowlist(AddFoundationAllowlistArgs {
+            pubkey: legacy_foundation.pubkey(),
+        }),
+        vec![AccountMeta::new(globalstate, false)],
+        &payer,
+    )
+    .await;
+    send_as(
+        &mut fixture,
+        &payer,
+        dzi::permission::create_permission(
+            &program_id,
+            &payer.pubkey(),
+            PermissionCreateArgs {
+                user_payer: foundation_holder.pubkey(),
+                permissions: permission_flags::FOUNDATION,
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    let recent_blockhash = wait_for_new_blockhash(&mut fixture.banks_client).await;
+    execute_transaction(
+        &mut fixture.banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::SetFeatureFlags(SetFeatureFlagsArgs {
+            feature_flags: FeatureFlag::RequirePermissionAccounts.to_mask(),
+        }),
+        vec![AccountMeta::new(globalstate, false)],
+        &payer,
+    )
+    .await;
+
+    let (pass, user, device) = (
+        fixture.accesspass_pubkey,
+        fixture.user_pubkey,
+        fixture.device_pubkey,
+    );
+    let join_as = |signer: &Pubkey| {
+        dzi::multicastgroup::subscribe_feed(
+            &program_id,
+            signer,
+            &pass,
+            &user,
+            &device,
+            &[target],
+            &[groups[1]],
+        )
+    };
+    let leave_as = |signer: &Pubkey| {
+        dzi::multicastgroup::unsubscribe_feed(
+            &program_id,
+            signer,
+            &pass,
+            &user,
+            &device,
+            &[target],
+            &[seed],
+            &[groups[1]],
+        )
+    };
+
+    let err = send_as(
+        &mut fixture,
+        &legacy_foundation,
+        join_as(&legacy_foundation.pubkey()),
+    )
+    .await
+    .unwrap_err();
+    assert_custom_error(&err, custom_code(DoubleZeroError::Unauthorized));
+    send_as(
+        &mut fixture,
+        &foundation_holder,
+        join_as(&foundation_holder.pubkey()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(read_user(&mut fixture).await.feed_pks, vec![seed, target]);
+
+    let err = send_as(
+        &mut fixture,
+        &legacy_foundation,
+        leave_as(&legacy_foundation.pubkey()),
+    )
+    .await
+    .unwrap_err();
+    assert_custom_error(&err, custom_code(DoubleZeroError::NotAllowed));
+    send_as(
+        &mut fixture,
+        &foundation_holder,
+        leave_as(&foundation_holder.pubkey()),
+    )
+    .await
+    .unwrap();
+    let user = read_user(&mut fixture).await;
+    assert_eq!(user.feed_pks, vec![seed]);
+    assert_eq!(user.subscribers, vec![groups[0]]);
 }

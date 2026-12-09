@@ -1,5 +1,5 @@
 use crate::{
-    authorize::authorize,
+    authorize::{authorize, USER_CREATE_DEVICE_STATUS_FLAGS},
     error::DoubleZeroError,
     ip_proof::validate_ip_ownership_proof,
     pda::{get_accesspass_pda, get_user_pda},
@@ -7,6 +7,7 @@ use crate::{
         accesspass::{AccessPass, AccessPassStatus, AccessPassType},
         accounttype::AccountType,
         device::{Device, DeviceStatus},
+        feature_flags::{is_feature_enabled, FeatureFlag},
         globalstate::GlobalState,
         permission::permission_flags,
         tenant::Tenant,
@@ -31,9 +32,9 @@ pub struct CreateUserCoreAccounts<'a, 'b> {
     pub globalstate_account: &'a AccountInfo<'b>,
     pub tenant_account: Option<&'a AccountInfo<'b>>,
     pub payer_account: &'a AccountInfo<'b>,
-    // Optional trailing Permission PDA for the payer. Present for CreateSubscribeUser, where a
-    // USER_ADMIN holder may set a custom owner; None for CreateUser, which never overrides the
-    // owner. Consumed by authorize() in the owner-override check.
+    // Optional trailing Permission PDA for the payer, which both processors peel by address.
+    // Every privilege below that the payer can hold (custom owner, RFC-27 waiver, device status
+    // and seat cap bypass) is checked through authorize() with it.
     pub permission_account: Option<&'a AccountInfo<'b>>,
     // Optional trailing Instructions sysvar, peeled by both processors via
     // `split_trailing_instructions_sysvar`. Needed to read the Ed25519 precompile instruction that
@@ -111,29 +112,29 @@ pub fn create_user_core(
 
     let globalstate = GlobalState::load(program_id, core.globalstate_account)?;
 
-    // Determine effective owner: the sentinel authority or a USER_ADMIN holder can set a custom
-    // owner. authorize() reads the optional trailing Permission account and also honors the legacy
-    // USER_ADMIN authority (foundation allowlist), so only the sentinel needs a separate check.
-    // This is what lets the oracle provision validator-owned subscribe-users (owner = validator)
-    // via its USER_ADMIN grant, without foundation membership.
-    // The sentinel authority, hoisted out of the match below because RFC-27 proof validation also
-    // needs it. Guarded against the unset default so an absent sentinel never matches.
-    let is_sentinel = globalstate.sentinel_authority_pk != Pubkey::default()
-        && globalstate.sentinel_authority_pk == *core.payer_account.key;
+    // Whether the payer holds one of `flags`, through its Permission account or, while strict
+    // mode is off, through the legacy GlobalState key that authorize() maps the flag to. Called
+    // only where the answer matters, because each call with a Permission account derives its PDA.
+    let payer_holds = |flags: u128| {
+        authorize(
+            program_id,
+            &mut core.permission_account.into_iter(),
+            core.payer_account.key,
+            &globalstate,
+            flags,
+        )
+        .is_ok()
+    };
 
+    // Determine effective owner: a SENTINEL or USER_ADMIN holder can set a custom owner. The
+    // legacy mapping keeps the sentinel authority and the foundation allowlist authorized. This is
+    // what lets the oracle provision validator-owned subscribe-users (owner = validator) via its
+    // USER_ADMIN grant, without foundation membership.
     let effective_owner = match owner_override {
         Some(pk) if pk != Pubkey::default() => {
-            let has_user_admin = authorize(
-                program_id,
-                &mut core.permission_account.into_iter(),
-                core.payer_account.key,
-                &globalstate,
-                permission_flags::USER_ADMIN,
-            )
-            .is_ok();
-            if !is_sentinel && !has_user_admin {
+            if !payer_holds(permission_flags::USER_ADMIN | permission_flags::SENTINEL) {
                 msg!(
-                    "Only the sentinel or a USER_ADMIN holder (foundation allowlist or Permission account) can set a custom owner, payer: {}",
+                    "Only a SENTINEL or USER_ADMIN holder can set a custom owner, payer: {}",
                     core.payer_account.key
                 );
                 return Err(DoubleZeroError::NotAllowed.into());
@@ -233,6 +234,14 @@ pub fn create_user_core(
     let accesspass_is_ip_bound = core.accesspass_account.key == &accesspass_pda
         && accesspass.client_ip != Ipv4Addr::UNSPECIFIED
         && !accesspass.allow_multiple_ip();
+    // The sentinel waives the proof requirement, so the waiver is read only when a proof is both
+    // required and missing.
+    let payer_is_sentinel = ip_proof.is_none()
+        && is_feature_enabled(
+            globalstate.feature_flags,
+            FeatureFlag::RequireIpOwnershipProof,
+        )
+        && payer_holds(permission_flags::SENTINEL);
     validate_ip_ownership_proof(
         core.instructions_sysvar_account,
         ip_proof,
@@ -241,7 +250,7 @@ pub fn create_user_core(
         &client_ip,
         user_type as u8,
         clock.epoch,
-        is_sentinel,
+        payer_is_sentinel,
         accesspass_is_ip_bound,
     )?;
 
@@ -330,20 +339,17 @@ pub fn create_user_core(
 
     let mut device = Device::try_from(core.device_account)?;
 
-    let is_qa = globalstate.qa_allowlist.contains(core.payer_account.key);
+    // A QA holder skips the device and seat caps below. Each check reads it last, so it is
+    // evaluated only for a request that hits a cap.
+    let is_qa = || payer_holds(permission_flags::QA);
 
-    // Only activated devices can have users, or if in foundation allowlist
-    if device.status != DeviceStatus::Activated
-        && !globalstate
-            .foundation_allowlist
-            .contains(core.payer_account.key)
-        && !is_qa
-    {
+    // Only activated devices can have users, unless the payer holds FOUNDATION or QA.
+    if device.status != DeviceStatus::Activated && !payer_holds(USER_CREATE_DEVICE_STATUS_FLAGS) {
         msg!("{:?}", device);
         return Err(DoubleZeroError::InvalidStatus.into());
     }
 
-    if device.users_count + device.reserved_seats >= device.max_users && !is_qa {
+    if device.users_count + device.reserved_seats >= device.max_users && !is_qa() {
         msg!("{:?}", device);
         return Err(DoubleZeroError::MaxUsersExceeded.into());
     }
@@ -354,7 +360,7 @@ pub fn create_user_core(
             if is_publisher {
                 if device.max_multicast_publishers > 0
                     && device.multicast_publishers_count >= device.max_multicast_publishers
-                    && !is_qa
+                    && !is_qa()
                 {
                     msg!(
                         "Max multicast publishers exceeded: count={}, max={}",
@@ -365,7 +371,7 @@ pub fn create_user_core(
                 }
             } else if device.max_multicast_subscribers > 0
                 && device.multicast_subscribers_count >= device.max_multicast_subscribers
-                && !is_qa
+                && !is_qa()
             {
                 msg!(
                     "Max multicast subscribers exceeded: count={}, max={}",
@@ -378,7 +384,7 @@ pub fn create_user_core(
         _ => {
             if device.max_unicast_users > 0
                 && device.unicast_users_count >= device.max_unicast_users
-                && !is_qa
+                && !is_qa()
             {
                 msg!(
                     "Max unicast users exceeded: count={}, max={}",

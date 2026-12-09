@@ -448,40 +448,16 @@ async fn try_create_user_at(
     feed: Pubkey,
     group: Pubkey,
 ) -> Result<(), BanksClientError> {
-    let (user_pubkey, _) = get_user_pda(&fixture.program_id, &ip, UserType::Multicast);
-    let recent_blockhash = wait_for_new_blockhash(&mut fixture.banks_client).await;
-    let accounts = vec![
-        AccountMeta::new(user_pubkey, false),
-        AccountMeta::new(fixture.device_pubkey, false),
-        AccountMeta::new(group, false),
-        AccountMeta::new(fixture.accesspass_pubkey, false),
-        AccountMeta::new(fixture.globalstate_pubkey, false),
-        AccountMeta::new(fixture.user_tunnel_block, false),
-        AccountMeta::new(fixture.multicast_publisher_block, false),
-        AccountMeta::new(fixture.tunnel_ids, false),
-        AccountMeta::new(fixture.dz_prefix_block, false),
-        AccountMeta::new_readonly(feed, false),
-    ];
-    let mut tx = create_transaction_with_extra_accounts(
-        fixture.program_id,
-        &DoubleZeroInstruction::CreateSubscribeUser(UserCreateSubscribeArgs {
-            user_type: UserType::Multicast,
-            cyoa_type: UserCYOA::GREOverDIA,
-            client_ip: ip,
-            publisher: false,
-            subscriber: true,
-            tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
-            dz_prefix_count: 1,
-            owner: Pubkey::default(),
-            ip_proof: None,
-            extra_group_count: 0,
-        }),
-        &accounts,
-        &fixture.payer,
-        &[],
-    );
-    tx.try_sign(&[&fixture.payer], recent_blockhash).unwrap();
-    fixture.banks_client.process_transaction(tx).await
+    try_create_subscribe_user_at(
+        fixture,
+        UserType::Multicast,
+        ip,
+        &[group],
+        &[feed],
+        false,
+        true,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1061,7 +1037,7 @@ async fn test_duplicate_feed_rejected() {
     let err = join(&mut fixture, &[feed, feed], &[groups[1]])
         .await
         .unwrap_err();
-    assert_custom_error(&err, 65);
+    assert_custom_error(&err, custom_code(DoubleZeroError::DuplicateFeed));
 }
 
 // Naming the departing feed as retained would make every one of its groups look covered, so nothing
@@ -1400,41 +1376,8 @@ async fn try_create_with_feeds(
     groups: &[Pubkey],
     feeds: &[Pubkey],
 ) -> Result<(), BanksClientError> {
-    let recent_blockhash = wait_for_new_blockhash(&mut fixture.banks_client).await;
-    let (first_group, extra_groups) = groups.split_first().unwrap();
-    let mut accounts = vec![
-        AccountMeta::new(fixture.user_pubkey, false),
-        AccountMeta::new(fixture.device_pubkey, false),
-        AccountMeta::new(*first_group, false),
-        AccountMeta::new(fixture.accesspass_pubkey, false),
-        AccountMeta::new(fixture.globalstate_pubkey, false),
-        AccountMeta::new(fixture.user_tunnel_block, false),
-        AccountMeta::new(fixture.multicast_publisher_block, false),
-        AccountMeta::new(fixture.tunnel_ids, false),
-        AccountMeta::new(fixture.dz_prefix_block, false),
-    ];
-    accounts.extend(extra_groups.iter().map(|k| AccountMeta::new(*k, false)));
-    accounts.extend(feeds.iter().map(|k| AccountMeta::new_readonly(*k, false)));
-    let mut tx = create_transaction_with_extra_accounts(
-        fixture.program_id,
-        &DoubleZeroInstruction::CreateSubscribeUser(UserCreateSubscribeArgs {
-            user_type: UserType::Multicast,
-            cyoa_type: UserCYOA::GREOverDIA,
-            client_ip: fixture.user_ip,
-            publisher: false,
-            subscriber: true,
-            tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
-            dz_prefix_count: 1,
-            owner: Pubkey::default(),
-            ip_proof: None,
-            extra_group_count: u8::try_from(extra_groups.len()).unwrap(),
-        }),
-        &accounts,
-        &fixture.payer,
-        &[],
-    );
-    tx.try_sign(&[&fixture.payer], recent_blockhash).unwrap();
-    fixture.banks_client.process_transaction(tx).await
+    let ip = fixture.user_ip;
+    try_create_subscribe_user_at(fixture, UserType::Multicast, ip, groups, feeds, false, true).await
 }
 
 async fn assert_no_user(fixture: &mut Fixture) {
@@ -1534,7 +1477,7 @@ async fn test_create_subscribe_user_feed_with_no_group_in_the_call_rejected() {
     let err = try_create_with_feeds(&mut fixture, &[groups[0]], &[feed1, feed2])
         .await
         .unwrap_err();
-    assert_custom_error(&err, custom_code(DoubleZeroError::InvalidArgument));
+    assert_custom_error(&err, custom_code(DoubleZeroError::FeedListsNoGroup));
 
     assert_no_user(&mut fixture).await;
     let pass = read_pass(&mut fixture).await;
@@ -1552,7 +1495,7 @@ async fn test_create_subscribe_user_duplicate_feed_rejected() {
     let err = try_create_with_feeds(&mut fixture, &[groups[0]], &[feed, feed])
         .await
         .unwrap_err();
-    assert_custom_error(&err, custom_code(DoubleZeroError::InvalidArgument));
+    assert_custom_error(&err, custom_code(DoubleZeroError::DuplicateFeed));
 
     assert_no_user(&mut fixture).await;
     assert_eq!(seat_users(&read_pass(&mut fixture).await, &feed), 0);
@@ -1822,12 +1765,36 @@ async fn try_create_subscribe_user_with_roles(
     publisher: bool,
     subscriber: bool,
 ) -> Result<(), BanksClientError> {
-    let (user_pubkey, _) = get_user_pda(&fixture.program_id, &fixture.user_ip, user_type);
+    let ip = fixture.user_ip;
+    try_create_subscribe_user_at(
+        fixture,
+        user_type,
+        ip,
+        groups,
+        feed.as_slice(),
+        publisher,
+        subscriber,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn try_create_subscribe_user_at(
+    fixture: &mut Fixture,
+    user_type: UserType,
+    ip: Ipv4Addr,
+    groups: &[Pubkey],
+    feeds: &[Pubkey],
+    publisher: bool,
+    subscriber: bool,
+) -> Result<(), BanksClientError> {
+    let (user_pubkey, _) = get_user_pda(&fixture.program_id, &ip, user_type);
     let recent_blockhash = wait_for_new_blockhash(&mut fixture.banks_client).await;
+    let (first_group, extra_groups) = groups.split_first().unwrap();
     let mut accounts = vec![
         AccountMeta::new(user_pubkey, false),
         AccountMeta::new(fixture.device_pubkey, false),
-        AccountMeta::new(groups[0], false),
+        AccountMeta::new(*first_group, false),
         AccountMeta::new(fixture.accesspass_pubkey, false),
         AccountMeta::new(fixture.globalstate_pubkey, false),
         AccountMeta::new(fixture.user_tunnel_block, false),
@@ -1835,21 +1802,21 @@ async fn try_create_subscribe_user_with_roles(
         AccountMeta::new(fixture.tunnel_ids, false),
         AccountMeta::new(fixture.dz_prefix_block, false),
     ];
-    accounts.extend(groups[1..].iter().map(|k| AccountMeta::new(*k, false)));
-    accounts.extend(feed.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+    accounts.extend(extra_groups.iter().map(|k| AccountMeta::new(*k, false)));
+    accounts.extend(feeds.iter().map(|k| AccountMeta::new_readonly(*k, false)));
     let mut tx = create_transaction_with_extra_accounts(
         fixture.program_id,
         &DoubleZeroInstruction::CreateSubscribeUser(UserCreateSubscribeArgs {
             user_type,
             cyoa_type: UserCYOA::GREOverDIA,
-            client_ip: fixture.user_ip,
+            client_ip: ip,
             publisher,
             subscriber,
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             dz_prefix_count: 1,
             owner: Pubkey::default(),
             ip_proof: None,
-            extra_group_count: (groups.len() - 1) as u8,
+            extra_group_count: u8::try_from(extra_groups.len()).unwrap(),
         }),
         &accounts,
         &fixture.payer,

@@ -314,6 +314,10 @@ pub enum DoubleZeroError {
     BondFeedLimitReached, // variant 147
     #[error("A multicast user needs an access pass that lists a multicast group or a feed")]
     AccessPassGrantsNoMulticast, // variant 148
+    #[error("Each feed may appear only once in the call")]
+    DuplicateFeed, // variant 149
+    #[error("Each feed in the call must list at least one multicast group in the call")]
+    FeedListsNoGroup, // variant 150
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -468,6 +472,8 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::FeedNotOnBondStream => ProgramError::Custom(146),
             DoubleZeroError::BondFeedLimitReached => ProgramError::Custom(147),
             DoubleZeroError::AccessPassGrantsNoMulticast => ProgramError::Custom(148),
+            DoubleZeroError::DuplicateFeed => ProgramError::Custom(149),
+            DoubleZeroError::FeedListsNoGroup => ProgramError::Custom(150),
         }
     }
 }
@@ -623,6 +629,8 @@ impl From<u32> for DoubleZeroError {
             146 => DoubleZeroError::FeedNotOnBondStream,
             147 => DoubleZeroError::BondFeedLimitReached,
             148 => DoubleZeroError::AccessPassGrantsNoMulticast,
+            149 => DoubleZeroError::DuplicateFeed,
+            150 => DoubleZeroError::FeedListsNoGroup,
             _ => DoubleZeroError::Custom(e),
         }
     }

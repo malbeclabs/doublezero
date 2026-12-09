@@ -9,7 +9,7 @@ use crate::{
     authorize::{authorize, split_trailing_permission},
     error::DoubleZeroError,
     pda::{get_accesspass_pda, get_globalstate_pda},
-    processors::{feed::check_feed_covers_group, validation::validate_program_account},
+    processors::{feed::check_feed_on_pass_and_metro, validation::validate_program_account},
     serializer::try_acc_write,
     state::{
         accesspass::{AccessPass, AccessPassType},
@@ -199,13 +199,7 @@ pub fn load_feeds(
             .iter()
             .any(|s| s.feed_key == *feed_account.key);
         if provisioned {
-            check_feed_covers_group(
-                program_id,
-                accesspass,
-                device_exchange,
-                None,
-                Some(feed_account),
-            )?;
+            check_feed_on_pass_and_metro(program_id, accesspass, device_exchange, feed_account)?;
         } else if held.contains(feed_account.key) {
             if feed_account.owner != program_id {
                 return Err(DoubleZeroError::InvalidAccountOwner.into());
@@ -219,7 +213,7 @@ pub fn load_feeds(
         }
         if feeds.iter().any(|(key, _)| key == feed_account.key) {
             msg!("feed {} passed more than once", feed_account.key);
-            return Err(DoubleZeroError::InvalidArgument.into());
+            return Err(DoubleZeroError::DuplicateFeed.into());
         }
         feeds.push((*feed_account.key, Feed::try_from(*feed_account)?));
     }

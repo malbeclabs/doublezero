@@ -252,7 +252,7 @@ pub fn process_create_subscribe_user(
         Vec::new()
     };
     if !feed_groups.is_empty() {
-        take_feed_seats(program_id, &mut result, feed_accounts, &feed_groups)?;
+        add_feeds_to_user(program_id, &mut result, feed_accounts, &feed_groups)?;
     }
 
     check_mgroup_allowlists(
@@ -335,12 +335,12 @@ pub fn process_create_subscribe_user(
     Ok(())
 }
 
-// On an edge_seat pass, a multicast user joins a group that is not private through a feed on the
-// pass. Each such group must be on one of the feeds in the call, and each feed must list one of
-// those groups. The user takes a seat on each feed. A feed seat lets the user subscribe without
-// the subscriber allowlist. It does not let the user publish, so a publisher must always be on the
-// publisher allowlist.
-fn take_feed_seats(
+// On an edge_seat pass, a multicast user joins each public group through a feed on the pass. Each
+// public group in the call must be on one of the feeds, and each feed must list one of those
+// groups. For each feed, the program adds 1 to the user count on the pass and adds the feed to
+// the user. A feed lets the user subscribe to its groups without the subscriber allowlist. A feed
+// does not let the user publish, so a publisher must always be on the publisher allowlist.
+fn add_feeds_to_user(
     program_id: &Pubkey,
     result: &mut CreateUserCoreResult,
     feed_accounts: &[&AccountInfo],
@@ -374,7 +374,7 @@ fn take_feed_seats(
     for (feed_key, feed) in &feeds {
         if !feed_groups.iter().any(|group| feed.groups.contains(group)) {
             msg!("Feed {} lists no group in the call", feed_key);
-            return Err(DoubleZeroError::InvalidArgument.into());
+            return Err(DoubleZeroError::FeedListsNoGroup.into());
         }
         require_feed_admits(feed_key, feed)?;
         result.accesspass.try_take_feed_seat(feed_key)?;

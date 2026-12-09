@@ -1284,7 +1284,7 @@ impl Connect {
                     });
 
                     // Only devices in a metro a purchased feed with headroom actually serves can
-                    // ever admit this join — check_feed_covers_group enforces that onchain, so
+                    // ever admit this join — check_feed_on_pass_and_metro enforces that onchain, so
                     // latency alone must not land the customer somewhere no purchased feed can
                     // follow. Full seats are excluded from `candidate_exchanges` here (not just
                     // filtered later): otherwise latency could still land the customer in a metro

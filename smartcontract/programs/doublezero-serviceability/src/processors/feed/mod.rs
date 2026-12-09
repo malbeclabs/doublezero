@@ -94,11 +94,11 @@ pub(crate) fn remove_feed_from_groups(
 /// Check that every group a bonded feed lists is its builder's own: created on the feed's bond, or
 /// assigned to the builder by an admin with no bond.
 ///
-/// A seat on a feed lets its holder join every group the feed lists ([`check_feed_covers_group`]),
-/// so a feed the builder admits with its own bond may list only its own groups. A group with no bond
-/// can only have been given to the builder by an admin, since a builder creates groups on a bond. A
-/// group on another of the builder's bonds is refused, because each bond backs one stream. Each
-/// group's account must be among `group_accounts`, in any order.
+/// A seat on a feed lets its holder join every group the feed lists, so a feed the builder admits
+/// with its own bond may list only its own groups. A group with no bond can only have been given to
+/// the builder by an admin, since a builder creates groups on a bond. A group on another of the
+/// builder's bonds is refused, because each bond backs one stream. Each group's account must be
+/// among `group_accounts`, in any order.
 pub(crate) fn check_groups_on_bond(
     program_id: &Pubkey,
     builder: &Pubkey,
@@ -139,28 +139,18 @@ pub(crate) fn check_groups_on_bond(
     Ok(())
 }
 
-/// Validate the EdgeSeat feed metro gate without mutating the pass.
-///
-/// A feed serves exactly one metro. The passed feed must be provisioned on the pass and must serve
-/// the device's `device_exchange` (else `MetroMismatch`); the joinable multicast groups are then
-/// that feed's group set (a `target_mgroup` outside it is rejected with `GroupNotInFeed`).
-///
-/// `feed_account` must be the `Feed` referenced by one of the pass's seats. `target_mgroup` is the
-/// multicast group being joined (None requires only metro coverage).
-pub fn check_feed_covers_group(
+/// Check that the feed is on the access pass and serves the metro of the device.
+pub fn check_feed_on_pass_and_metro(
     program_id: &Pubkey,
     accesspass: &AccessPass,
     device_exchange: &Pubkey,
-    target_mgroup: Option<&Pubkey>,
-    feed_account: Option<&AccountInfo>,
+    feed_account: &AccountInfo,
 ) -> ProgramResult {
-    let feed_account = feed_account.ok_or(DoubleZeroError::FeedAccountRequired)?;
     if feed_account.owner != program_id {
         return Err(DoubleZeroError::InvalidAccountOwner.into());
     }
     let feed = Feed::try_from(feed_account)?;
 
-    // The feed must be one provisioned onto this pass.
     if !accesspass
         .feed_seats()
         .iter()
@@ -173,7 +163,6 @@ pub fn check_feed_covers_group(
         return Err(DoubleZeroError::FeedNotOnAccessPass.into());
     }
 
-    // The feed serves exactly one metro; it must be the device's exchange.
     if feed.exchange != *device_exchange {
         msg!(
             "Device exchange {} not served by feed {} (serves {})",
@@ -182,18 +171,6 @@ pub fn check_feed_covers_group(
             feed.exchange
         );
         return Err(DoubleZeroError::MetroMismatch.into());
-    }
-
-    if let Some(group) = target_mgroup {
-        if !feed.groups.contains(group) {
-            msg!(
-                "Group {} not joinable for exchange {} via feed {}",
-                group,
-                device_exchange,
-                feed_account.key
-            );
-            return Err(DoubleZeroError::GroupNotInFeed.into());
-        }
     }
 
     Ok(())

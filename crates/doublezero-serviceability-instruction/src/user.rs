@@ -34,7 +34,7 @@ use solana_program::{
 /// device_tunnel_ids           (writable)  — ResourceType::TunnelIds(device, 0)
 /// dz_prefix_block[i]          (writable)  — one per dz_prefix_count
 /// extra_mgroup[i]             (writable)  — one per extra_groups entry
-/// feed                        (readonly)  — OPTIONAL, appended only when Some
+/// feed[i]                     (readonly)  — one per feeds entry
 /// ```
 ///
 /// A further optional account, the **Instructions sysvar**, is appended *after*
@@ -47,7 +47,7 @@ use solana_program::{
 ///
 /// `CreateSubscribeUser` is in the **`split_trailing_permission`** family (it
 /// routes through `authorize()` for the USER_ADMIN owner-override), NOT the
-/// length-detected family. The optional `feed` sits in the leading slice (before
+/// length-detected family. The `feeds` sit in the leading slice (before
 /// `[payer, system]`); the payer's Permission PDA is appended *after*
 /// `[payer, system]` and the processor peels it by PDA match — so the two never
 /// collide. This builder is therefore assigned to `common::build_with_permission`.
@@ -63,7 +63,7 @@ pub fn create_subscribe_user(
     accesspass: &Pubkey,
     dz_prefix_count: u8,
     extra_groups: &[Pubkey],
-    feed: Option<&Pubkey>,
+    feeds: &[Pubkey],
     mut args: UserCreateSubscribeArgs,
 ) -> Instruction {
     // The processor rejects `dz_prefix_count == 0` as its first statement
@@ -111,16 +111,12 @@ pub fn create_subscribe_user(
     }
 
     // Extra multicast groups (batch subscription), after the dz_prefix blocks and
-    // before the optional feed — matching the processor's trailing-region layout.
+    // before the feeds — matching the processor's trailing-region layout.
     accounts.extend(extra_groups.iter().map(|g| AccountMeta::new(*g, false)));
 
-    // Optional trailing Feed account (EdgeSeat metro gate), appended BEFORE
-    // payer/system. The Permission PDA is appended AFTER payer/system
-    // (not after the feed) and the processor peels it by PDA match, so the feed and
-    // the Permission account never collide.
-    if let Some(feed) = feed {
-        accounts.push(AccountMeta::new_readonly(*feed, false));
-    }
+    // The feed accounts go BEFORE payer/system. The Permission PDA goes AFTER payer/system,
+    // and the processor finds it by PDA match, so the feeds and the Permission never collide.
+    accounts.extend(feeds.iter().map(|f| AccountMeta::new_readonly(*f, false)));
 
     // The proof cannot be verified without the sysvar, so a caller that supplies one gets it
     // appended here rather than a transaction that is certain to fail with
@@ -579,7 +575,7 @@ mod tests {
             &accesspass,
             1,
             &[],
-            None,
+            &[],
             args.clone(),
         );
 
@@ -642,7 +638,7 @@ mod tests {
             &Pubkey::new_unique(),
             1,
             &[],
-            Some(&feed),
+            &[feed],
             base_args(client_ip),
         );
 
@@ -679,7 +675,7 @@ mod tests {
                 &accesspass,
                 1,
                 &[],
-                None,
+                &[],
                 UserCreateSubscribeArgs {
                     ip_proof,
                     ..base_args(client_ip)
@@ -744,14 +740,15 @@ mod tests {
         assert!(!ix.accounts[11].is_writable);
     }
 
-    /// Extra groups sit between the dz_prefix blocks and the optional feed, writable,
-    /// and `extra_group_count` is derived from the slice length.
+    /// Extra groups sit between the dz_prefix blocks and the feeds, writable, and
+    /// `extra_group_count` is derived from the slice length. Each feed is readonly.
     #[test]
-    fn test_create_subscribe_user_extra_groups_between_dz_prefix_and_feed() {
+    fn test_create_subscribe_user_extra_groups_between_dz_prefix_and_feeds() {
         let pid = Pubkey::new_unique();
         let payer = Pubkey::new_unique();
         let device = Pubkey::new_unique();
-        let feed = Pubkey::new_unique();
+        let feed1 = Pubkey::new_unique();
+        let feed2 = Pubkey::new_unique();
         let extra1 = Pubkey::new_unique();
         let extra2 = Pubkey::new_unique();
         let client_ip = Ipv4Addr::new(192, 168, 1, 10);
@@ -764,7 +761,7 @@ mod tests {
             &Pubkey::new_unique(),
             1,
             &[extra1, extra2],
-            Some(&feed),
+            &[feed1, feed2],
             base_args(client_ip),
         );
 
@@ -773,15 +770,15 @@ mod tests {
             other => panic!("unexpected variant: {other:?}"),
         }
 
-        // 8 fixed + 1 dz_prefix + 2 extras + feed + payer + system + permission = 15.
-        assert_eq!(ix.accounts.len(), 15);
+        // 8 fixed + 1 dz_prefix + 2 extras + 2 feeds + payer + system + permission = 16.
+        assert_eq!(ix.accounts.len(), 16);
         let (dz_prefix0, _, _) =
             get_resource_extension_pda(&pid, ResourceType::DzPrefixBlock(device, 0));
         assert_eq!(ix.accounts[8].pubkey, dz_prefix0);
         assert_eq!(ix.accounts[9], AccountMeta::new(extra1, false));
         assert_eq!(ix.accounts[10], AccountMeta::new(extra2, false));
-        assert_eq!(ix.accounts[11].pubkey, feed);
-        assert!(!ix.accounts[11].is_writable);
+        assert_eq!(ix.accounts[11], AccountMeta::new_readonly(feed1, false));
+        assert_eq!(ix.accounts[12], AccountMeta::new_readonly(feed2, false));
     }
 
     /// Legacy-transaction packet limit. A serviceability transaction has no address lookup
@@ -870,7 +867,7 @@ mod tests {
                     &Pubkey::new_unique(),
                     dz_prefix_count,
                     &[],
-                    Some(&feed),
+                    &[feed],
                     UserCreateSubscribeArgs {
                         ip_proof,
                         owner: Pubkey::new_unique(),

@@ -2237,7 +2237,7 @@ impl Connect {
                     mgroup_pks: create_group_pks,
                     tunnel_endpoint,
                     owner: None,
-                    feed_pk: None,
+                    feed_pks: vec![],
                     ip_proof: ip_proof.get(out)?,
                 });
 
@@ -2376,7 +2376,7 @@ impl Connect {
                     mgroup_pks: create_group_pks,
                     tunnel_endpoint,
                     owner: None,
-                    feed_pk: None,
+                    feed_pks: vec![],
                     ip_proof: ip_proof.get(out)?,
                 });
 
@@ -3733,7 +3733,7 @@ mod tests {
                 subscriber,
                 tunnel_endpoint: user.tunnel_endpoint,
                 owner: None,
-                feed_pk: None,
+                feed_pks: vec![],
                 ip_proof,
             };
 

@@ -131,7 +131,7 @@ impl CreateSubscribeUserCliCommand {
                 .ok_or(eyre::eyre!("Subscriber is required if publisher is not"))?],
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: owner_pk,
-            feed_pk,
+            feed_pks: feed_pk.into_iter().collect(),
             ip_proof: None,
         })?;
         writeln!(out, "Signature: {signature}",)?;
@@ -269,7 +269,7 @@ mod tests {
                 mgroup_pks: vec![mgroup_pubkey],
                 tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
                 owner: None,
-                feed_pk: None,
+                feed_pks: vec![],
                 ip_proof: None,
             }))
             .times(1)
@@ -398,7 +398,7 @@ mod tests {
                 mgroup_pks: vec![mgroup_pubkey],
                 tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
                 owner: None,
-                feed_pk: Some(feed_pubkey),
+                feed_pks: vec![feed_pubkey],
                 ip_proof: None,
             }))
             .times(1)
@@ -541,7 +541,7 @@ mod tests {
                 mgroup_pks: vec![mgroup_pubkey],
                 tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
                 owner: None,
-                feed_pk: Some(resolved_feed_pubkey),
+                feed_pks: vec![resolved_feed_pubkey],
                 ip_proof: None,
             }))
             .times(1)

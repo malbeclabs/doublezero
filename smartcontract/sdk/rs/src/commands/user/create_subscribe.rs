@@ -41,10 +41,10 @@ pub struct CreateSubscribeUserCommand {
     /// Custom owner pubkey (foundation allowlist only). When set, the access pass
     /// is looked up for this owner instead of the payer.
     pub owner: Option<Pubkey>,
-    /// Optional trailing Feed account for the EdgeSeat metro gate: the feed (referenced
-    /// by the pass) covering the device's exchange and listing the target multicast group.
-    /// Appended to the account list only when provided.
-    pub feed_pk: Option<Pubkey>,
+    /// Feed accounts for the EdgeSeat metro gate. Each feed must be on the pass, serve the
+    /// device's exchange and list at least one target multicast group. The user takes a seat
+    /// on each feed.
+    pub feed_pks: Vec<Pubkey>,
     /// RFC-27 proof that the user's owner originated a request from `client_ip`, obtained from the
     /// DoubleZero IP verification service. Supplying it also pulls the Instructions sysvar into
     /// the account list and a native `Ed25519SigVerify` instruction into the transaction; leaving
@@ -134,7 +134,7 @@ impl CreateSubscribeUserCommand {
             &accesspass_pk,
             dz_prefix_count_u8,
             extra_mgroup_pks,
-            self.feed_pk.as_ref(),
+            &self.feed_pks,
             UserCreateSubscribeArgs {
                 user_type: self.user_type,
                 cyoa_type: self.cyoa_type,
@@ -167,7 +167,7 @@ impl CreateSubscribeUserCommand {
         };
 
         // Unlike a role update, this transaction also carries the device, one account
-        // per device dz_prefix, and an optional feed, so no fixed group cap can bound
+        // per device dz_prefix, and the feeds, so no fixed group cap can bound
         // it (16 groups fit a role update but overflow a create on a five-prefix
         // device with a feed). Measure the wire size of the exact transaction
         // send_transaction builds; the builder has already appended the payer's
@@ -184,15 +184,11 @@ impl CreateSubscribeUserCommand {
             let over = tx_size - PACKET_DATA_SIZE;
             eyre::bail!(
                 "subscribing {} multicast groups at create builds a {tx_size}-byte transaction, \
-                 over the {PACKET_DATA_SIZE}-byte limit ({dz_prefix_count} dz_prefix account(s){} \
-                 ride along); at most {} group(s) fit; subscribe the rest via \
+                 over the {PACKET_DATA_SIZE}-byte limit ({dz_prefix_count} dz_prefix account(s) \
+                 and {} feed(s) ride along); at most {} group(s) fit; subscribe the rest via \
                  UpdateMulticastGroupRolesCommand after activation",
                 mgroup_pks.len(),
-                if self.feed_pk.is_some() {
-                    " and a feed"
-                } else {
-                    ""
-                },
+                self.feed_pks.len(),
                 mgroup_pks.len().saturating_sub(over.div_ceil(33)),
             );
         }
@@ -310,7 +306,7 @@ mod tests {
             &accesspass_pubkey,
             1,
             &[],
-            None,
+            &[],
             UserCreateSubscribeArgs {
                 user_type: UserType::IBRLWithAllocatedIP,
                 cyoa_type: UserCYOA::GREOverDIA,
@@ -339,7 +335,7 @@ mod tests {
             subscriber: false,
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: None,
-            feed_pk: None,
+            feed_pks: vec![],
             ip_proof: None,
         }
         .execute(&client);
@@ -447,7 +443,7 @@ mod tests {
             subscriber: true,
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: None,
-            feed_pk: Some(Pubkey::new_unique()),
+            feed_pks: vec![Pubkey::new_unique()],
             ip_proof: None,
         }
         .execute(&client)
@@ -490,7 +486,7 @@ mod tests {
             subscriber: true,
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: None,
-            feed_pk: Some(Pubkey::new_unique()),
+            feed_pks: vec![Pubkey::new_unique()],
             ip_proof: None,
         }
         .execute(&client);
@@ -543,7 +539,7 @@ mod tests {
             subscriber: true,
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner: None,
-            feed_pk: Some(Pubkey::new_unique()),
+            feed_pks: vec![Pubkey::new_unique()],
             ip_proof: None,
         }
         .execute(&client);
@@ -582,7 +578,7 @@ mod tests {
             &get_accesspass_pda(&program_id, &client_ip, &owner).0,
             1,
             &[],
-            None,
+            &[],
             UserCreateSubscribeArgs {
                 user_type: UserType::IBRLWithAllocatedIP,
                 cyoa_type: UserCYOA::GREOverDIA,
@@ -659,7 +655,7 @@ mod tests {
             subscriber: false,
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             owner,
-            feed_pk: None,
+            feed_pks: vec![],
             ip_proof,
         }
     }

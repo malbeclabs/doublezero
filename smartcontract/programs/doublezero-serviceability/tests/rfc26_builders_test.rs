@@ -659,7 +659,7 @@ async fn test_builder_create_subscribe_user() {
         &accesspass_pubkey,
         1,
         &[],
-        None,
+        &[],
         UserCreateSubscribeArgs {
             user_type: UserType::Multicast,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -921,7 +921,7 @@ async fn test_builder_user_creation_with_ip_proof() {
         &multicast_accesspass,
         1,
         &[],
-        None,
+        &[],
         UserCreateSubscribeArgs {
             user_type: UserType::Multicast,
             cyoa_type: UserCYOA::GREOverDIA,

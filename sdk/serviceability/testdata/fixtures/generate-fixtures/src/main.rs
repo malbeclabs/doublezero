@@ -308,7 +308,7 @@ fn generate_ix_fixtures(dir: &Path) {
         &c,
         1,
         &[],
-        Some(&d),
+        &[d],
         UserCreateSubscribeArgs {
             user_type: UserType::IBRLWithAllocatedIP,
             cyoa_type: UserCYOA::GREOverDIA,

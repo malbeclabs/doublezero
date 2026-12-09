@@ -199,31 +199,6 @@ pub fn check_feed_covers_group(
     Ok(())
 }
 
-/// Enforce the EdgeSeat feed metro gate at connect and tick the matching feed seat against its cap.
-/// Call only for EdgeSeat passes. See [`check_feed_covers_group`].
-/// Returns the `feed_key` whose seat was ticked, so the caller can record it on the User and
-/// release exactly that seat at disconnect.
-pub fn take_feed_seat(
-    program_id: &Pubkey,
-    accesspass: &mut AccessPass,
-    device_exchange: &Pubkey,
-    target_mgroup: Option<&Pubkey>,
-    feed_account: Option<&AccountInfo>,
-) -> Result<Pubkey, ProgramError> {
-    check_feed_covers_group(
-        program_id,
-        accesspass,
-        device_exchange,
-        target_mgroup,
-        feed_account,
-    )?;
-    // feed_account is guaranteed Some here (check returns Err otherwise).
-    let feed_account = feed_account.ok_or(DoubleZeroError::FeedAccountRequired)?;
-    require_feed_admits(feed_account.key, &Feed::try_from(feed_account)?)?;
-    accesspass.try_take_feed_seat(feed_account.key)?;
-    Ok(*feed_account.key)
-}
-
 /// Reject a feed that is not publishing, before a seat is spent on it.
 ///
 /// This is the whole enforcement of feed lifecycle on the subscriber side. A feed that is pending

@@ -120,7 +120,7 @@ impl CreateSubscribeUserCliCommand {
             feed_pks.push(feed_pk);
         }
 
-        let (signature, pubkey) = client.create_subscribe_user(CreateSubscribeUserCommand {
+        let created = client.create_subscribe_user(CreateSubscribeUserCommand {
             user_type: UserType::Multicast,
             device_pk,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -136,10 +136,24 @@ impl CreateSubscribeUserCliCommand {
             accesspass_pk: None,
             ip_proof: None,
         })?;
-        writeln!(out, "Signature: {signature}",)?;
+        writeln!(out, "Signature: {}", created.signature)?;
+        if !created.remaining_feed_pks.is_empty() {
+            let feeds: Vec<String> = created
+                .remaining_feed_pks
+                .iter()
+                .map(|pk| pk.to_string())
+                .collect();
+            writeln!(
+                out,
+                "Feeds that did not fit the transaction: {}",
+                feeds.join(", ")
+            )?;
+        }
 
         if self.wait {
-            let (_, user) = client.get_user(GetUserCommand { pubkey })?;
+            let (_, user) = client.get_user(GetUserCommand {
+                pubkey: created.user_pk,
+            })?;
             writeln!(out, "Status: {0}", user.status)?;
         }
 
@@ -166,9 +180,10 @@ mod tests {
     };
     use doublezero_sdk::{
         commands::{
-            device::get::GetDeviceCommand, feed::get::GetFeedCommand,
+            device::get::GetDeviceCommand,
+            feed::get::GetFeedCommand,
             multicastgroup::get::GetMulticastGroupCommand,
-            user::create_subscribe::CreateSubscribeUserCommand,
+            user::create_subscribe::{CreateSubscribeUserCommand, CreatedSubscribeUser},
         },
         AccountType, Device, DeviceStatus, DeviceType, Feed, MulticastGroup, MulticastGroupStatus,
         UserCYOA, UserType,
@@ -276,7 +291,13 @@ mod tests {
                 ip_proof: None,
             }))
             .times(1)
-            .returning(move |_| Ok((signature, pda_pubkey)));
+            .returning(move |_| {
+                Ok(CreatedSubscribeUser {
+                    signature,
+                    user_pk: pda_pubkey,
+                    remaining_feed_pks: vec![],
+                })
+            });
 
         /*****************************************************************************************************/
         let mut output = Vec::new();
@@ -407,7 +428,13 @@ mod tests {
                 ip_proof: None,
             }))
             .times(1)
-            .returning(move |_| Ok((signature, pda_pubkey)));
+            .returning(move |_| {
+                Ok(CreatedSubscribeUser {
+                    signature,
+                    user_pk: pda_pubkey,
+                    remaining_feed_pks: vec![],
+                })
+            });
 
         let mut output = Vec::new();
         let ctx = cli_context_default_for_tests();
@@ -551,7 +578,13 @@ mod tests {
                 ip_proof: None,
             }))
             .times(1)
-            .returning(move |_| Ok((signature, pda_pubkey)));
+            .returning(move |_| {
+                Ok(CreatedSubscribeUser {
+                    signature,
+                    user_pk: pda_pubkey,
+                    remaining_feed_pks: vec![],
+                })
+            });
 
         let mut output = Vec::new();
         let ctx = cli_context_default_for_tests();

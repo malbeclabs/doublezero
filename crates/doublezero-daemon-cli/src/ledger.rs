@@ -110,15 +110,12 @@ pub trait LedgerClient: Send + Sync {
     /// Create a unicast user account; returns the new user's pubkey.
     fn create_user(&self, cmd: CreateUserCommand) -> eyre::Result<Pubkey>;
 
-    /// Create a multicast user account subscribed to its first group; returns
-    /// the new user's pubkey.
-    fn create_subscribe_user(&self, cmd: CreateSubscribeUserCommand) -> eyre::Result<Pubkey>;
-
-    /// The wire size in bytes of the transaction that `create_subscribe_user` sends for `cmd`.
-    fn create_subscribe_user_transaction_size(
+    /// Create a multicast user account with its groups and feeds. Returns the new user's pubkey
+    /// and the feeds that did not fit the transaction, which SubscribeFeed must still join.
+    fn create_subscribe_user(
         &self,
         cmd: CreateSubscribeUserCommand,
-    ) -> eyre::Result<usize>;
+    ) -> eyre::Result<(Pubkey, Vec<Pubkey>)>;
 
     /// Add or update a user's publisher/subscriber roles on a multicast group.
     fn update_multicastgroup_roles(

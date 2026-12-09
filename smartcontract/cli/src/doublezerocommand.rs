@@ -117,9 +117,13 @@ use doublezero_sdk::{
             list::ListTopologyCommand,
         },
         user::{
-            create::CreateUserCommand, create_subscribe::CreateSubscribeUserCommand,
-            delete::DeleteUserCommand, get::GetUserCommand, list::ListUserCommand,
-            requestban::RequestBanUserCommand, update::UpdateUserCommand,
+            create::CreateUserCommand,
+            create_subscribe::{CreateSubscribeUserCommand, CreatedSubscribeUser},
+            delete::DeleteUserCommand,
+            get::GetUserCommand,
+            list::ListUserCommand,
+            requestban::RequestBanUserCommand,
+            update::UpdateUserCommand,
         },
     },
     telemetry::LinkLatencyStats,
@@ -283,11 +287,7 @@ pub trait CliCommand {
     fn create_subscribe_user(
         &self,
         cmd: CreateSubscribeUserCommand,
-    ) -> eyre::Result<(Signature, Pubkey)>;
-    fn create_subscribe_user_transaction_size(
-        &self,
-        cmd: CreateSubscribeUserCommand,
-    ) -> eyre::Result<usize>;
+    ) -> eyre::Result<CreatedSubscribeUser>;
     fn get_user(&self, cmd: GetUserCommand) -> eyre::Result<(Pubkey, User)>;
     fn list_user(&self, cmd: ListUserCommand) -> eyre::Result<HashMap<Pubkey, User>>;
     fn update_user(&self, cmd: UpdateUserCommand) -> eyre::Result<Signature>;
@@ -738,14 +738,8 @@ impl CliCommand for CliCommandImpl<'_> {
     fn create_subscribe_user(
         &self,
         cmd: CreateSubscribeUserCommand,
-    ) -> eyre::Result<(Signature, Pubkey)> {
+    ) -> eyre::Result<CreatedSubscribeUser> {
         cmd.execute(self.client)
-    }
-    fn create_subscribe_user_transaction_size(
-        &self,
-        cmd: CreateSubscribeUserCommand,
-    ) -> eyre::Result<usize> {
-        cmd.transaction_size(self.client)
     }
     fn get_user(&self, cmd: GetUserCommand) -> eyre::Result<(Pubkey, User)> {
         cmd.execute(self.client)

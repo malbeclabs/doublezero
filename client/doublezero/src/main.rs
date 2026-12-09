@@ -185,16 +185,9 @@ impl<C: CliCommand + Sync> doublezero_daemon_cli::LedgerClient for LedgerAdapter
     fn create_subscribe_user(
         &self,
         cmd: doublezero_sdk::commands::user::create_subscribe::CreateSubscribeUserCommand,
-    ) -> eyre::Result<solana_sdk::pubkey::Pubkey> {
-        let (_, pubkey) = self.client.create_subscribe_user(cmd)?;
-        Ok(pubkey)
-    }
-
-    fn create_subscribe_user_transaction_size(
-        &self,
-        cmd: doublezero_sdk::commands::user::create_subscribe::CreateSubscribeUserCommand,
-    ) -> eyre::Result<usize> {
-        self.client.create_subscribe_user_transaction_size(cmd)
+    ) -> eyre::Result<(solana_sdk::pubkey::Pubkey, Vec<solana_sdk::pubkey::Pubkey>)> {
+        let created = self.client.create_subscribe_user(cmd)?;
+        Ok((created.user_pk, created.remaining_feed_pks))
     }
 
     fn update_multicastgroup_roles(

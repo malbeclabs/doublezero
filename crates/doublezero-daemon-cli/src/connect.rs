@@ -19,12 +19,7 @@ use doublezero_sdk::{
             subscribe_feed::SubscribeFeedCommand,
             unsubscribe_feed::UnsubscribeFeedCommand,
         },
-        user::{
-            create::CreateUserCommand,
-            create_subscribe::{
-                CreateSubscribeUserCommand, BYTES_PER_EXTRA_ACCOUNT, PACKET_DATA_SIZE,
-            },
-        },
+        user::{create::CreateUserCommand, create_subscribe::CreateSubscribeUserCommand},
     },
     Device, DeviceStatus, DeviceType, Exchange, Feed, User, UserCYOA, UserStatus, UserType,
 };
@@ -1776,48 +1771,37 @@ impl Connect {
                 device_pk,
                 tunnel_endpoint,
             } => {
-                let feed_groups = join
-                    .feed_pks
-                    .iter()
-                    .map(|pk| {
-                        let feed = feeds
-                            .get(pk)
-                            .ok_or_else(|| eyre::eyre!("feed {pk} not found"))?;
-                        Ok((*pk, feed.groups.clone()))
-                    })
-                    .collect::<eyre::Result<Vec<_>>>()?;
-                let ip_proof = ip_proof.get(out)?;
-                let command = |plan: &FeedCreatePlan| CreateSubscribeUserCommand {
-                    user_type: UserType::Multicast,
-                    device_pk,
-                    cyoa_type: UserCYOA::GREOverDIA,
-                    client_ip,
-                    mgroup_pks: plan.group_pks.clone(),
-                    publisher: false,
-                    subscriber: true,
-                    tunnel_endpoint,
-                    owner: None,
-                    feed_pks: plan.feed_pks.clone(),
-                    accesspass_pk: self.access_pass,
-                    ip_proof,
-                };
-
-                let everything = plan_feed_create(&feed_groups, usize::MAX)?;
-                let size = ledger.create_subscribe_user_transaction_size(command(&everything))?;
-                let accounts = everything.group_pks.len() + everything.feed_pks.len();
-                let max_accounts = match size.checked_sub(PACKET_DATA_SIZE) {
-                    Some(over) if over > 0 => {
-                        accounts.saturating_sub(over.div_ceil(BYTES_PER_EXTRA_ACCOUNT))
+                let mut mgroup_pks: Vec<Pubkey> = Vec::new();
+                for feed_pk in &join.feed_pks {
+                    let feed = feeds
+                        .get(feed_pk)
+                        .ok_or_else(|| eyre::eyre!("feed {feed_pk} not found"))?;
+                    for group_pk in &feed.groups {
+                        if !mgroup_pks.contains(group_pk) {
+                            mgroup_pks.push(*group_pk);
+                        }
                     }
-                    _ => accounts,
-                };
-                let plan = plan_feed_create(&feed_groups, max_accounts)?;
+                }
 
                 writeln!(out, "    Creating account for IP: {client_ip}")?;
                 spinner.inc(1);
-                let user_pk = ledger.create_subscribe_user(command(&plan))?;
+                let (user_pk, remaining_feed_pks) =
+                    ledger.create_subscribe_user(CreateSubscribeUserCommand {
+                        user_type: UserType::Multicast,
+                        device_pk,
+                        cyoa_type: UserCYOA::GREOverDIA,
+                        client_ip,
+                        mgroup_pks,
+                        publisher: false,
+                        subscriber: true,
+                        tunnel_endpoint,
+                        owner: None,
+                        feed_pks: join.feed_pks,
+                        accesspass_pk: self.access_pass,
+                        ip_proof: ip_proof.get(out)?,
+                    })?;
                 spinner.set_message("Multicast user created");
-                (user_pk, plan.follow_up_feed_pks)
+                (user_pk, remaining_feed_pks)
             }
         };
 
@@ -2281,7 +2265,7 @@ impl Connect {
                 });
 
                 let user_pk = match res {
-                    Ok(user_pk) => {
+                    Ok((user_pk, _)) => {
                         spinner.set_message("Multicast user created");
                         user_pk
                     }
@@ -2421,7 +2405,7 @@ impl Connect {
                 });
 
                 let user_pk = match res {
-                    Ok(pubkey) => {
+                    Ok((pubkey, _)) => {
                         spinner.set_message("User created");
                         pubkey
                     }
@@ -2646,54 +2630,6 @@ fn plan_group_batches(
         }
     }
     (create_group_pks, first_flags, follow_ups)
-}
-
-/// The groups and feeds that one CreateSubscribeUser carries for a new feed user, and the feeds
-/// that SubscribeFeed joins after the user activates.
-#[derive(Debug, PartialEq)]
-struct FeedCreatePlan {
-    group_pks: Vec<Pubkey>,
-    feed_pks: Vec<Pubkey>,
-    follow_up_feed_pks: Vec<Pubkey>,
-}
-
-/// Add whole feeds in order while at most `max_accounts` group and feed accounts fit, and stop at
-/// the first feed that does not fit. If the first feed does not fit whole, the create carries it
-/// with the groups that fit, and SubscribeFeed adds the rest of its groups.
-fn plan_feed_create(
-    feeds: &[(Pubkey, Vec<Pubkey>)],
-    max_accounts: usize,
-) -> eyre::Result<FeedCreatePlan> {
-    let mut plan = FeedCreatePlan {
-        group_pks: Vec::new(),
-        feed_pks: Vec::new(),
-        follow_up_feed_pks: Vec::new(),
-    };
-    for (index, (feed_pk, groups)) in feeds.iter().enumerate() {
-        let new_groups: Vec<Pubkey> = groups
-            .iter()
-            .filter(|group| !plan.group_pks.contains(group))
-            .copied()
-            .collect();
-        let used = plan.group_pks.len() + plan.feed_pks.len();
-        if used + 1 + new_groups.len() <= max_accounts {
-            plan.feed_pks.push(*feed_pk);
-            plan.group_pks.extend(new_groups);
-            continue;
-        }
-        if plan.feed_pks.is_empty() {
-            if max_accounts < 2 {
-                eyre::bail!("feed {feed_pk} with one multicast group does not fit one transaction");
-            }
-            plan.feed_pks.push(*feed_pk);
-            plan.group_pks
-                .extend(new_groups.into_iter().take(max_accounts - 1));
-        }
-        plan.follow_up_feed_pks
-            .extend(feeds[index..].iter().map(|(pk, _)| *pk));
-        break;
-    }
-    Ok(plan)
 }
 
 fn exclude_ips(
@@ -3070,91 +3006,6 @@ mod tests {
             groups: vec![Pubkey::new_unique()],
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn test_plan_feed_create_takes_every_feed_that_fits() {
-        let (shreds, kalshi) = (Pubkey::new_unique(), Pubkey::new_unique());
-        let (g0, g1, g2) = (
-            Pubkey::new_unique(),
-            Pubkey::new_unique(),
-            Pubkey::new_unique(),
-        );
-        let feeds = vec![(shreds, vec![g0, g1]), (kalshi, vec![g1, g2])];
-
-        let plan = plan_feed_create(&feeds, 5).unwrap();
-
-        assert_eq!(
-            plan,
-            FeedCreatePlan {
-                group_pks: vec![g0, g1, g2],
-                feed_pks: vec![shreds, kalshi],
-                follow_up_feed_pks: vec![],
-            }
-        );
-    }
-
-    // Kalshi needs 2 more accounts and only 1 is left, so kalshi and every later feed wait for
-    // SubscribeFeed, even when a later feed would fit.
-    #[test]
-    fn test_plan_feed_create_stops_at_the_first_feed_that_does_not_fit() {
-        let (shreds, kalshi, wombat) = (
-            Pubkey::new_unique(),
-            Pubkey::new_unique(),
-            Pubkey::new_unique(),
-        );
-        let (g0, g1, g2) = (
-            Pubkey::new_unique(),
-            Pubkey::new_unique(),
-            Pubkey::new_unique(),
-        );
-        let feeds = vec![
-            (shreds, vec![g0, g1]),
-            (kalshi, vec![g2]),
-            (wombat, vec![g0]),
-        ];
-
-        let plan = plan_feed_create(&feeds, 4).unwrap();
-
-        assert_eq!(
-            plan,
-            FeedCreatePlan {
-                group_pks: vec![g0, g1],
-                feed_pks: vec![shreds],
-                follow_up_feed_pks: vec![kalshi, wombat],
-            }
-        );
-    }
-
-    #[test]
-    fn test_plan_feed_create_sends_part_of_a_first_feed_that_does_not_fit() {
-        let shreds = Pubkey::new_unique();
-        let groups: Vec<Pubkey> = (0..4).map(|_| Pubkey::new_unique()).collect();
-        let feeds = vec![(shreds, groups.clone())];
-
-        let plan = plan_feed_create(&feeds, 3).unwrap();
-
-        assert_eq!(
-            plan,
-            FeedCreatePlan {
-                group_pks: groups[..2].to_vec(),
-                feed_pks: vec![shreds],
-                follow_up_feed_pks: vec![shreds],
-            }
-        );
-    }
-
-    #[test]
-    fn test_plan_feed_create_refuses_when_one_group_and_one_feed_do_not_fit() {
-        let shreds = Pubkey::new_unique();
-        let feeds = vec![(shreds, vec![Pubkey::new_unique()])];
-
-        let err = plan_feed_create(&feeds, 1).unwrap_err();
-
-        assert_eq!(
-            err.to_string(),
-            format!("feed {shreds} with one multicast group does not fit one transaction")
-        );
     }
 
     /// Both feeds have headroom in the device's metro, so both are selected, ordered by code.
@@ -3886,7 +3737,7 @@ mod tests {
         }
 
         /// Expect a new feed user: one CreateSubscribeUser that carries every feed and the groups
-        /// those feeds list, after a size check that reports a transaction at the limit.
+        /// those feeds list.
         pub fn expect_create_feed_user(
             &mut self,
             pk: Pubkey,
@@ -3894,69 +3745,52 @@ mod tests {
             feed_pks: Vec<Pubkey>,
             accesspass_pk: Option<Pubkey>,
         ) {
-            let group_pks = self.groups_of_feeds(&feed_pks);
-            self.expect_create_feed_user_split(
-                pk,
-                user,
-                &feed_pks,
-                PACKET_DATA_SIZE,
-                group_pks,
-                feed_pks.clone(),
-                accesspass_pk,
-            );
+            self.expect_create_feed_user_with_remaining(pk, user, feed_pks, vec![], accesspass_pk);
         }
 
-        /// The size check sees every feed in `all_feed_pks` with its groups and reports `size`.
-        /// The create then carries only `group_pks` and `feed_pks`.
-        #[allow(clippy::too_many_arguments)]
-        pub fn expect_create_feed_user_split(
+        /// The create returns `remaining_feed_pks` as the feeds that did not fit the transaction.
+        pub fn expect_create_feed_user_with_remaining(
             &mut self,
             pk: Pubkey,
             user: &User,
-            all_feed_pks: &[Pubkey],
-            size: usize,
-            group_pks: Vec<Pubkey>,
             feed_pks: Vec<Pubkey>,
+            remaining_feed_pks: Vec<Pubkey>,
             accesspass_pk: Option<Pubkey>,
         ) {
-            let command =
-                |group_pks: Vec<Pubkey>, feed_pks: Vec<Pubkey>| CreateSubscribeUserCommand {
-                    user_type: user.user_type,
-                    device_pk: user.device_pk,
-                    cyoa_type: UserCYOA::GREOverDIA,
-                    client_ip: user.client_ip,
-                    mgroup_pks: group_pks,
-                    publisher: false,
-                    subscriber: true,
-                    tunnel_endpoint: user.tunnel_endpoint,
-                    owner: None,
-                    feed_pks,
-                    accesspass_pk,
-                    ip_proof: None,
-                };
-            let everything = command(self.groups_of_feeds(all_feed_pks), all_feed_pks.to_vec());
-            self.ledger
-                .expect_create_subscribe_user_transaction_size()
-                .times(1)
-                .with(predicate::eq(everything))
-                .returning(move |_| Ok(size));
+            let command = CreateSubscribeUserCommand {
+                user_type: user.user_type,
+                device_pk: user.device_pk,
+                cyoa_type: UserCYOA::GREOverDIA,
+                client_ip: user.client_ip,
+                mgroup_pks: self.groups_of_feeds(&feed_pks),
+                publisher: false,
+                subscriber: true,
+                tunnel_endpoint: user.tunnel_endpoint,
+                owner: None,
+                feed_pks: feed_pks.clone(),
+                accesspass_pk,
+                ip_proof: None,
+            };
 
             let users = self.users.clone();
             let provisioned = self.provisioned_services.clone();
             let mut user = user.clone();
-            user.feed_pks = feed_pks.clone();
-            user.subscribers = group_pks.clone();
+            user.feed_pks = feed_pks
+                .into_iter()
+                .filter(|pk| !remaining_feed_pks.contains(pk))
+                .collect();
+            user.subscribers = self.groups_of_feeds(&user.feed_pks);
             self.ledger
                 .expect_create_subscribe_user()
                 .times(1)
-                .with(predicate::eq(command(group_pks, feed_pks)))
+                .with(predicate::eq(command))
                 .returning_st(move |_| {
                     users.lock().unwrap().insert(pk, user.clone());
                     provisioned
                         .lock()
                         .unwrap()
                         .insert(user.user_type.to_string());
-                    Ok(pk)
+                    Ok((pk, remaining_feed_pks.clone()))
                 });
         }
 
@@ -4017,7 +3851,7 @@ mod tests {
                     let ut = user.user_type.to_string();
                     users.lock().unwrap().insert(pk, user.clone());
                     provisioned.lock().unwrap().insert(ut);
-                    Ok(pk)
+                    Ok((pk, vec![]))
                 });
         }
 
@@ -6380,7 +6214,7 @@ mod tests {
         });
     }
 
-    // The create carries 3 of the 5 group and feed accounts, so kalshi joins through SubscribeFeed.
+    // The create returns kalshi as a feed that did not fit, so kalshi joins through SubscribeFeed.
     #[test]
     fn test_connect_command_subscribe_feed_sends_the_feeds_that_do_not_fit_with_subscribe_feed() {
         block_on(async {
@@ -6397,51 +6231,16 @@ mod tests {
 
             let user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_feed_user_split(
+            fixture.expect_create_feed_user_with_remaining(
                 user_pk,
                 &user,
-                &[shreds_pk, kalshi_pk],
-                PACKET_DATA_SIZE + 2 * BYTES_PER_EXTRA_ACCOUNT,
-                vec![g0, g1],
-                vec![shreds_pk],
+                vec![shreds_pk, kalshi_pk],
+                vec![kalshi_pk],
                 None,
             );
             fixture.expect_subscribe_feed(user_pk, vec![kalshi_pk]);
 
             let (result, output) = run(&fixture, feed_flags(&["shreds", "kalshi"], &[])).await;
-            assert!(result.is_ok(), "{:?}\n{output}", result.err());
-        });
-    }
-
-    // Shreds with all 3 groups is one account over the limit, so the create carries shreds with
-    // 2 groups, and SubscribeFeed adds the third group.
-    #[test]
-    fn test_connect_command_subscribe_feed_sends_part_of_a_feed_that_does_not_fit() {
-        block_on(async {
-            let mut fixture = TestFixture::new();
-            let (device_pk, device) = fixture.add_device(DeviceType::Hybrid, 100, true);
-            let (g0, g1, g2) = (
-                Pubkey::new_unique(),
-                Pubkey::new_unique(),
-                Pubkey::new_unique(),
-            );
-            let shreds_pk = fixture.add_feed("shreds", device.exchange_pk, vec![g0, g1, g2]);
-            fixture.seat_feeds(&[shreds_pk]);
-
-            let user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
-            let user_pk = Pubkey::new_unique();
-            fixture.expect_create_feed_user_split(
-                user_pk,
-                &user,
-                &[shreds_pk],
-                PACKET_DATA_SIZE + 1,
-                vec![g0, g1],
-                vec![shreds_pk],
-                None,
-            );
-            fixture.expect_subscribe_feed(user_pk, vec![shreds_pk]);
-
-            let (result, output) = run(&fixture, feed_flags(&["shreds"], &[])).await;
             assert!(result.is_ok(), "{:?}\n{output}", result.err());
         });
     }

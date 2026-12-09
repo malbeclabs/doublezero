@@ -1242,6 +1242,7 @@ export const PERMISSION_FLAG_QA = 1n << 12n;
 export const PERMISSION_FLAG_TOPOLOGY_ADMIN = 1n << 15n;
 export const PERMISSION_FLAG_RESOURCE_ADMIN = 1n << 16n;
 export const PERMISSION_FLAG_INDEX_ADMIN = 1n << 17n;
+export const PERMISSION_FLAG_BOND_ORACLE = 1n << 18n;
 
 const PERMISSION_STATUS_NAMES: Record<number, string> = {
   0: "none",

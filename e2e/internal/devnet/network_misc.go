@@ -81,12 +81,8 @@ func (n *MiscNetwork) Create(ctx context.Context) error {
 	// which is prone to "Pool overlaps" failures under concurrent shard load. Seed it with the
 	// unique network name so distinct link networks do not resolve to the same subnet. Create the
 	// docker network using the Docker API directly so we can set the MTU.
-	subnetCIDR, err := createNetworkWithSubnet(ctx, n.dn.linkNetworkAllocator, n.Name, func(subnetCIDR string) error {
-		subnet, err := netip.ParsePrefix(subnetCIDR)
-		if err != nil {
-			return fmt.Errorf("failed to parse subnet %q: %w", subnetCIDR, err)
-		}
-		_, err = n.dn.dockerClient.NetworkCreate(ctx, n.Name, client.NetworkCreateOptions{
+	subnetCIDR, err := createNetworkWithSubnet(ctx, n.dn.linkNetworkAllocator, n.Name, func(subnet netip.Prefix) error {
+		_, err := n.dn.dockerClient.NetworkCreate(ctx, n.Name, client.NetworkCreateOptions{
 			Driver:     "bridge",
 			Attachable: false,
 			Labels:     labels,

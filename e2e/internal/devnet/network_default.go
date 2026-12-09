@@ -69,11 +69,7 @@ func (n *DefaultNetwork) Create(ctx context.Context) error {
 	// the chosen CIDR is already taken by a leftover or concurrently-created network. This range is
 	// kept separate from the CYOA network (9.128.0.0/9) to avoid conflicts in tests that detect
 	// interfaces by IP range.
-	subnetCIDR, err := createNetworkWithSubnet(ctx, n.dn.defaultNetworkAllocator, n.dn.Spec.DeployID, func(subnetCIDR string) error {
-		subnet, err := netip.ParsePrefix(subnetCIDR)
-		if err != nil {
-			return fmt.Errorf("failed to parse subnet %q: %w", subnetCIDR, err)
-		}
+	subnetCIDR, err := createNetworkWithSubnet(ctx, n.dn.defaultNetworkAllocator, n.dn.Spec.DeployID, func(subnet netip.Prefix) error {
 		//nolint:staticcheck // SA1019
 		req := testcontainers.GenericNetworkRequest{
 			NetworkRequest: testcontainers.NetworkRequest{
@@ -89,7 +85,7 @@ func (n *DefaultNetwork) Create(ctx context.Context) error {
 			},
 		}
 		//nolint:staticcheck // SA1019
-		_, err = testcontainers.GenericNetwork(ctx, req)
+		_, err := testcontainers.GenericNetwork(ctx, req)
 		return err
 	})
 	if err != nil {

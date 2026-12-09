@@ -8,6 +8,7 @@ use svm_hash::sha2::{Hash, hashv};
 #[repr(C)]
 pub struct ConfigureFeedPublisherRewardsAuthMessage {
     pub program_id: Pubkey,
+    pub genesis_hash: Pubkey,
     pub node_id: Pubkey,
     pub rewards_token_owner_key: Pubkey,
     pub rewards_token_mint_key: Pubkey,
@@ -15,7 +16,7 @@ pub struct ConfigureFeedPublisherRewardsAuthMessage {
 }
 
 impl ConfigureFeedPublisherRewardsAuthMessage {
-    pub const DOMAIN_TAG: &'static [u8] = b"dz::configure_feed_publisher_rewards::v1";
+    pub const DOMAIN_TAG: &'static [u8] = b"dz::configure_feed_publisher_rewards::v2";
 
     pub const OFFCHAIN_MESSAGE_LENGTH: u16 = 64;
 
@@ -46,6 +47,7 @@ mod tests {
     fn test_hex_matches_the_program_for_fixed_terms() {
         let message = ConfigureFeedPublisherRewardsAuthMessage {
             program_id: Pubkey::new_from_array([1; 32]),
+            genesis_hash: Pubkey::new_from_array([5; 32]),
             node_id: Pubkey::new_from_array([2; 32]),
             rewards_token_owner_key: Pubkey::new_from_array([3; 32]),
             rewards_token_mint_key: Pubkey::new_from_array([4; 32]),
@@ -55,7 +57,7 @@ mod tests {
         // What the feed program's own `to_hex_encoded` returns for these terms.
         assert_eq!(
             &message.to_hex_encoded(),
-            b"6040372327b222e7b13d81f07efb1947de00bf3897bd820628eebaf31b441acc"
+            b"aa053dd621d18efdeab89ff90ccbab472d8af3314f00ce36a93865ea2950b704"
         );
     }
 
@@ -66,6 +68,7 @@ mod tests {
         let keypair = Keypair::new();
         let hex = ConfigureFeedPublisherRewardsAuthMessage {
             program_id: *crate::feed_subscription::ID,
+            genesis_hash: Pubkey::new_unique(),
             node_id: keypair.pubkey(),
             rewards_token_owner_key: Pubkey::new_unique(),
             rewards_token_mint_key: Pubkey::new_unique(),

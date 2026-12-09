@@ -1,7 +1,7 @@
 use std::{io::Write, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use doublezero_cli_core::CliContext;
 use doublezero_solana_client_tools::rpc::SolanaConnectionOptions;
 use doublezero_solana_sdk::feed_subscription::{
@@ -69,6 +69,16 @@ impl PrepareOffchainMessageCommand {
         let rewards_token_mint_key = self.rewards_token_mint.try_resolve(&connection).await?;
         super::try_check_feed_publishers_reward_token(&connection, &rewards_token_mint_key).await?;
 
+        let genesis_hash = connection
+            .get_genesis_hash()
+            .await
+            .context("reading the genesis hash")?;
+        let cluster = connection
+            .try_network_environment()
+            .await
+            .context("reading the cluster")?
+            .to_possible_value()
+            .expect("every cluster has a name");
         let current_slot = connection
             .get_slot()
             .await
@@ -77,6 +87,7 @@ impl PrepareOffchainMessageCommand {
 
         let hex = ConfigureFeedPublisherRewardsAuthMessage {
             program_id: *ID,
+            genesis_hash: Pubkey::from(genesis_hash.to_bytes()),
             node_id: self.node_id,
             rewards_token_owner_key: self.rewards_token_owner_key,
             rewards_token_mint_key,
@@ -92,11 +103,18 @@ impl PrepareOffchainMessageCommand {
                 serde_json::json!({
                     "hex": hex,
                     "deadline_slot": deadline_slot,
+                    "cluster": cluster.get_name(),
+                    "genesis_hash": genesis_hash.to_string(),
                 })
             )?;
         } else {
             writeln!(out, "Hex message:    {hex}")?;
             writeln!(out, "Deadline slot:  {deadline_slot}")?;
+            writeln!(
+                out,
+                "Cluster:        {} ({genesis_hash})",
+                cluster.get_name()
+            )?;
             writeln!(out)?;
             writeln!(out, "Sign with:")?;
             writeln!(

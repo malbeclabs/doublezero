@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `feed_subscription`: `ConfigureFeedPublisherRewardsAuthMessage` holds the cluster's genesis hash, and its domain tag is `v2`. A signature for a message without the genesis hash no longer verifies (malbeclabs/infra#4119)
 - remove the `shred_subscription` module, because the shred-subscription program is closed on Solana mainnet-beta and devnet. `environment_usdc_token_mint_key` returns the same USDC mints as before.
 - `feed_subscription`: add the `ConfigureFeedPublisherRewards` instruction with its `ValidatorOffchainAuthorization` and account list, the `ConfigureFeedPublisherRewardsAuthMessage` a validator identity signs offchain, the `FeedPublishersRewardToken` enabled flag, and the `FeedPublisherRewards` and `FeedPublishersRewardToken` PDA helpers (malbeclabs/infra#3109)
 - `feed_subscription`: add the `ClaimFeedValidatorClientRewards` instruction with its account list, the `FeedDistribution` feed key and month, the `ProgramConfig` oracle key, and the `find_claim_holding_address` and `find_feed_distribution_journal_address` PDA helpers (malbeclabs/infra#3206)

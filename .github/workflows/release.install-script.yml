@@ -20,12 +20,17 @@ permissions: {}
 env:
   AWS_REGION: us-east-1
   AWS_ROLE_ARN: arn:aws:iam::967501763874:role/github-get-doublezero-install
+  # Names the CloudTrail session after the run, so each write traces back to it.
+  AWS_ROLE_SESSION_NAME: doublezero-${{ github.run_id }}
   BUCKET: doublezero-install-967501763874
   DISTRIBUTION_ID: E3RHVENYEH05TJ
 
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # The role trusts only main, so a dispatch from a branch is skipped rather than denied.
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 10
     permissions:
       id-token: write # assume the AWS deploy role via OIDC
       contents: read
@@ -38,9 +43,11 @@ jobs:
       # assumes AWS_ROLE_ARN from this token file itself.
       - name: Fetch the OIDC token for AWS
         run: |
-          set -o pipefail
-          curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -er .value > "$RUNNER_TEMP/aws-oidc-token"
+          set -euo pipefail
+          token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -er .value)
+          echo "::add-mask::$token"
+          printf '%s' "$token" > "$RUNNER_TEMP/aws-oidc-token"
           echo "AWS_WEB_IDENTITY_TOKEN_FILE=$RUNNER_TEMP/aws-oidc-token" >> "$GITHUB_ENV"
 
       - name: Upload install scripts

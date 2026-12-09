@@ -2,7 +2,8 @@ name: release.install-script
 
 # Publishes client/install.sh to the CDN behind https://get.doublezero.xyz/install.
 # Uploads to the doublezero-install-967501763874 S3 bucket and invalidates the CloudFront
-# distribution. Auth is GitHub OIDC into a main-only deploy role (no static keys).
+# distribution. Auth is GitHub OIDC into a main-only deploy role (no static keys): the
+# AWS CLI assumes AWS_ROLE_ARN with the token in AWS_WEB_IDENTITY_TOKEN_FILE.
 # Infra is documented in the infra repo runbook: install-script-hosting.md.
 on:
   push:
@@ -18,13 +19,18 @@ permissions: {}
 
 env:
   AWS_REGION: us-east-1
-  DEPLOY_ROLE: arn:aws:iam::967501763874:role/github-get-doublezero-install
+  AWS_ROLE_ARN: arn:aws:iam::967501763874:role/github-get-doublezero-install
+  # Names the CloudTrail session after the run, so each write traces back to it.
+  AWS_ROLE_SESSION_NAME: doublezero-${{ github.run_id }}
   BUCKET: doublezero-install-967501763874
   DISTRIBUTION_ID: E3RHVENYEH05TJ
 
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # The role trusts only main, so a dispatch from a branch is skipped rather than denied.
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 10
     permissions:
       id-token: write # assume the AWS deploy role via OIDC
       contents: read
@@ -33,10 +39,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
-        with:
-          role-to-assume: ${{ env.DEPLOY_ROLE }}
-          aws-region: ${{ env.AWS_REGION }}
+      # The org's action allowlist excludes aws-actions/configure-aws-credentials. The AWS CLI
+      # assumes AWS_ROLE_ARN from this token file itself.
+      - name: Fetch the OIDC token for AWS
+        run: |
+          set -euo pipefail
+          token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -er .value)
+          echo "::add-mask::$token"
+          printf '%s' "$token" > "$RUNNER_TEMP/aws-oidc-token"
+          echo "AWS_WEB_IDENTITY_TOKEN_FILE=$RUNNER_TEMP/aws-oidc-token" >> "$GITHUB_ENV"
 
       - name: Upload install scripts
         run: |

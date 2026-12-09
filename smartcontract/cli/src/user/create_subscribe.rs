@@ -29,7 +29,7 @@ pub struct CreateSubscribeUserCliCommand {
     #[arg(short, long, default_value_t = false)]
     pub allocate_addr: bool,
     /// Multicast group publisher Pubkey or code
-    #[arg(long)]
+    #[arg(long, conflicts_with = "subscriber")]
     pub publisher: Option<String>,
     /// Multicast group subscriber Pubkey or code. Repeat the flag to send several groups.
     #[arg(long)]
@@ -148,8 +148,12 @@ impl CreateSubscribeUserCliCommand {
                 .collect();
             writeln!(
                 out,
-                "Feeds that did not fit the transaction: {}",
+                "Feeds to join after the user activates: {}",
                 feeds.join(", ")
+            )?;
+            writeln!(
+                out,
+                "Run 'doublezero connect multicast --subscribe-feed' on the client to join them."
             )?;
         }
 
@@ -605,6 +609,36 @@ mod tests {
             .execute(&ctx, &client, &mut output),
         );
         assert!(res.is_ok(), "{res:?}");
+    }
+
+    #[test]
+    fn test_cli_user_create_subscribe_refuses_publisher_with_subscriber() {
+        use clap::{error::ErrorKind, Parser};
+
+        #[derive(Parser, Debug)]
+        struct TestCli {
+            #[command(flatten)]
+            create: CreateSubscribeUserCliCommand,
+        }
+
+        let parse = |args: &[&str]| {
+            TestCli::try_parse_from(
+                ["test", "--device", "device1", "--client-ip", "100.0.0.1"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+            .map(|_| ())
+            .map_err(|e| e.kind())
+        };
+        assert_eq!(parse(&["--publisher", "mg1"]), Ok(()));
+        assert_eq!(
+            parse(&["--subscriber", "mg1", "--subscriber", "mg2"]),
+            Ok(())
+        );
+        assert_eq!(
+            parse(&["--publisher", "mg1", "--subscriber", "mg1"]),
+            Err(ErrorKind::ArgumentConflict)
+        );
     }
 
     // A get_feed failure (e.g. an ambiguous code spanning metros) is surfaced with the

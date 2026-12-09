@@ -26,7 +26,10 @@ use doublezero_sdk::{
 use doublezero_serviceability::{
     pda::get_accesspass_pda,
     processors::multicastgroup::subscribe_feed::MAX_USER_FEEDS,
-    state::accesspass::{AccessPass, AccessPassType, FeedSeat},
+    state::{
+        accesspass::{AccessPass, AccessPassType, FeedSeat},
+        feed::FeedStatus,
+    },
 };
 use indicatif::ProgressBar;
 use solana_sdk::pubkey::Pubkey;
@@ -342,7 +345,7 @@ fn require_accesspass<L: LedgerClient, W: Write>(
 }
 
 /// Read the AccessPass that `--access-pass` selects for the user that a feed join creates.
-/// `CreateUser` accepts only the payer's pass at `client_ip` or at 0.0.0.0, and only a pass with
+/// `CreateSubscribeUser` accepts only the payer's pass at `client_ip` or at 0.0.0.0, and only a pass with
 /// feeds can serve the join.
 fn get_selected_accesspass<L: LedgerClient>(
     ledger: &L,
@@ -1685,9 +1688,8 @@ impl Connect {
             }
         };
 
-        // Refuse here what the program would refuse after the create: by then the bare user
-        // would already exist, holding a multicast slot and a device seat for nothing.
-        // Read the pass that SubscribeFeed takes the seats from.
+        // Refuse here what the program would refuse in the create or in the SubscribeFeed after
+        // it. Read the pass that the join takes the seats from.
         let accesspass = match (mcast_user, self.access_pass) {
             (Some((user_pk, user)), _) => {
                 ledger.resolve_user_accesspass(*user_pk, user, self.access_pass)?
@@ -1751,7 +1753,8 @@ impl Connect {
                 remaining.len() + new_feeds
             );
         }
-        // SubscribeFeed takes a pass seat for a user that holds none. A new user holds none.
+        // The join takes a pass seat for a user that holds none. CreateSubscribeUser takes it for
+        // a new user.
         if mcast_user.is_none_or(|(_, user)| !user.holds_pass_seat) {
             require_free_pass_seat(&accesspass)?;
         }
@@ -2852,10 +2855,13 @@ fn select_purchased_feeds(
         if held_feed_pks.contains(&seat.feed_key) {
             // A create that did not fit one transaction leaves a held feed without some of its
             // groups. SubscribeFeed adds the missing groups and takes no second seat.
+            // SubscribeFeed refuses a feed that is not active or retiring.
             let missing_groups = feeds.get(&seat.feed_key).is_some_and(|feed| {
-                feed.groups
-                    .iter()
-                    .any(|group| !subscribed_group_pks.contains(group))
+                matches!(feed.status, FeedStatus::Active | FeedStatus::Retiring)
+                    && feed
+                        .groups
+                        .iter()
+                        .any(|group| !subscribed_group_pks.contains(group))
             });
             if missing_groups {
                 selection.join.push(seat.feed_key);
@@ -3062,7 +3068,8 @@ mod tests {
         assert_eq!(selection.full, vec![kalshi_pk]);
     }
 
-    /// A feed already held is reported as held and never re-joined, so a re-run is a no-op.
+    /// A held feed with all its groups is reported as held and not joined again, so a re-run is a
+    /// no-op.
     #[test]
     fn test_select_purchased_feeds_reports_held_feeds_separately() {
         let exchange = Pubkey::new_unique();
@@ -3099,6 +3106,7 @@ mod tests {
             shreds_pk,
             Feed {
                 groups: vec![g0, g1],
+                status: FeedStatus::Active,
                 ..feed_in("shreds", exchange)
             },
         );
@@ -3109,6 +3117,29 @@ mod tests {
         assert_eq!(selection.join, vec![shreds_pk]);
         assert!(selection.held.is_empty());
         assert!(selection.full.is_empty());
+    }
+
+    // SubscribeFeed refuses a halted feed, so a halted shreds with a missing group stays held.
+    #[test]
+    fn test_select_purchased_feeds_keeps_a_halted_feed_with_missing_groups_held() {
+        let exchange = Pubkey::new_unique();
+        let shreds_pk = Pubkey::new_unique();
+        let (g0, g1) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let mut feeds = HashMap::new();
+        feeds.insert(
+            shreds_pk,
+            Feed {
+                groups: vec![g0, g1],
+                status: FeedStatus::Halted,
+                ..feed_in("shreds", exchange)
+            },
+        );
+        let seats = [seat(shreds_pk, 1, 1)];
+
+        let selection = select_purchased_feeds(&seats, &feeds, &exchange, &[shreds_pk], &[g0]);
+
+        assert!(selection.join.is_empty());
+        assert_eq!(selection.held, vec![shreds_pk]);
     }
 
     /// A feed serving another exchange lands in other_metro, never in join.
@@ -6237,10 +6268,10 @@ mod tests {
         });
     }
 
-    /// `--subscribe-feed` on a fresh IP creates a bare Multicast user (no group, no tenant), then
-    /// joins the feed with one SubscribeFeed covering it.
+    /// `--subscribe-feed` on a fresh IP creates a Multicast user with the feed and its groups in
+    /// one CreateSubscribeUser.
     #[test]
-    fn test_connect_command_subscribe_feed_creates_bare_user() {
+    fn test_connect_command_subscribe_feed_creates_user_with_feed() {
         block_on(async {
             let mut fixture = TestFixture::new();
             let (device_pk, device) = fixture.add_device(DeviceType::Hybrid, 100, true);

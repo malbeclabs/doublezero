@@ -25,8 +25,12 @@ use super::{
 };
 use crate::{
     processors::{
-        feed::{check_feed_covers_group, take_feed_seat},
-        multicastgroup::subscribe::{check_mgroup_allowlists, update_user_multicastgroup_roles},
+        feed::require_feed_admits,
+        multicastgroup::{
+            feed::load_feeds,
+            subscribe::{check_mgroup_allowlists, update_user_multicastgroup_roles},
+            subscribe_feed::MAX_USER_FEEDS,
+        },
         validation::validate_program_account,
     },
     state::{accesspass::AccessPassType, multicastgroup::MulticastGroup},
@@ -57,7 +61,7 @@ pub struct UserCreateSubscribeArgs {
     #[incremental(default = None)]
     pub ip_proof: Option<IpOwnershipProof>,
     /// Number of additional writable MulticastGroup accounts following the dz_prefix
-    /// blocks (before the optional EdgeSeat feed account). The user is subscribed to the
+    /// blocks (before the EdgeSeat feed accounts). The user is subscribed to the
     /// primary group plus every extra group atomically, before resource allocation and
     /// activation. Old encodings without this byte decode as 0 (single-group behavior).
     #[incremental(default = 0)]
@@ -121,13 +125,13 @@ pub fn process_create_subscribe_user(
     .expect("dz_prefix_count > 0 guarantees Some");
 
     // Trailing layout after the resource-extension accounts:
-    // [mgroup₁..mgroupₙ, feed?, payer, system, permission?]. The extra multicast groups
-    // (batch subscription, counted by args.extra_group_count) come first; the optional Feed
-    // account (EdgeSeat metro gate — the feed covering the device's exchange and listing the
-    // target multicast groups) follows; the payer's Permission PDA (appended by the SDK
-    // unconditionally, authorizing a USER_ADMIN owner-override inside create_user_core when
-    // initialized) is last. split_trailing_permission identifies the Permission by PDA
-    // match rather than by position, so the variable-length regions never confuse it.
+    // [mgroup₁..mgroupₙ, feed₁..feedₘ, payer, system, permission?]. The extra multicast groups
+    // (batch subscription, counted by args.extra_group_count) come first. Every account after
+    // them is a feed. An old client sends at most one feed.
+    // The payer's Permission PDA (appended by the SDK unconditionally, authorizing a USER_ADMIN
+    // owner-override inside create_user_core when initialized) is last.
+    // split_trailing_permission identifies the Permission by PDA match rather than by
+    // position, so the variable-length regions never confuse it.
     let remaining: Vec<&AccountInfo> = accounts_iter.collect();
     let (payer_account, system_program, leading, permission_account) =
         split_trailing_permission(program_id, &remaining)?;
@@ -140,8 +144,7 @@ pub fn process_create_subscribe_user(
         );
         return Err(DoubleZeroError::InvalidArgument.into());
     }
-    let (extra_group_accounts, rest) = leading.split_at(extra_group_count);
-    let feed_account = rest.first().copied();
+    let (extra_group_accounts, feed_accounts) = leading.split_at(extra_group_count);
 
     validate_program_account!(
         mgroup_account,
@@ -229,13 +232,34 @@ pub fn process_create_subscribe_user(
         return Err(ProgramError::AccountAlreadyInitialized);
     };
 
-    check_group_access(
-        program_id,
-        &mut result,
-        value,
-        mgroup_account,
-        mgroup_is_private,
-        feed_account,
+    let edge_seat = value.user_type == UserType::Multicast
+        && matches!(
+            result.accesspass.accesspass_type,
+            AccessPassType::EdgeSeat(_)
+        );
+    let feed_groups: Vec<Pubkey> = if edge_seat {
+        std::iter::once((mgroup_account, mgroup_is_private))
+            .chain(
+                extra_group_accounts
+                    .iter()
+                    .copied()
+                    .zip(extra_groups_are_private.iter().copied()),
+            )
+            .filter(|(_, private)| !private)
+            .map(|(account, _)| *account.key)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !feed_groups.is_empty() {
+        add_feeds_to_user(program_id, &mut result, feed_accounts, &feed_groups)?;
+    }
+
+    check_mgroup_allowlists(
+        &result.accesspass,
+        mgroup_account.key,
+        value.publisher,
+        value.subscriber && !feed_groups.contains(mgroup_account.key),
     )?;
     let subscribe_result = update_user_multicastgroup_roles(
         mgroup_account,
@@ -246,16 +270,12 @@ pub fn process_create_subscribe_user(
 
     // Each extra group follows the same rules as the main group. Any failure aborts the whole
     // instruction.
-    for (extra_group_account, extra_group_is_private) in
-        extra_group_accounts.iter().zip(extra_groups_are_private)
-    {
-        check_group_access(
-            program_id,
-            &mut result,
-            value,
-            extra_group_account,
-            extra_group_is_private,
-            feed_account,
+    for extra_group_account in extra_group_accounts {
+        check_mgroup_allowlists(
+            &result.accesspass,
+            extra_group_account.key,
+            value.publisher,
+            value.subscriber && !feed_groups.contains(extra_group_account.key),
         )?;
         let extra_result = update_user_multicastgroup_roles(
             extra_group_account,
@@ -315,49 +335,50 @@ pub fn process_create_subscribe_user(
     Ok(())
 }
 
-// On an edge_seat pass, a multicast user joins a group that is not private through a feed on the
-// pass. For the first such group, `take_feed_seat` takes a seat on the feed and the user records
-// the feed. For each later group, `check_feed_covers_group` checks that the same feed lists it.
-// A feed seat lets the user subscribe without the subscriber allowlist. It does not let the user
-// publish, so a publisher must always be on the publisher allowlist.
-fn check_group_access(
+// On an edge_seat pass, a multicast user joins each public group through a feed on the pass. Each
+// public group in the call must be on one of the feeds, and each feed must list one of those
+// groups. For each feed, the program adds 1 to the user count on the pass and adds the feed to
+// the user. A feed lets the user subscribe to its groups without the subscriber allowlist. A feed
+// does not let the user publish, so a publisher must always be on the publisher allowlist.
+fn add_feeds_to_user(
     program_id: &Pubkey,
     result: &mut CreateUserCoreResult,
-    value: &UserCreateSubscribeArgs,
-    group_account: &AccountInfo,
-    group_is_private: bool,
-    feed_account: Option<&AccountInfo>,
+    feed_accounts: &[&AccountInfo],
+    feed_groups: &[Pubkey],
 ) -> ProgramResult {
-    let feed_gated = !group_is_private
-        && value.user_type == UserType::Multicast
-        && matches!(
-            result.accesspass.accesspass_type,
-            AccessPassType::EdgeSeat(_)
-        );
-    if feed_gated {
-        if result.user.feed_pks.is_empty() {
-            let feed_key = take_feed_seat(
-                program_id,
-                &mut result.accesspass,
-                &result.device.exchange_pk,
-                Some(group_account.key),
-                feed_account,
-            )?;
-            result.user.feed_pks.push(feed_key);
-        } else {
-            check_feed_covers_group(
-                program_id,
-                &result.accesspass,
-                &result.device.exchange_pk,
-                Some(group_account.key),
-                feed_account,
-            )?;
-        }
+    if feed_accounts.is_empty() {
+        return Err(DoubleZeroError::FeedAccountRequired.into());
     }
-    check_mgroup_allowlists(
+    if feed_accounts.len() > MAX_USER_FEEDS {
+        msg!(
+            "the call names {} feeds; a user may hold at most {}",
+            feed_accounts.len(),
+            MAX_USER_FEEDS
+        );
+        return Err(DoubleZeroError::UserFeedLimitExceeded.into());
+    }
+    let feeds = load_feeds(
+        program_id,
         &result.accesspass,
-        group_account.key,
-        value.publisher,
-        value.subscriber && !feed_gated,
-    )
+        &result.device.exchange_pk,
+        feed_accounts,
+        &[],
+    )?;
+    if let Some(group) = feed_groups
+        .iter()
+        .find(|group| !feeds.iter().any(|(_, feed)| feed.groups.contains(group)))
+    {
+        msg!("No feed in the call lists group {}", group);
+        return Err(DoubleZeroError::GroupNotInFeed.into());
+    }
+    for (feed_key, feed) in &feeds {
+        if !feed_groups.iter().any(|group| feed.groups.contains(group)) {
+            msg!("Feed {} lists no group in the call", feed_key);
+            return Err(DoubleZeroError::FeedListsNoGroup.into());
+        }
+        require_feed_admits(feed_key, feed)?;
+        result.accesspass.try_take_feed_seat(feed_key)?;
+        result.user.feed_pks.push(*feed_key);
+    }
+    Ok(())
 }

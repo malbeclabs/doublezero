@@ -452,40 +452,16 @@ async fn try_create_user_at(
     feed: Pubkey,
     group: Pubkey,
 ) -> Result<(), BanksClientError> {
-    let (user_pubkey, _) = get_user_pda(&fixture.program_id, &ip, UserType::Multicast);
-    let recent_blockhash = wait_for_new_blockhash(&mut fixture.banks_client).await;
-    let accounts = vec![
-        AccountMeta::new(user_pubkey, false),
-        AccountMeta::new(fixture.device_pubkey, false),
-        AccountMeta::new(group, false),
-        AccountMeta::new(fixture.accesspass_pubkey, false),
-        AccountMeta::new(fixture.globalstate_pubkey, false),
-        AccountMeta::new(fixture.user_tunnel_block, false),
-        AccountMeta::new(fixture.multicast_publisher_block, false),
-        AccountMeta::new(fixture.tunnel_ids, false),
-        AccountMeta::new(fixture.dz_prefix_block, false),
-        AccountMeta::new_readonly(feed, false),
-    ];
-    let mut tx = create_transaction_with_extra_accounts(
-        fixture.program_id,
-        &DoubleZeroInstruction::CreateSubscribeUser(UserCreateSubscribeArgs {
-            user_type: UserType::Multicast,
-            cyoa_type: UserCYOA::GREOverDIA,
-            client_ip: ip,
-            publisher: false,
-            subscriber: true,
-            tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
-            dz_prefix_count: 1,
-            owner: Pubkey::default(),
-            ip_proof: None,
-            extra_group_count: 0,
-        }),
-        &accounts,
-        &fixture.payer,
-        &[],
-    );
-    tx.try_sign(&[&fixture.payer], recent_blockhash).unwrap();
-    fixture.banks_client.process_transaction(tx).await
+    try_create_subscribe_user_at(
+        fixture,
+        UserType::Multicast,
+        ip,
+        &[group],
+        &[feed],
+        false,
+        true,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1065,7 +1041,7 @@ async fn test_duplicate_feed_rejected() {
     let err = join(&mut fixture, &[feed, feed], &[groups[1]])
         .await
         .unwrap_err();
-    assert_custom_error(&err, 65);
+    assert_custom_error(&err, custom_code(DoubleZeroError::DuplicateFeed));
 }
 
 // Naming the departing feed as retained would make every one of its groups look covered, so nothing
@@ -1399,6 +1375,183 @@ async fn test_duplicate_create_subscribe_user_rejected() {
     assert_eq!(read_user(&mut fixture).await.subscribers, vec![groups[0]]);
 }
 
+async fn try_create_with_feeds(
+    fixture: &mut Fixture,
+    groups: &[Pubkey],
+    feeds: &[Pubkey],
+) -> Result<(), BanksClientError> {
+    let ip = fixture.user_ip;
+    try_create_subscribe_user_at(fixture, UserType::Multicast, ip, groups, feeds, false, true).await
+}
+
+async fn assert_no_user(fixture: &mut Fixture) {
+    assert!(
+        get_account_data(&mut fixture.banks_client, fixture.user_pubkey)
+            .await
+            .is_none(),
+        "the failed create must not leave a user"
+    );
+}
+
+#[tokio::test]
+async fn test_create_subscribe_user_takes_a_seat_on_each_feed() {
+    let mut fixture = setup([100, 0, 0, 73]).await;
+    let (exchange, groups) = (fixture.exchange_pubkey, fixture.groups.clone());
+    let feed1 = create_feed(&mut fixture, "feed1", exchange, vec![groups[0]]).await;
+    let feed2 = create_feed(&mut fixture, "feed2", exchange, vec![groups[1], groups[2]]).await;
+    set_accesspass_feeds(&mut fixture, vec![seat(feed1, 1), seat(feed2, 1)]).await;
+
+    try_create_with_feeds(
+        &mut fixture,
+        &[groups[0], groups[1], groups[2]],
+        &[feed1, feed2],
+    )
+    .await
+    .unwrap();
+
+    let user = read_user(&mut fixture).await;
+    assert_eq!(user.subscribers, vec![groups[0], groups[1], groups[2]]);
+    assert_eq!(user.feed_pks, vec![feed1, feed2]);
+    let pass = read_pass(&mut fixture).await;
+    assert_eq!(seat_users(&pass, &feed1), 1);
+    assert_eq!(seat_users(&pass, &feed2), 1);
+    assert_eq!(pass.public_multicast_user_count, 1);
+}
+
+// The seat cap of 1 shows that SubscribeFeed takes no second seat on a feed the user holds.
+#[tokio::test]
+async fn test_create_subscribe_user_with_part_of_a_feed_then_subscribe_feed_adds_the_rest() {
+    let mut fixture = setup([100, 0, 0, 74]).await;
+    let (exchange, groups) = (fixture.exchange_pubkey, fixture.groups.clone());
+    let feed = create_feed(
+        &mut fixture,
+        "feed1",
+        exchange,
+        vec![groups[0], groups[1], groups[2]],
+    )
+    .await;
+    set_accesspass_feeds(&mut fixture, vec![seat(feed, 1)]).await;
+
+    try_create_with_feeds(&mut fixture, &[groups[0]], &[feed])
+        .await
+        .unwrap();
+    assert_eq!(read_user(&mut fixture).await.subscribers, vec![groups[0]]);
+
+    join(&mut fixture, &[feed], &[groups[1], groups[2]])
+        .await
+        .unwrap();
+
+    let user = read_user(&mut fixture).await;
+    assert_eq!(user.subscribers, vec![groups[0], groups[1], groups[2]]);
+    assert_eq!(user.feed_pks, vec![feed]);
+    assert_eq!(seat_users(&read_pass(&mut fixture).await, &feed), 1);
+}
+
+#[tokio::test]
+async fn test_create_subscribe_user_group_on_no_feed_rejected() {
+    let mut fixture = setup([100, 0, 0, 75]).await;
+    let (exchange, groups) = (fixture.exchange_pubkey, fixture.groups.clone());
+    let feed1 = create_feed(&mut fixture, "feed1", exchange, vec![groups[0]]).await;
+    let feed2 = create_feed(&mut fixture, "feed2", exchange, vec![groups[1]]).await;
+    set_accesspass_feeds(&mut fixture, vec![seat(feed1, 1), seat(feed2, 1)]).await;
+
+    let err = try_create_with_feeds(
+        &mut fixture,
+        &[groups[0], groups[1], groups[2]],
+        &[feed1, feed2],
+    )
+    .await
+    .unwrap_err();
+    assert_custom_error(&err, custom_code(DoubleZeroError::GroupNotInFeed));
+
+    assert_no_user(&mut fixture).await;
+    let pass = read_pass(&mut fixture).await;
+    assert_eq!(seat_users(&pass, &feed1), 0);
+    assert_eq!(seat_users(&pass, &feed2), 0);
+}
+
+#[tokio::test]
+async fn test_create_subscribe_user_feed_with_no_group_in_the_call_rejected() {
+    let mut fixture = setup([100, 0, 0, 76]).await;
+    let (exchange, groups) = (fixture.exchange_pubkey, fixture.groups.clone());
+    let feed1 = create_feed(&mut fixture, "feed1", exchange, vec![groups[0]]).await;
+    let feed2 = create_feed(&mut fixture, "feed2", exchange, vec![groups[1]]).await;
+    set_accesspass_feeds(&mut fixture, vec![seat(feed1, 1), seat(feed2, 1)]).await;
+
+    let err = try_create_with_feeds(&mut fixture, &[groups[0]], &[feed1, feed2])
+        .await
+        .unwrap_err();
+    assert_custom_error(&err, custom_code(DoubleZeroError::FeedListsNoGroup));
+
+    assert_no_user(&mut fixture).await;
+    let pass = read_pass(&mut fixture).await;
+    assert_eq!(seat_users(&pass, &feed1), 0);
+    assert_eq!(seat_users(&pass, &feed2), 0);
+}
+
+#[tokio::test]
+async fn test_create_subscribe_user_duplicate_feed_rejected() {
+    let mut fixture = setup([100, 0, 0, 77]).await;
+    let (exchange, groups) = (fixture.exchange_pubkey, fixture.groups.clone());
+    let feed = create_feed(&mut fixture, "feed1", exchange, vec![groups[0]]).await;
+    set_accesspass_feeds(&mut fixture, vec![seat(feed, 2)]).await;
+
+    let err = try_create_with_feeds(&mut fixture, &[groups[0]], &[feed, feed])
+        .await
+        .unwrap_err();
+    assert_custom_error(&err, custom_code(DoubleZeroError::DuplicateFeed));
+
+    assert_no_user(&mut fixture).await;
+    assert_eq!(seat_users(&read_pass(&mut fixture).await, &feed), 0);
+}
+
+#[tokio::test]
+async fn test_create_subscribe_user_past_the_user_feed_cap_rejected() {
+    let mut fixture = setup([100, 0, 0, 78]).await;
+    let (exchange, groups) = (fixture.exchange_pubkey, fixture.groups.clone());
+    let mut feeds = Vec::new();
+    for i in 0..=MAX_USER_FEEDS {
+        feeds.push(create_feed(&mut fixture, &format!("feed{i}"), exchange, vec![groups[0]]).await);
+    }
+    let seats = feeds.iter().map(|k| seat(*k, 1)).collect();
+    set_accesspass_feeds(&mut fixture, seats).await;
+
+    let err = try_create_with_feeds(&mut fixture, &[groups[0]], &feeds)
+        .await
+        .unwrap_err();
+    assert_custom_error(&err, custom_code(DoubleZeroError::UserFeedLimitExceeded));
+    assert_no_user(&mut fixture).await;
+
+    try_create_with_feeds(&mut fixture, &[groups[0]], &feeds[..MAX_USER_FEEDS])
+        .await
+        .unwrap();
+    assert_eq!(
+        read_user(&mut fixture).await.feed_pks,
+        feeds[..MAX_USER_FEEDS].to_vec()
+    );
+}
+
+// The scarce feed is full, so the create fails and takes no seat on the open feed.
+#[tokio::test]
+async fn test_create_subscribe_user_full_feed_rolls_back_every_seat() {
+    let mut fixture = setup([100, 0, 0, 79]).await;
+    let (exchange, groups) = (fixture.exchange_pubkey, fixture.groups.clone());
+    let open = create_feed(&mut fixture, "open", exchange, vec![groups[0]]).await;
+    let scarce = create_feed(&mut fixture, "scarce", exchange, vec![groups[1]]).await;
+    set_accesspass_feeds(&mut fixture, vec![seat(open, 2), seat(scarce, 1)]).await;
+    create_user_at(&mut fixture, [100, 0, 0, 80].into(), scarce, groups[1]).await;
+
+    let err = try_create_with_feeds(&mut fixture, &[groups[0], groups[1]], &[open, scarce])
+        .await
+        .unwrap_err();
+    assert_custom_error(&err, custom_code(DoubleZeroError::FeedSeatFull));
+
+    assert_no_user(&mut fixture).await;
+    let pass = read_pass(&mut fixture).await;
+    assert_eq!(seat_users(&pass, &open), 0);
+    assert_eq!(seat_users(&pass, &scarce), 1);
+}
+
 fn wire_size(tx: &Transaction) -> usize {
     // Signature count, one 64-byte signature per required signer, then the message.
     1 + 64 * usize::from(tx.message.header.num_required_signatures) + tx.message.serialize().len()
@@ -1616,12 +1769,36 @@ async fn try_create_subscribe_user_with_roles(
     publisher: bool,
     subscriber: bool,
 ) -> Result<(), BanksClientError> {
-    let (user_pubkey, _) = get_user_pda(&fixture.program_id, &fixture.user_ip, user_type);
+    let ip = fixture.user_ip;
+    try_create_subscribe_user_at(
+        fixture,
+        user_type,
+        ip,
+        groups,
+        feed.as_slice(),
+        publisher,
+        subscriber,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn try_create_subscribe_user_at(
+    fixture: &mut Fixture,
+    user_type: UserType,
+    ip: Ipv4Addr,
+    groups: &[Pubkey],
+    feeds: &[Pubkey],
+    publisher: bool,
+    subscriber: bool,
+) -> Result<(), BanksClientError> {
+    let (user_pubkey, _) = get_user_pda(&fixture.program_id, &ip, user_type);
     let recent_blockhash = wait_for_new_blockhash(&mut fixture.banks_client).await;
+    let (first_group, extra_groups) = groups.split_first().unwrap();
     let mut accounts = vec![
         AccountMeta::new(user_pubkey, false),
         AccountMeta::new(fixture.device_pubkey, false),
-        AccountMeta::new(groups[0], false),
+        AccountMeta::new(*first_group, false),
         AccountMeta::new(fixture.accesspass_pubkey, false),
         AccountMeta::new(fixture.globalstate_pubkey, false),
         AccountMeta::new(fixture.user_tunnel_block, false),
@@ -1629,21 +1806,21 @@ async fn try_create_subscribe_user_with_roles(
         AccountMeta::new(fixture.tunnel_ids, false),
         AccountMeta::new(fixture.dz_prefix_block, false),
     ];
-    accounts.extend(groups[1..].iter().map(|k| AccountMeta::new(*k, false)));
-    accounts.extend(feed.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+    accounts.extend(extra_groups.iter().map(|k| AccountMeta::new(*k, false)));
+    accounts.extend(feeds.iter().map(|k| AccountMeta::new_readonly(*k, false)));
     let mut tx = create_transaction_with_extra_accounts(
         fixture.program_id,
         &DoubleZeroInstruction::CreateSubscribeUser(UserCreateSubscribeArgs {
             user_type,
             cyoa_type: UserCYOA::GREOverDIA,
-            client_ip: fixture.user_ip,
+            client_ip: ip,
             publisher,
             subscriber,
             tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
             dz_prefix_count: 1,
             owner: Pubkey::default(),
             ip_proof: None,
-            extra_group_count: (groups.len() - 1) as u8,
+            extra_group_count: u8::try_from(extra_groups.len()).unwrap(),
         }),
         &accounts,
         &fixture.payer,

@@ -104,7 +104,7 @@ pub fn build_create_multicast_publisher_instructions(
         &accesspass_pda,
         dz_prefix_count,
         &[],
-        None,
+        &[],
         UserCreateSubscribeArgs {
             user_type: SvcUserType::Multicast,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -271,7 +271,7 @@ mod tests {
                 &accesspass,
                 dz_prefix_count,
                 &[],
-                None,
+                &[],
                 create_args.clone(),
             )
         );

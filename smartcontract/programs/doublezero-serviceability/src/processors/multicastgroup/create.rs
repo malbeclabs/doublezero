@@ -200,6 +200,7 @@ pub fn process_create_multicastgroup(
         max_publishers: 0,
         max_subscribers: 0,
         feed_count: 0,
+        autosubscribe: 0,
     };
 
     try_acc_create(

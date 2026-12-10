@@ -8,6 +8,15 @@ use solana_program::{
 };
 use std::{fmt, net::Ipv4Addr};
 
+/// `MulticastGroup::autosubscribe` bit: `doublezero connect ibrl` subscribes a user that the
+/// access pass allows to subscribe.
+pub const AUTOSUBSCRIBE_SUBSCRIBER: u8 = 0x01;
+/// `MulticastGroup::autosubscribe` bit: `doublezero connect ibrl` adds a user that the access pass
+/// allows to publish as a publisher.
+pub const AUTOSUBSCRIBE_PUBLISHER: u8 = 0x02;
+/// Every defined `autosubscribe` bit. The program refuses a value with any other bit set.
+pub const AUTOSUBSCRIBE_ALL: u8 = AUTOSUBSCRIBE_SUBSCRIBER | AUTOSUBSCRIBE_PUBLISHER;
+
 #[repr(u8)]
 #[derive(BorshSerialize, BorshDeserialize, Debug, Copy, Clone, PartialEq, Default)]
 #[borsh(use_discriminant = true)]
@@ -90,6 +99,9 @@ pub struct MulticastGroup {
     pub max_publishers: u32,       // 4, applies to a private group only
     pub max_subscribers: u32,      // 4, applies to a private group only
     pub feed_count: u32,           // 4, the feeds that list this group
+    /// The roles that `doublezero connect ibrl` joins automatically, as `AUTOSUBSCRIBE_*` bits.
+    /// Zero, the default, joins no role.
+    pub autosubscribe: u8, // 1
 }
 
 impl fmt::Display for MulticastGroup {
@@ -112,7 +124,8 @@ impl fmt::Display for MulticastGroup {
                 private: {}, \
                 max_publishers: {}, \
                 max_subscribers: {}, \
-                feed_count: {} \
+                feed_count: {}, \
+                autosubscribe: {} \
             }}",
             self.account_type,
             self.owner,
@@ -129,7 +142,8 @@ impl fmt::Display for MulticastGroup {
             self.private,
             self.max_publishers,
             self.max_subscribers,
-            self.feed_count
+            self.feed_count,
+            self.autosubscribe
         )
     }
 }
@@ -166,6 +180,7 @@ impl Default for MulticastGroup {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         }
     }
 }
@@ -191,6 +206,7 @@ impl TryFrom<&[u8]> for MulticastGroup {
             max_publishers: BorshDeserialize::deserialize(&mut data).unwrap_or_default(),
             max_subscribers: BorshDeserialize::deserialize(&mut data).unwrap_or_default(),
             feed_count: BorshDeserialize::deserialize(&mut data).unwrap_or_default(),
+            autosubscribe: BorshDeserialize::deserialize(&mut data).unwrap_or_default(),
         };
 
         if out.account_type != AccountType::MulticastGroup {
@@ -237,6 +253,14 @@ impl Validate for MulticastGroup {
         if self.code.len() > 32 {
             msg!("Code too long: {}", self.code.len());
             return Err(DoubleZeroError::CodeTooLong);
+        }
+        if self.autosubscribe & !AUTOSUBSCRIBE_ALL != 0 {
+            msg!(
+                "Invalid autosubscribe: {:#04x}. Only the bits {:#04x} are defined",
+                self.autosubscribe,
+                AUTOSUBSCRIBE_ALL
+            );
+            return Err(DoubleZeroError::InvalidArgument);
         }
 
         Ok(())
@@ -296,6 +320,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
         let err = val.validate();
         assert!(err.is_err());
@@ -312,7 +337,7 @@ mod tests {
             ..MulticastGroup::default()
         };
         let data = borsh::to_vec(&val).unwrap();
-        let old = &data[..data.len() - 32 - 9 - 4];
+        let old = &data[..data.len() - 32 - 9 - 4 - 1];
 
         let decoded = MulticastGroup::try_from(old).unwrap();
         assert_eq!(
@@ -335,10 +360,11 @@ mod tests {
             max_publishers: 2,
             max_subscribers: 10,
             feed_count: 3,
+            autosubscribe: AUTOSUBSCRIBE_ALL,
             ..MulticastGroup::default()
         };
         let data = borsh::to_vec(&val).unwrap();
-        let old = &data[..data.len() - 9 - 4];
+        let old = &data[..data.len() - 9 - 4 - 1];
 
         let decoded = MulticastGroup::try_from(old).unwrap();
         assert_eq!(
@@ -348,6 +374,7 @@ mod tests {
                 max_publishers: 0,
                 max_subscribers: 0,
                 feed_count: 0,
+                autosubscribe: 0,
                 ..val
             }
         );
@@ -363,19 +390,56 @@ mod tests {
             max_publishers: 2,
             max_subscribers: 10,
             feed_count: 3,
+            autosubscribe: AUTOSUBSCRIBE_SUBSCRIBER,
             ..MulticastGroup::default()
         };
         let data = borsh::to_vec(&val).unwrap();
-        let old = &data[..data.len() - 4];
+        let old = &data[..data.len() - 4 - 1];
 
         let decoded = MulticastGroup::try_from(old).unwrap();
         assert_eq!(
             decoded,
             MulticastGroup {
                 feed_count: 0,
+                autosubscribe: 0,
                 ..val
             }
         );
+    }
+
+    /// Every group created before the autosubscribe flag is 1 byte short. It must still decode,
+    /// with no role that `connect ibrl` joins automatically.
+    #[test]
+    fn test_state_multicastgroup_decodes_the_layout_before_autosubscribe() {
+        let val = MulticastGroup {
+            code: "old".to_string(),
+            feed_count: 3,
+            autosubscribe: AUTOSUBSCRIBE_ALL,
+            ..MulticastGroup::default()
+        };
+        let data = borsh::to_vec(&val).unwrap();
+        let old = &data[..data.len() - 1];
+
+        let decoded = MulticastGroup::try_from(old).unwrap();
+        assert_eq!(
+            decoded,
+            MulticastGroup {
+                autosubscribe: 0,
+                ..val
+            }
+        );
+    }
+
+    #[test]
+    fn test_state_multicastgroup_validate_error_unknown_autosubscribe_bit() {
+        let val = MulticastGroup {
+            multicast_ip: [239, 1, 1, 1].into(),
+            max_bandwidth: 1000,
+            code: "test".to_string(),
+            autosubscribe: 0x04,
+            ..MulticastGroup::default()
+        };
+        assert_eq!(val.validate(), Err(DoubleZeroError::InvalidArgument));
     }
 
     #[test]
@@ -397,6 +461,7 @@ mod tests {
             max_publishers: 2,
             max_subscribers: 10,
             feed_count: 3,
+            autosubscribe: AUTOSUBSCRIBE_PUBLISHER,
         };
 
         let data = borsh::to_vec(&val).unwrap();

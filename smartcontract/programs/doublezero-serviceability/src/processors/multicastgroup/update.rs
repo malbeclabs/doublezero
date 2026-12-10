@@ -52,14 +52,18 @@ pub struct MulticastGroupUpdateArgs {
     /// give a different hash.
     #[incremental(default = None)]
     pub expected_private_caps_hash: Option<[u8; 32]>,
+    /// The roles that `doublezero connect ibrl` joins automatically, as `AUTOSUBSCRIBE_*` bits.
+    /// `None` keeps the stored value.
+    #[incremental(default = None)]
+    pub autosubscribe: Option<u8>,
 }
 
 impl fmt::Debug for MulticastGroupUpdateArgs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "code: {:?}, multicast_ip: {:?}, max_bandwidth: {:?}, publisher_count: {:?}, subscriber_count: {:?}, use_onchain_allocation: {}, owner: {:?}, private: {:?}, max_publishers: {:?}, max_subscribers: {:?}, feed_count: {:?}, expected_private_caps_hash: {:?}",
-            self.code, self.multicast_ip, self.max_bandwidth, self.publisher_count, self.subscriber_count, self.use_onchain_allocation, self.owner, self.private, self.max_publishers, self.max_subscribers, self.feed_count, self.expected_private_caps_hash
+            "code: {:?}, multicast_ip: {:?}, max_bandwidth: {:?}, publisher_count: {:?}, subscriber_count: {:?}, use_onchain_allocation: {}, owner: {:?}, private: {:?}, max_publishers: {:?}, max_subscribers: {:?}, feed_count: {:?}, expected_private_caps_hash: {:?}, autosubscribe: {:?}",
+            self.code, self.multicast_ip, self.max_bandwidth, self.publisher_count, self.subscriber_count, self.use_onchain_allocation, self.owner, self.private, self.max_publishers, self.max_subscribers, self.feed_count, self.expected_private_caps_hash, self.autosubscribe
         )
     }
 }
@@ -226,6 +230,10 @@ pub fn process_update_multicastgroup(
     }
     if let Some(max_subscribers) = value.max_subscribers {
         multicastgroup.max_subscribers = max_subscribers;
+    }
+    if let Some(autosubscribe) = value.autosubscribe {
+        // `try_acc_write` validates the group and refuses an undefined bit.
+        multicastgroup.autosubscribe = autosubscribe;
     }
 
     try_acc_write(

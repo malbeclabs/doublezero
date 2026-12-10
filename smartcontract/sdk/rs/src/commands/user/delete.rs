@@ -229,6 +229,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
 
         let (accesspass_pubkey, _) = get_accesspass_pda(
@@ -445,6 +446,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
 
         let (accesspass_pubkey, _) = get_accesspass_pda(
@@ -706,6 +708,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
 
         let mut seq = Sequence::new();

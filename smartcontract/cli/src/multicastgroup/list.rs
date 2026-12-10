@@ -1,4 +1,4 @@
-use crate::doublezerocommand::CliCommand;
+use crate::{doublezerocommand::CliCommand, multicastgroup::autosubscribe_name};
 use clap::Args;
 use doublezero_cli_core::{labeled_table, CliContext};
 use doublezero_program_common::serializer;
@@ -31,6 +31,7 @@ pub struct MulticastGroupDisplay {
     pub max_bandwidth: u64,
     pub publishers: u32,
     pub subscribers: u32,
+    pub autosubscribe: String,
     pub status: MulticastGroupStatus,
     #[serde(serialize_with = "serializer::serialize_pubkey_as_string")]
     pub owner: Pubkey,
@@ -59,6 +60,7 @@ impl ListMulticastGroupCliCommand {
                 max_bandwidth: multicastgroup.max_bandwidth,
                 publishers: multicastgroup.publisher_count,
                 subscribers: multicastgroup.subscriber_count,
+                autosubscribe: autosubscribe_name(multicastgroup.autosubscribe),
                 status: multicastgroup.status,
             })
             .collect::<Vec<_>>();
@@ -192,6 +194,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0x01,
         };
 
         client.expect_list_multicastgroup().returning(move |_| {
@@ -212,7 +215,7 @@ mod tests {
         assert!(res.is_ok());
 
         let output_str = String::from_utf8(output).unwrap();
-        assert_eq!(output_str, " account                                   | code                | multicast_ip | max_bandwidth | publishers | subscribers | status    | owner                                     \n 1111111FVAiSujNZVgYSc27t6zUTWoKfAGxbRzzPR | multicastgroup_code | 1.2.3.4      | 1.23Kbps      | 5          | 10          | activated | 11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9 \n");
+        assert_eq!(output_str, " account                                   | code                | multicast_ip | max_bandwidth | publishers | subscribers | autosubscribe | status    | owner                                     \n 1111111FVAiSujNZVgYSc27t6zUTWoKfAGxbRzzPR | multicastgroup_code | 1.2.3.4      | 1.23Kbps      | 5          | 10          | subscriber    | activated | 11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9 \n");
 
         let mut output = Vec::new();
         let res = block_on(
@@ -225,6 +228,6 @@ mod tests {
         assert!(res.is_ok());
 
         let output_str = String::from_utf8(output).unwrap();
-        assert_eq!(output_str, "[{\"account\":\"1111111FVAiSujNZVgYSc27t6zUTWoKfAGxbRzzPR\",\"code\":\"multicastgroup_code\",\"multicast_ip\":\"1.2.3.4\",\"max_bandwidth\":\"1.23Kbps\",\"publishers\":5,\"subscribers\":10,\"status\":\"Activated\",\"owner\":\"11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9\"}]\n");
+        assert_eq!(output_str, "[{\"account\":\"1111111FVAiSujNZVgYSc27t6zUTWoKfAGxbRzzPR\",\"code\":\"multicastgroup_code\",\"multicast_ip\":\"1.2.3.4\",\"max_bandwidth\":\"1.23Kbps\",\"publishers\":5,\"subscribers\":10,\"autosubscribe\":\"subscriber\",\"status\":\"Activated\",\"owner\":\"11111115q4EpJaTXAZWpCg3J2zppWGSZ46KXozzo9\"}]\n");
     }
 }

@@ -74,7 +74,7 @@ impl Disconnect {
         let client_ip = resolve_client_ip(daemon).await?;
         writeln!(out, "    Client IP: {client_ip}")?;
 
-        self.delete_users(ledger, client_ip, &spinner, out)?;
+        let kept_multicast = self.delete_users(ledger, client_ip, &spinner, out)?;
 
         if self.no_wait {
             writeln!(
@@ -110,6 +110,14 @@ impl Disconnect {
             writeln!(out, "✅  Deprovisioning Complete")?;
         }
 
+        for user_pk in kept_multicast {
+            writeln!(
+                out,
+                "ℹ️  The multicast user {user_pk} and its tunnel stay up. Run \
+                 'doublezero disconnect multicast' to remove them."
+            )?;
+        }
+
         spinner.finish_and_clear();
 
         Ok(())
@@ -118,18 +126,24 @@ impl Disconnect {
     /// Delete DZ Ledger users matching `client_ip`, skipping any that are
     /// owned by a different keypair. Extracted from `execute` so it can be
     /// tested without filesystem/daemon dependencies.
+    ///
+    /// Returns the multicast users of this keypair that `disconnect ibrl` keeps, so the caller
+    /// can say that their tunnel stays. `connect ibrl` can create such a user on its own (see
+    /// multicast autosubscribe), and the operator may also have joined its groups on purpose,
+    /// so it is reported and not deleted.
     fn delete_users<L: LedgerClient, W: Write>(
         &self,
         ledger: &L,
         client_ip: std::net::Ipv4Addr,
         spinner: &ProgressBar,
         out: &mut W,
-    ) -> eyre::Result<()> {
+    ) -> eyre::Result<Vec<Pubkey>> {
         spinner.inc(1);
         spinner.set_message("deleting user account...");
 
         let users = ledger.list_user()?;
         let payer = ledger.get_payer();
+        let mut kept_multicast = Vec::new();
 
         for (pubkey, user) in users.iter().filter(|(_, u)| u.client_ip == client_ip) {
             let mode_mismatch = match self.dz_mode {
@@ -141,6 +155,12 @@ impl Disconnect {
                 None => false,
             };
             if mode_mismatch {
+                if matches!(self.dz_mode, Some(DzMode::IBRL))
+                    && user.user_type == UserType::Multicast
+                    && user.owner == payer
+                {
+                    kept_multicast.push(*pubkey);
+                }
                 continue;
             }
 
@@ -180,7 +200,7 @@ impl Disconnect {
             self.poll_for_user_closed(ledger, pubkey, spinner)?;
         }
 
-        Ok(())
+        Ok(kept_multicast)
     }
 
     async fn poll_for_daemon_deprovisioned<D: DaemonClient>(
@@ -798,6 +818,121 @@ mod tests {
             assert!(output.contains("Account deletion submitted"));
             assert!(output.contains("Onchain deletion complete"));
         });
+    }
+
+    /// `disconnect ibrl` deletes only the IBRL user. The multicast user of the same keypair
+    /// stays, and the output says so and names the command that removes it.
+    #[test]
+    fn test_execute_ibrl_reports_the_multicast_user_it_keeps() {
+        block_on(async {
+            let payer = Pubkey::new_unique();
+            let ip = Ipv4Addr::new(1, 2, 3, 4);
+            let ibrl_pk = Pubkey::new_unique();
+            let mcast_pk = Pubkey::new_unique();
+            let foreign_mcast_pk = Pubkey::new_unique();
+            let users = HashMap::from([
+                (ibrl_pk, make_test_user(ip, payer, UserType::IBRL)),
+                (mcast_pk, make_test_user(ip, payer, UserType::Multicast)),
+                // `disconnect multicast` cannot remove a user of another keypair either.
+                (
+                    foreign_mcast_pk,
+                    make_test_user(ip, Pubkey::new_unique(), UserType::Multicast),
+                ),
+            ]);
+
+            let mut daemon = MockDaemonClient::new();
+            setup_daemon_checks(&mut daemon);
+            daemon.expect_v2_status().returning(move || {
+                Ok(crate::client::V2StatusResponse {
+                    reconciler_enabled: true,
+                    client_ip: "1.2.3.4".to_string(),
+                    network: String::new(),
+                    services: vec![],
+                })
+            });
+
+            let mut ledger = MockLedgerClient::new();
+            ledger
+                .expect_get_environment()
+                .returning(doublezero_config::Environment::default);
+            ledger.expect_check_requirements().returning(|| Ok(()));
+            ledger.expect_get_payer().return_const(payer);
+            ledger
+                .expect_list_user()
+                .returning(move || Ok(users.clone()));
+            ledger
+                .expect_delete_user()
+                .with(
+                    predicate::eq(ibrl_pk),
+                    predicate::eq(None),
+                    predicate::eq(None),
+                )
+                .once()
+                .returning(|_, _, _| Ok(()));
+            ledger
+                .expect_get_user()
+                .returning(|_| Err(eyre::eyre!("User not found")));
+
+            let ctx = doublezero_cli_core::testing::cli_context_default_for_tests();
+            let mut out = Vec::new();
+            let cmd = Disconnect {
+                no_wait: true,
+                dz_mode: Some(DzMode::IBRL),
+                ..test_cmd()
+            };
+            let result = cmd.execute(&ctx, &daemon, &ledger, &mut out).await;
+            assert!(result.is_ok(), "{result:?}");
+
+            let output = String::from_utf8(out).unwrap();
+            assert!(output.contains(&format!("Removing account: {ibrl_pk}")));
+            assert!(!output.contains(&format!("Removing account: {mcast_pk}")));
+            assert!(
+                output.trim_end().ends_with(&format!(
+                    "✅  Onchain deletion complete (tunnel teardown pending)\n\
+                     ℹ️  The multicast user {mcast_pk} and its tunnel stay up. Run \
+                     'doublezero disconnect multicast' to remove them."
+                )),
+                "{output}"
+            );
+            assert!(!output.contains(&format!("multicast user {foreign_mcast_pk}")));
+        });
+    }
+
+    /// A bare `disconnect` deletes every user of this keypair, so it prints no note.
+    #[test]
+    fn test_delete_users_bare_deletes_ibrl_and_multicast() {
+        let mut ledger = MockLedgerClient::new();
+        let payer = Pubkey::new_unique();
+        let ip = Ipv4Addr::new(10, 0, 0, 1);
+        let ibrl_pk = Pubkey::new_unique();
+        let mcast_pk = Pubkey::new_unique();
+        let users = HashMap::from([
+            (ibrl_pk, make_test_user(ip, payer, UserType::IBRL)),
+            (mcast_pk, make_test_user(ip, payer, UserType::Multicast)),
+        ]);
+
+        ledger.expect_get_payer().return_const(payer);
+        ledger
+            .expect_list_user()
+            .returning(move || Ok(users.clone()));
+        ledger
+            .expect_delete_user()
+            .times(2)
+            .returning(|_, _, _| Ok(()));
+        ledger
+            .expect_get_user()
+            .returning(|_| Err(eyre::eyre!("User not found")));
+
+        let cmd = test_cmd();
+        let mut out = Vec::new();
+        let kept = cmd
+            .delete_users(&ledger, ip, &hidden_spinner(), &mut out)
+            .unwrap();
+        assert!(kept.is_empty());
+
+        let output = String::from_utf8(out).unwrap();
+        assert!(output.contains(&format!("Removing account: {ibrl_pk}")));
+        assert!(output.contains(&format!("Removing account: {mcast_pk}")));
     }
 
     /// No user matches the client IP: nothing is deleted, and the command still

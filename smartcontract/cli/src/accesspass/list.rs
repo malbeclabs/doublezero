@@ -516,6 +516,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
 
         let access1_pubkey = Pubkey::from_str_const("1111111FVAiSujNZVgYSc27t6zUTWoKfAGxbRzzPB");
@@ -810,6 +811,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
 
         // access1: publisher of "test", IP 1.2.3.4
@@ -1049,6 +1051,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
         let feed_group = group("qa-payments-group");
         let comped_group = group("comped");

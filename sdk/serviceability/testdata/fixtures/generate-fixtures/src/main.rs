@@ -1230,6 +1230,7 @@ fn generate_multicast_group(dir: &Path) {
         max_publishers: 2,
         max_subscribers: 10,
         feed_count: 3,
+        autosubscribe: 3,
     };
 
     let data = borsh::to_vec(&val).unwrap();
@@ -1254,6 +1255,7 @@ fn generate_multicast_group(dir: &Path) {
             FieldValue { name: "MaxPublishers".into(), value: "2".into(), typ: "u32".into() },
             FieldValue { name: "MaxSubscribers".into(), value: "10".into(), typ: "u32".into() },
             FieldValue { name: "FeedCount".into(), value: "3".into(), typ: "u32".into() },
+            FieldValue { name: "Autosubscribe".into(), value: "3".into(), typ: "u8".into() },
         ],
     };
 

@@ -1,5 +1,6 @@
 use crate::{
     doublezerocommand::CliCommand,
+    multicastgroup::Autosubscribe,
     requirements::{CHECK_BALANCE, CHECK_ID_JSON},
     validators::{
         validate_code, validate_parse_bandwidth, validate_pubkey, validate_pubkey_or_code,
@@ -54,6 +55,9 @@ pub struct UpdateMulticastGroupCliCommand {
     /// Number of feeds that list the multicast group. Set it on a group created before the program counted feeds
     #[arg(long)]
     pub feed_count: Option<u32>,
+    /// Roles that `doublezero connect ibrl` joins automatically for a user that the access pass allows
+    #[arg(long, value_enum)]
+    pub autosubscribe: Option<Autosubscribe>,
     /// Wait for the multicast group to be activated
     #[arg(short, long, default_value_t = false)]
     pub wait: bool,
@@ -147,6 +151,7 @@ impl UpdateMulticastGroupCliCommand {
                     mgroup.max_subscribers,
                 )
             }),
+            autosubscribe: self.autosubscribe.map(Autosubscribe::bits),
         })?;
         writeln!(out, "Signature: {signature}",)?;
 
@@ -207,6 +212,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         }
     }
 
@@ -376,6 +382,7 @@ mod tests {
                 max_subscribers: None,
                 feed_count: None,
                 expected_private_caps_hash: None,
+                autosubscribe: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -396,10 +403,86 @@ mod tests {
                 wait: false,
                 yes: false,
                 feed_count: None,
+                autosubscribe: None,
             }
             .execute(&ctx, &client, &mut output, &mut "".as_bytes()),
         );
         assert!(res.is_ok());
+        assert_eq!(String::from_utf8(output).unwrap(), EXPECTED_SIGNATURE_STR);
+    }
+
+    #[test]
+    fn test_cli_multicastgroup_update_autosubscribe() {
+        use clap::Parser;
+
+        #[derive(Parser, Debug)]
+        struct TestCli {
+            #[command(flatten)]
+            update: UpdateMulticastGroupCliCommand,
+        }
+
+        let mut client = create_test_client();
+
+        let (pda_pubkey, _bump_seed) = get_multicastgroup_pda(&client.get_program_id(), 1);
+        let signature = Signature::from(SIGNATURE_BYTES);
+        let multicastgroup = make_multicastgroup(pda_pubkey);
+
+        client
+            .expect_check_requirements()
+            .with(predicate::eq(CHECK_ID_JSON | CHECK_BALANCE))
+            .returning(|_| Ok(()));
+        client
+            .expect_get_multicastgroup()
+            .with(predicate::eq(GetMulticastGroupCommand {
+                pubkey_or_code: pda_pubkey.to_string(),
+            }))
+            .returning(move |_| Ok((pda_pubkey, multicastgroup.clone())));
+        client
+            .expect_update_multicastgroup()
+            .with(predicate::eq(UpdateMulticastGroupCommand {
+                pubkey: pda_pubkey,
+                code: None,
+                multicast_ip: None,
+                max_bandwidth: None,
+                publisher_count: None,
+                subscriber_count: None,
+                owner: None,
+                private: None,
+                max_publishers: None,
+                max_subscribers: None,
+                feed_count: None,
+                expected_private_caps_hash: None,
+                autosubscribe: Some(0x03),
+            }))
+            .returning(move |_| Ok(signature));
+
+        let pubkey = pda_pubkey.to_string();
+        let cli = TestCli::try_parse_from([
+            "test",
+            "--pubkey",
+            pubkey.as_str(),
+            "--autosubscribe",
+            "both",
+        ])
+        .unwrap();
+        let err = TestCli::try_parse_from([
+            "test",
+            "--pubkey",
+            pubkey.as_str(),
+            "--autosubscribe",
+            "all",
+        ])
+        .err()
+        .unwrap();
+        assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
+
+        let mut output = Vec::new();
+        let ctx = cli_context_default_for_tests();
+        let res = block_on(
+            cli.update
+                .execute(&ctx, &client, &mut output, &mut "".as_bytes()),
+        );
+        assert!(res.is_ok(), "{res:?}");
         assert_eq!(String::from_utf8(output).unwrap(), EXPECTED_SIGNATURE_STR);
     }
 
@@ -435,6 +518,7 @@ mod tests {
                 max_subscribers: None,
                 feed_count: None,
                 expected_private_caps_hash: Some(MulticastGroup::private_caps_hash(true, 2, 10)),
+                autosubscribe: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -454,6 +538,7 @@ mod tests {
                 wait: false,
                 yes: false,
                 feed_count: None,
+                autosubscribe: None,
             }
             .execute(
                 &cli_context_default_for_tests(),
@@ -500,6 +585,7 @@ mod tests {
                 max_subscribers: None,
                 feed_count: None,
                 expected_private_caps_hash: None,
+                autosubscribe: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -520,6 +606,7 @@ mod tests {
                 wait: false,
                 yes: false,
                 feed_count: None,
+                autosubscribe: None,
             }
             .execute(&ctx, &client, &mut output, &mut "".as_bytes()),
         );
@@ -562,6 +649,7 @@ mod tests {
                 max_subscribers: None,
                 feed_count: None,
                 expected_private_caps_hash: None,
+                autosubscribe: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -582,6 +670,7 @@ mod tests {
                 wait: false,
                 yes: false,
                 feed_count: None,
+                autosubscribe: None,
             }
             .execute(&ctx, &client, &mut output, &mut "".as_bytes()),
         );
@@ -619,6 +708,7 @@ mod tests {
                 wait: false,
                 yes: false,
                 feed_count: None,
+                autosubscribe: None,
             }
             .execute(
                 &cli_context_default_for_tests(),
@@ -675,6 +765,7 @@ mod tests {
                 wait: false,
                 yes: false,
                 feed_count: None,
+                autosubscribe: None,
             }
             .execute(
                 &cli_context_default_for_tests(),

@@ -424,7 +424,7 @@ class TestFixtureMulticastGroup:
         # A group from before the private flag and the caps has no bytes for them.
         data, meta = _load_fixture("multicast_group")
         fields = {f["name"]: f["value"] for f in meta["fields"]}
-        mg = MulticastGroup.from_bytes(data[:-13])
+        mg = MulticastGroup.from_bytes(data[:-14])
         assert mg.bond_ref == Pubkey.from_string(fields["BondRef"])
         assert mg.private is False
         assert mg.max_publishers == 0
@@ -433,10 +433,17 @@ class TestFixtureMulticastGroup:
 
     def test_group_before_feed_count_reads_a_count_of_zero(self):
         data, _ = _load_fixture("multicast_group")
-        mg = MulticastGroup.from_bytes(data[:-4])
+        mg = MulticastGroup.from_bytes(data[:-5])
         assert mg.private is True
         assert mg.max_subscribers == 10
         assert mg.feed_count == 0
+        assert mg.autosubscribe == 0
+
+    def test_group_before_autosubscribe_reads_no_role(self):
+        data, _ = _load_fixture("multicast_group")
+        mg = MulticastGroup.from_bytes(data[:-1])
+        assert mg.feed_count == 3
+        assert mg.autosubscribe == 0
 
     def test_deserialize(self):
         data, meta = _load_fixture("multicast_group")
@@ -457,6 +464,7 @@ class TestFixtureMulticastGroup:
                 "MaxPublishers": mg.max_publishers,
                 "MaxSubscribers": mg.max_subscribers,
                 "FeedCount": mg.feed_count,
+                "Autosubscribe": mg.autosubscribe,
             },
         )
 

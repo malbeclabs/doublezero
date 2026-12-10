@@ -106,7 +106,7 @@ pub enum DzMode {
 }
 
 /// Connect your server to a doublezero device
-#[derive(Args, Debug, Default)]
+#[derive(Args, Clone, Debug, Default)]
 pub struct Connect {
     /// Omit to provision every mode the AccessPass authorizes.
     #[clap(subcommand)]
@@ -1138,6 +1138,10 @@ impl Connect {
     /// A host that already has a multicast user is left alone: its operator chose its groups,
     /// and this run must not add a group that the operator left. A failure here does not undo
     /// IBRL, so it is reported and the command still succeeds. Only a write error is returned.
+    ///
+    /// `--device` names the device for IBRL only. The multicast user picks its own device by
+    /// latency, as a plain `connect multicast` does: reusing the IBRL device would either find
+    /// its only endpoint taken or put both tunnels on one device.
     async fn autosubscribe_multicast<D: DaemonClient, L: LedgerClient, W: Write>(
         &self,
         ledger: &L,
@@ -1200,17 +1204,22 @@ impl Connect {
                 UserType::Multicast,
                 client_ip,
             );
-            self.subscribe_and_activate(
-                ledger,
-                daemon,
-                client_ip,
-                &pub_group_pks,
-                &sub_group_pks,
-                &ip_proof,
-                spinner,
-                out,
-            )
-            .await?;
+            let multicast = Connect {
+                device: None,
+                ..self.clone()
+            };
+            multicast
+                .subscribe_and_activate(
+                    ledger,
+                    daemon,
+                    client_ip,
+                    &pub_group_pks,
+                    &sub_group_pks,
+                    &ip_proof,
+                    spinner,
+                    out,
+                )
+                .await?;
             writeln!(
                 out,
                 "    To leave these groups, run 'doublezero disconnect multicast', and pass \
@@ -8144,6 +8153,55 @@ mod tests {
                 "✅  User Provisioned".to_string(),
             ]);
             assert_connect_output(&output, &expected);
+        });
+    }
+
+    /// `connect ibrl --device X` pins only the IBRL user to X. The multicast user picks its own
+    /// device by latency, so it lands on device2 and not on the taken endpoint of device1. The
+    /// mock matches the exact `device_pk`, so a create on device1 would panic.
+    #[test]
+    fn test_connect_ibrl_device_does_not_pin_the_autosubscribe_user() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (flagged_pk, _) = fixture.add_multicast_group("flagged", "239.0.0.1");
+            set_autosubscribe(&fixture, flagged_pk, AUTOSUBSCRIBE_SUBSCRIBER);
+            fixture.accesspass.lock().unwrap().mgroup_sub_allowlist = vec![flagged_pk];
+
+            let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
+            let (device2_pk, _) = fixture.add_device(DeviceType::Hybrid, 110, true);
+            fixture.expect_qa_allowlist(vec![]);
+
+            let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
+            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            let mcast_user = fixture.create_user(UserType::Multicast, device2_pk, "1.2.3.4");
+            fixture.expect_create_subscribe_user(
+                Pubkey::new_unique(),
+                &mcast_user,
+                vec![flagged_pk],
+                false, // publisher
+                true,  // subscriber
+            );
+
+            let command = Connect {
+                device: Some("device1".to_string()),
+                ..ibrl_connect()
+            };
+            let (result, output) = run(&fixture, command).await;
+            assert!(result.is_ok(), "{:?}", result.err());
+            assert!(!output.contains("autosubscribe failed"), "{output}");
+            let lines = output.lines().collect::<Vec<_>>();
+            let sub = lines
+                .iter()
+                .position(|l| *l == "    Subscribing to (autosubscribe): flagged")
+                .unwrap_or_else(|| panic!("{output}"));
+            assert!(
+                lines[..sub].contains(&"    Device selected: device1"),
+                "{output}"
+            );
+            assert!(
+                lines[sub..].contains(&"    Device selected: device2"),
+                "{output}"
+            );
         });
     }
 

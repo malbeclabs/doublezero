@@ -1,6 +1,8 @@
 #!/bin/bash
 
-# Pre-commit hook to ensure CHANGELOG.md in the root directory is updated
+# Pre-commit hook to ensure each branch adds a changelog entry: a new fragment in
+# changelog.d/ (see changelog.d/README.md), or an edit to CHANGELOG.md, which the
+# release bump makes.
 #
 # To install this hook, run from the repo root:
 #   git config core.hooksPath .githooks
@@ -17,12 +19,17 @@ if [ -z "$STAGED_FILES" ]; then
     exit 0
 fi
 
+# A changelog.d/ fragment is any .md file there except its README.
+is_changelog() {
+    [[ "$1" == "CHANGELOG.md" ]] || { [[ "$1" == changelog.d/*.md ]] && [[ "$1" != "changelog.d/README.md" ]]; }
+}
+
 # Check if any meaningful files are staged (excluding the changelog itself)
 has_changes=false
 changelog_staged=false
 
 for file in $STAGED_FILES; do
-    if [[ "$file" == "CHANGELOG.md" ]]; then
+    if is_changelog "$file"; then
         changelog_staged=true
     else
         has_changes=true
@@ -57,9 +64,9 @@ if [ -n "$base_branch" ]; then
     merge_base=$(git merge-base HEAD "$base_branch" 2>/dev/null || echo "")
 
     if [ -n "$merge_base" ]; then
-        # Check if CHANGELOG.md was modified in any commit since the merge base
-        # Also include currently staged changes
-        changelog_in_branch=$(git diff --name-only "$merge_base" HEAD -- CHANGELOG.md 2>/dev/null || echo "")
+        # Check if CHANGELOG.md or a changelog.d/ fragment was added or modified in
+        # any commit since the merge base. A deleted fragment does not count.
+        changelog_in_branch=$(git diff --name-only --diff-filter=d "$merge_base" HEAD -- CHANGELOG.md 'changelog.d/*.md' ':!changelog.d/README.md' 2>/dev/null || echo "")
 
         if [ -n "$changelog_in_branch" ]; then
             # Changelog was already updated in this branch
@@ -70,9 +77,9 @@ fi
 
 # If we get here, changelog hasn't been updated in this branch
 echo ""
-echo "❌ CHANGELOG.md not updated"
+echo "❌ No changelog entry"
 echo ""
-echo "Please update CHANGELOG.md with your changes."
+echo "Add a fragment in changelog.d/ for your changes (see changelog.d/README.md)."
 echo ""
 echo "To skip this check (use sparingly):"
 echo "   git commit --no-verify"

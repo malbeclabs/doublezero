@@ -13,7 +13,7 @@ use super::rewards_mint_arg::RewardsMintArg;
 
 /*
    doublezero-solana feeds publisher-rewards prepare-offchain-message \
-       --node-id <PUBKEY> --rewards-token-owner <WALLET> \
+       --node-id <PUBKEY> --rewards-token-owner <WALLET> --accept-terms <SHA256> \
        [--rewards-token-mint <MINT|2z|usdc|wsol>] \
        [--deadline-slot <ABS> | --valid-for <DURATION>] [--json]
 */
@@ -46,7 +46,13 @@ pub struct PrepareOffchainMessageCommand {
     #[arg(long, value_parser = humantime::parse_duration)]
     valid_for: Option<Duration>,
 
-    /// Print JSON instead of the summary.
+    /// Accept the DoubleZero Terms of Use that the command prints, by passing their SHA-256 as
+    /// it prints it. Refused when it is not the hash of the terms in effect. Not needed while the
+    /// feed subscription program sets no terms.
+    #[arg(long, value_name = "SHA256", value_parser = super::parse_terms_sha256)]
+    accept_terms: Option<[u8; 32]>,
+
+    /// Print JSON instead of the summary. The terms print to stderr.
     #[arg(long)]
     json: bool,
 
@@ -66,6 +72,22 @@ impl PrepareOffchainMessageCommand {
         );
 
         let connection = crate::command::solana_connection(ctx, &self.connection_options);
+        // With terms, the message holds the hash in effect, so the program refuses it once the
+        // terms change. Without terms, it is the message from before the terms hash.
+        let terms_sha256 = super::try_fetch_program_config(&connection)
+            .await?
+            .terms_sha256;
+        // On stderr with `--json`, so the JSON stays parseable.
+        if self.json {
+            super::try_accept_terms(
+                &mut std::io::stderr(),
+                &terms_sha256,
+                self.accept_terms.as_ref(),
+            )?;
+        } else {
+            super::try_accept_terms(out, &terms_sha256, self.accept_terms.as_ref())?;
+        }
+
         let rewards_token_mint_key = self.rewards_token_mint.try_resolve(&connection).await?;
         super::try_check_feed_publishers_reward_token(&connection, &rewards_token_mint_key).await?;
 
@@ -91,22 +113,25 @@ impl PrepareOffchainMessageCommand {
             node_id: self.node_id,
             rewards_token_owner_key: self.rewards_token_owner_key,
             rewards_token_mint_key,
+            terms_sha256,
             deadline_slot,
         }
-        .to_hex_encoded();
+        .to_signed_hex();
         let hex = std::str::from_utf8(&hex).expect("hex is ASCII");
 
         if self.json {
-            writeln!(
-                out,
-                "{}",
-                serde_json::json!({
-                    "hex": hex,
-                    "deadline_slot": deadline_slot,
-                    "cluster": cluster.get_name(),
-                    "genesis_hash": genesis_hash.to_string(),
-                })
-            )?;
+            let mut report = serde_json::json!({
+                "hex": hex,
+                "deadline_slot": deadline_slot,
+                "cluster": cluster.get_name(),
+                "genesis_hash": genesis_hash.to_string(),
+            });
+            if let (Some(report), serde_json::Value::Object(terms)) =
+                (report.as_object_mut(), super::terms_json(&terms_sha256))
+            {
+                report.extend(terms);
+            }
+            writeln!(out, "{report}")?;
         } else {
             writeln!(out, "Hex message:    {hex}")?;
             writeln!(out, "Deadline slot:  {deadline_slot}")?;
@@ -127,8 +152,10 @@ impl PrepareOffchainMessageCommand {
                 out,
                 "  doublezero-solana feeds publisher-rewards configure \\
     --node-id {} --rewards-token-mint {rewards_token_mint_key} --rewards-token-owner {} \\
-    --deadline-slot {deadline_slot} --signature <BASE58>",
-                self.node_id, self.rewards_token_owner_key
+    --deadline-slot {deadline_slot} --signature <BASE58>{}",
+                self.node_id,
+                self.rewards_token_owner_key,
+                super::accept_terms_arg(&terms_sha256)
             )?;
         }
 

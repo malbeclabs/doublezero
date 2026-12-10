@@ -10,12 +10,14 @@
 //! permission-appending path: every builder here except `finalize_feed_retirement`
 //! appends the payer's Permission PDA last. The group accounts of create, update
 //! and delete come right after the system program, and a bonded feed's bond
-//! mirror follows them.
+//! mirror follows them. The Index accounts of feed names come after those and
+//! before the Permission PDA. The program finds them by address and treats them
+//! as optional, so a client that does not send them still works.
 
 use crate::common;
 use doublezero_serviceability::{
     instructions::DoubleZeroInstruction,
-    pda::{get_bond_mirror_pda, get_feed_pda, get_globalstate_pda},
+    pda::{get_bond_mirror_pda, get_feed_name_index_pda, get_feed_pda, get_globalstate_pda},
     processors::feed::{
         activate::FeedActivateArgs, create::FeedCreateArgs, delete::FeedDeleteArgs,
         finalize_retirement::FeedFinalizeRetirementArgs, halt::FeedHaltArgs,
@@ -28,7 +30,8 @@ use solana_program::{
     pubkey::Pubkey,
 };
 
-/// `CreateFeed` (variant 112). Accounts: `[feed, globalstate]`, then each of `groups`.
+/// `CreateFeed` (variant 112). Accounts: `[feed, globalstate]`, then each of `groups`, then the
+/// bond mirror of a bonded feed, then the Index account that claims the feed name.
 ///
 /// The feed PDA is derived from `args.code` and `args.exchange`. The program reads the feed's
 /// groups from their accounts and adds one to the feed count of each, so `args.group_count` is
@@ -43,6 +46,7 @@ pub fn create_feed(
     let (globalstate, _) = get_globalstate_pda(program_id);
     args.group_count = group_count(groups);
     let bond_mirror_accounts = bond_mirror_accounts(program_id, &args);
+    let name_index_account = name_index_account(program_id, &args.name);
     common::build_with_permission_after_system(
         program_id,
         DoubleZeroInstruction::CreateFeed(args),
@@ -50,7 +54,12 @@ pub fn create_feed(
             AccountMeta::new(feed, false),
             AccountMeta::new(globalstate, false),
         ],
-        [group_accounts(groups), bond_mirror_accounts].concat(),
+        [
+            group_accounts(groups),
+            bond_mirror_accounts,
+            vec![name_index_account],
+        ]
+        .concat(),
         payer,
     )
 }
@@ -60,10 +69,17 @@ pub fn create_feed(
 /// here. `read_groups` is the feed's group list as the caller read it. A group change fails when
 /// the feed's groups changed since then. A bonded feed's builder can add groups but not remove
 /// them.
+///
+/// When `args.name` is set, the Index accounts of `read_name` and of the new name come after the
+/// groups, or one account when the two names differ only in ASCII case. `read_name` is the feed's
+/// name as the caller read it, and is not used otherwise. The program gives back the current name
+/// and claims the new one.
+#[allow(clippy::too_many_arguments)]
 pub fn update_feed(
     program_id: &Pubkey,
     payer: &Pubkey,
     feed: &Pubkey,
+    read_name: &str,
     read_groups: &[Pubkey],
     added: &[Pubkey],
     removed: &[Pubkey],
@@ -73,7 +89,22 @@ pub fn update_feed(
     args.added_group_count = group_count(added);
     args.removed_group_count = group_count(removed);
     args.expected_groups_hash = Feed::groups_hash(read_groups);
-    let group_accounts = [group_accounts(added), group_accounts(removed)].concat();
+    let name_index_accounts = match &args.name {
+        Some(name) if name.eq_ignore_ascii_case(read_name) => {
+            vec![name_index_account(program_id, name)]
+        }
+        Some(name) => vec![
+            name_index_account(program_id, read_name),
+            name_index_account(program_id, name),
+        ],
+        None => Vec::new(),
+    };
+    let group_accounts = [
+        group_accounts(added),
+        group_accounts(removed),
+        name_index_accounts,
+    ]
+    .concat();
     common::build_with_permission_after_system(
         program_id,
         DoubleZeroInstruction::UpdateFeed(args),
@@ -87,11 +118,13 @@ pub fn update_feed(
 }
 
 /// `DeleteFeed` (variant 114). Accounts: `[feed, globalstate]`, then each group the feed lists,
-/// in the feed's order.
+/// in the feed's order, then the Index account of `name`. `name` is the feed's name, which the
+/// program gives back so a new feed can take it.
 pub fn delete_feed(
     program_id: &Pubkey,
     payer: &Pubkey,
     feed: &Pubkey,
+    name: &str,
     groups: &[Pubkey],
     args: FeedDeleteArgs,
 ) -> Instruction {
@@ -103,9 +136,18 @@ pub fn delete_feed(
             AccountMeta::new(*feed, false),
             AccountMeta::new(globalstate, false),
         ],
-        group_accounts(groups),
+        [
+            group_accounts(groups),
+            vec![name_index_account(program_id, name)],
+        ]
+        .concat(),
         payer,
     )
+}
+
+// Writable: the program creates or closes the Index account that claims a feed name.
+fn name_index_account(program_id: &Pubkey, name: &str) -> AccountMeta {
+    AccountMeta::new(get_feed_name_index_pda(program_id, name).0, false)
 }
 
 // Writable: the program changes the feed count of each group.
@@ -243,18 +285,35 @@ pub fn retire_feed(program_id: &Pubkey, payer: &Pubkey, feed: &Pubkey) -> Instru
 /// Moves a feed from `Retiring` to `Retired` once its notice has elapsed. Permissionless, and so
 /// on the no-permission path: the clock decides the outcome, and this instruction can only agree
 /// with it. No globalstate either, because there is no authority to check against.
-pub fn finalize_feed_retirement(program_id: &Pubkey, payer: &Pubkey, feed: &Pubkey) -> Instruction {
-    common::build(
+///
+/// The retired feed gives its name back, so the Index account of `name` follows the system
+/// program. The claim's rent goes to the feed's `builder`, whose account follows the Index account
+/// unless the builder pays. A catalog feed has no builder (`Pubkey::default()`), and its rent goes
+/// to the payer.
+pub fn finalize_feed_retirement(
+    program_id: &Pubkey,
+    payer: &Pubkey,
+    feed: &Pubkey,
+    name: &str,
+    builder: &Pubkey,
+) -> Instruction {
+    let mut ix = common::build(
         program_id,
         DoubleZeroInstruction::FinalizeFeedRetirement(FeedFinalizeRetirementArgs {}),
         vec![AccountMeta::new(*feed, false)],
         payer,
-    )
+    );
+    ix.accounts.push(name_index_account(program_id, name));
+    if builder != &Pubkey::default() && builder != payer {
+        ix.accounts.push(AccountMeta::new(*builder, false));
+    }
+    ix
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use doublezero_serviceability::state::feed::FeedChain;
     use solana_system_interface::program as system_program;
 
     #[test]
@@ -270,6 +329,7 @@ mod tests {
             &pid,
             &payer,
             &feed,
+            "",
             &[removed],
             &[added],
             &[removed],
@@ -335,7 +395,90 @@ mod tests {
                 AccountMeta::new(system_program::ID, false),
                 AccountMeta::new(group, false),
                 AccountMeta::new(mirror, false),
+                AccountMeta::new(get_feed_name_index_pda(&pid, "Bonded").0, false),
                 common::permission_meta(&pid, &builder),
+            ]
+        );
+    }
+
+    /// A rename takes the Index account of the current name, then the one of the new name, and
+    /// a delete takes the Index account of the feed's name. Both come after the groups and before
+    /// the Permission account.
+    #[test]
+    fn test_rename_and_delete_send_the_name_index_accounts() {
+        let pid = Pubkey::new_unique();
+        let payer = Pubkey::new_unique();
+        let feed = Pubkey::new_unique();
+        let group = Pubkey::new_unique();
+        let (globalstate, _) = get_globalstate_pda(&pid);
+        let old_index = get_feed_name_index_pda(&pid, "Old Name").0;
+        let new_index = get_feed_name_index_pda(&pid, "New Name").0;
+
+        let update = update_feed(
+            &pid,
+            &payer,
+            &feed,
+            "Old Name",
+            &[],
+            &[group],
+            &[],
+            FeedUpdateArgs {
+                name: Some("New Name".to_string()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            update.accounts,
+            vec![
+                AccountMeta::new(feed, false),
+                AccountMeta::new(globalstate, false),
+                AccountMeta::new(payer, true),
+                AccountMeta::new(system_program::ID, false),
+                AccountMeta::new(group, false),
+                AccountMeta::new(old_index, false),
+                AccountMeta::new(new_index, false),
+                common::permission_meta(&pid, &payer),
+            ]
+        );
+
+        let delete = delete_feed(&pid, &payer, &feed, "Old Name", &[group], FeedDeleteArgs {});
+        assert_eq!(delete.data[0], 114);
+        assert_eq!(
+            delete.accounts,
+            vec![
+                AccountMeta::new(feed, false),
+                AccountMeta::new(globalstate, false),
+                AccountMeta::new(payer, true),
+                AccountMeta::new(system_program::ID, false),
+                AccountMeta::new(group, false),
+                AccountMeta::new(old_index, false),
+                common::permission_meta(&pid, &payer),
+            ]
+        );
+
+        // A name that changes only its ASCII case keeps its one Index account.
+        let recase = update_feed(
+            &pid,
+            &payer,
+            &feed,
+            "Old Name",
+            &[],
+            &[],
+            &[],
+            FeedUpdateArgs {
+                name: Some("OLD NAME".to_string()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            recase.accounts,
+            vec![
+                AccountMeta::new(feed, false),
+                AccountMeta::new(globalstate, false),
+                AccountMeta::new(payer, true),
+                AccountMeta::new(system_program::ID, false),
+                AccountMeta::new(old_index, false),
+                common::permission_meta(&pid, &payer),
             ]
         );
     }
@@ -370,6 +513,7 @@ mod tests {
                 AccountMeta::new(payer, true),
                 AccountMeta::new(system_program::ID, false),
                 AccountMeta::new(group, false),
+                AccountMeta::new(get_feed_name_index_pda(&pid, "Feed").0, false),
                 common::permission_meta(&pid, &payer),
             ]
         );
@@ -394,19 +538,17 @@ mod tests {
             &pid,
             &payer,
             &feed,
+            "",
             &[],
             &[],
             &[],
             FeedUpdateArgs {
-                name: Some("Feed".to_string()),
+                feed_chain: Some(FeedChain::Solana),
                 ..Default::default()
             },
         );
         assert_eq!(update.data[0], 113);
         assert_eq!(update.accounts, expected);
-        let delete = delete_feed(&pid, &payer, &feed, &[], FeedDeleteArgs {});
-        assert_eq!(delete.data[0], 114);
-        assert_eq!(delete.accounts, expected);
 
         // The lifecycle verbs take the same accounts. `unpack` matches the leading byte by hand
         // with a catch-all, so a wrong tag here reaches the program as `InvalidInstructionData`
@@ -447,7 +589,10 @@ mod tests {
         // Finalize is permissionless, so it carries no globalstate: nothing about it is checked
         // against an authority, and sending one would ask a caller for an account the processor
         // never reads.
-        let finalize = finalize_feed_retirement(&pid, &payer, &feed);
+        // It gives the feed's name back, so the name's Index account follows the system program,
+        // and the builder that paid the claim's rent follows it to receive the rent.
+        let builder = Pubkey::new_unique();
+        let finalize = finalize_feed_retirement(&pid, &payer, &feed, "Shreds", &builder);
         assert_eq!(finalize.data[0], 123);
         assert_eq!(
             finalize.accounts,
@@ -455,8 +600,16 @@ mod tests {
                 AccountMeta::new(feed, false),
                 AccountMeta::new(payer, true),
                 AccountMeta::new(system_program::ID, false),
+                name_index_account(&pid, "Shreds"),
+                AccountMeta::new(builder, false),
             ]
         );
+        // A catalog feed, or a builder that pays, needs no extra account for the rent.
+        for builder in [Pubkey::default(), payer] {
+            let finalize = finalize_feed_retirement(&pid, &payer, &feed, "Shreds", &builder);
+            assert_eq!(finalize.accounts.len(), 4);
+            assert_eq!(finalize.accounts[3], name_index_account(&pid, "Shreds"));
+        }
 
         // A bonded feed's mirror rides after the payer and system program, where the processor
         // looks for it. Without it, resume refuses with `BondMirrorMissing`.

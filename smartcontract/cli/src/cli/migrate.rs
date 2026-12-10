@@ -1,8 +1,8 @@
 use clap::{Args, Subcommand};
 
 use crate::migrate::{
-    feed_count::FeedCountMigrateCliCommand, flex_algo::FlexAlgoMigrateCliCommand,
-    user_pda::MigrateUserPdaCliCommand,
+    feed_count::FeedCountMigrateCliCommand, feed_name::FeedNameMigrateCliCommand,
+    flex_algo::FlexAlgoMigrateCliCommand, user_pda::MigrateUserPdaCliCommand,
 };
 
 #[derive(Args, Debug)]
@@ -19,4 +19,7 @@ pub enum MigrateCommands {
     FlexAlgo(FlexAlgoMigrateCliCommand),
     /// Set each multicast group's feed count to the number of feeds that list it
     FeedCount(FeedCountMigrateCliCommand),
+    /// Claim the name of each feed that has no name claim, and list the names that cannot be
+    /// claimed
+    FeedName(FeedNameMigrateCliCommand),
 }

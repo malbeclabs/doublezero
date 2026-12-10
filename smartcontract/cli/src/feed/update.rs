@@ -87,6 +87,7 @@ impl UpdateFeedCliCommand {
                 name: self.name.clone(),
                 groups: groups.clone(),
                 feed_chain: self.chain,
+                expected_name: None,
             })?;
             print_signature(out, &signature)?;
         }
@@ -200,6 +201,7 @@ mod tests {
                 name: None,
                 groups: Some(vec![g1]),
                 feed_chain: None,
+                expected_name: None,
             }))
             .times(1)
             .returning(move |_| Ok(signature));
@@ -266,6 +268,7 @@ mod tests {
                 name: None,
                 groups: Some(vec![g1]),
                 feed_chain: None,
+                expected_name: None,
             }))
             .times(1)
             .returning(move |_| Ok(signature));
@@ -312,6 +315,7 @@ mod tests {
                 name: None,
                 groups: Some(vec![g1, g2]),
                 feed_chain: None,
+                expected_name: None,
             }))
             .times(1)
             .returning(move |_| Ok(signature));
@@ -575,6 +579,7 @@ mod tests {
                 name: Some("Feed v2".to_string()),
                 groups: Some(vec![group_pk]),
                 feed_chain: None,
+                expected_name: None,
             }))
             .times(1)
             .returning(move |_| Ok(signature));
@@ -617,6 +622,7 @@ mod tests {
                 name: None,
                 groups: None,
                 feed_chain: Some(FeedChain::Hyperliquid),
+                expected_name: None,
             }))
             .times(1)
             .returning(move |_| Ok(signature));
@@ -682,6 +688,7 @@ mod tests {
                 name: None,
                 groups: None,
                 feed_chain: Some(FeedChain::Solana),
+                expected_name: None,
             }))
             .times(1)
             .returning(move |_| Ok(first));
@@ -692,6 +699,7 @@ mod tests {
                 name: None,
                 groups: None,
                 feed_chain: Some(FeedChain::Solana),
+                expected_name: None,
             }))
             .times(1)
             .returning(move |_| Ok(second));

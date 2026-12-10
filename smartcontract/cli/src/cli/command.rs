@@ -125,6 +125,10 @@ impl ServiceabilityCommand {
                     cmd.execute(ctx, client, out, &mut std::io::stdin().lock())
                         .await
                 }
+                MigrateCommands::FeedName(cmd) => {
+                    cmd.execute(ctx, client, out, &mut std::io::stdin().lock())
+                        .await
+                }
             },
             Self::Address(args) => args.execute(ctx, client, out).await,
             Self::Balance(args) => args.execute(ctx, client, out).await,
@@ -496,6 +500,18 @@ mod tests {
             parsed.command,
             ServiceabilityCommand::Migrate(MigrateCliCommand {
                 command: MigrateCommands::FeedCount(_),
+            })
+        ));
+    }
+
+    #[test]
+    fn parses_hidden_migrate_feed_name() {
+        let parsed =
+            TestCli::try_parse_from(["test", "migrate", "feed-name", "--dry-run"]).unwrap();
+        assert!(matches!(
+            parsed.command,
+            ServiceabilityCommand::Migrate(MigrateCliCommand {
+                command: MigrateCommands::FeedName(_),
             })
         ));
     }

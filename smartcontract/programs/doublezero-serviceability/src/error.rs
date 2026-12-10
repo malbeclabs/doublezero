@@ -318,6 +318,8 @@ pub enum DoubleZeroError {
     DuplicateFeed, // variant 149
     #[error("Each feed in the call must list at least one multicast group in the call")]
     FeedListsNoGroup, // variant 150
+    #[error("A feed's builder must pass the Index account of each feed name the call claims or gives back")]
+    FeedNameClaimMissing, // variant 151
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -474,6 +476,7 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::AccessPassGrantsNoMulticast => ProgramError::Custom(148),
             DoubleZeroError::DuplicateFeed => ProgramError::Custom(149),
             DoubleZeroError::FeedListsNoGroup => ProgramError::Custom(150),
+            DoubleZeroError::FeedNameClaimMissing => ProgramError::Custom(151),
         }
     }
 }
@@ -631,6 +634,7 @@ impl From<u32> for DoubleZeroError {
             148 => DoubleZeroError::AccessPassGrantsNoMulticast,
             149 => DoubleZeroError::DuplicateFeed,
             150 => DoubleZeroError::FeedListsNoGroup,
+            151 => DoubleZeroError::FeedNameClaimMissing,
             _ => DoubleZeroError::Custom(e),
         }
     }

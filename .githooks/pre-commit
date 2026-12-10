@@ -19,67 +19,51 @@ if [ -z "$STAGED_FILES" ]; then
     exit 0
 fi
 
-# A changelog.d/ fragment is any .md file there except its README.
-is_changelog() {
-    [[ "$1" == "CHANGELOG.md" ]] || { [[ "$1" == changelog.d/*.md ]] && [[ "$1" != "changelog.d/README.md" ]]; }
-}
-
-# Check if any meaningful files are staged (excluding the changelog itself)
+# Only CHANGELOG.md or the fragment README staged: nothing to check.
 has_changes=false
-changelog_staged=false
-
 for file in $STAGED_FILES; do
-    if is_changelog "$file"; then
-        changelog_staged=true
-    else
-        has_changes=true
-    fi
+    case "$file" in
+        CHANGELOG.md | changelog.d/README.md) ;;
+        *) has_changes=true ;;
+    esac
 done
-
-# If changelog is staged in this commit, we're good
-if [ "$changelog_staged" = true ]; then
-    exit 0
-fi
-
-# If no meaningful changes, we're good
 if [ "$has_changes" = false ]; then
     exit 0
 fi
 
-# Check if changelog was updated anywhere in this branch compared to main/master
-# Try to find the base branch (main or master)
+# Find the base branch (main or master).
 base_branch=""
-if git rev-parse --verify origin/main >/dev/null 2>&1; then
-    base_branch="origin/main"
-elif git rev-parse --verify main >/dev/null 2>&1; then
-    base_branch="main"
-elif git rev-parse --verify origin/master >/dev/null 2>&1; then
-    base_branch="origin/master"
-elif git rev-parse --verify master >/dev/null 2>&1; then
-    base_branch="master"
+for candidate in origin/main main origin/master master; do
+    if git rev-parse --verify "$candidate" >/dev/null 2>&1; then
+        base_branch="$candidate"
+        break
+    fi
+done
+
+merge_base=""
+if [ -n "$base_branch" ]; then
+    merge_base=$(git merge-base HEAD "$base_branch" 2>/dev/null || echo "")
 fi
 
-if [ -n "$base_branch" ]; then
-    # Find the merge base between current branch and base branch
-    merge_base=$(git merge-base HEAD "$base_branch" 2>/dev/null || echo "")
-
-    if [ -n "$merge_base" ]; then
-        # Check if CHANGELOG.md or a changelog.d/ fragment was added or modified in
-        # any commit since the merge base. A deleted fragment does not count.
-        changelog_in_branch=$(git diff --name-only --diff-filter=d "$merge_base" HEAD -- CHANGELOG.md 'changelog.d/*.md' ':!changelog.d/README.md' 2>/dev/null || echo "")
-
-        if [ -n "$changelog_in_branch" ]; then
-            # Changelog was already updated in this branch
-            exit 0
-        fi
+if [ -n "$merge_base" ]; then
+    # Compare the merge base with the index, which holds what is committed on this
+    # branch and what is staged now. CI wants a fragment added directly under
+    # changelog.d/, so a nested path, an edit to a fragment from main, or a
+    # fragment deleted in this commit does not count. The release bump edits
+    # CHANGELOG.md, so an edit there counts too.
+    fragments=$(git diff --cached --name-only --diff-filter=A "$merge_base" -- ':(glob)changelog.d/*.md' ':!changelog.d/README.md')
+    changelog=$(git diff --cached --name-only "$merge_base" -- CHANGELOG.md)
+    if [ -n "$fragments$changelog" ]; then
+        exit 0
     fi
 fi
 
-# If we get here, changelog hasn't been updated in this branch
+# No changelog entry on this branch.
+branch=$(git rev-parse --abbrev-ref HEAD)
 echo ""
 echo "❌ No changelog entry"
 echo ""
-echo "Add a fragment in changelog.d/ for your changes (see changelog.d/README.md)."
+echo "Add changelog.d/${branch//\//-}.md for your changes (format: changelog.d/README.md)."
 echo ""
 echo "To skip this check (use sparingly):"
 echo "   git commit --no-verify"

@@ -124,6 +124,16 @@ pub fn process_create_feed(
             &groups,
             &group_accounts,
         )?;
+        // The account is optional only for the clients from before feeds claimed their names, and
+        // none of them sends a builder's create. A builder that left it off would take a name with
+        // no claim, and a later feed could take the same name.
+        if name_index_account.is_none() {
+            msg!(
+                "A builder's CreateFeed must pass the Index account of the name {:?}",
+                value.name
+            );
+            return Err(DoubleZeroError::FeedNameClaimMissing.into());
+        }
     } else {
         // Authorize before any input validation or existence probing so an unauthorized caller gets
         // NotAllowed rather than being able to trip validation errors or probe whether a feed exists.

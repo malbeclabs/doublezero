@@ -7,7 +7,7 @@ use doublezero_serviceability::{
     entrypoint::process_instruction,
     error::DoubleZeroError,
     instructions::DoubleZeroInstruction,
-    pda::{get_bond_mirror_pda, get_feed_pda, get_globalstate_pda},
+    pda::{get_bond_mirror_pda, get_feed_name_index_pda, get_feed_pda, get_globalstate_pda},
     processors::{
         feed::{
             activate::FeedActivateArgs,
@@ -26,6 +26,7 @@ use doublezero_serviceability::{
         feature_flags::FeatureFlag,
         feed::{Feed, FeedChain, FeedStatus},
         globalstate::GlobalState,
+        index::Index,
     },
 };
 use solana_program_test::*;
@@ -1826,4 +1827,108 @@ async fn test_a_seeded_feed_matches_what_create_feed_writes() {
         "a seeded Feed no longer matches what CreateFeed writes, so the fixtures in this file are \
          stale"
     );
+}
+
+/// A retiring bonded feed whose name `Retiring` is claimed, seeded with the notice already over.
+/// Returns the program, the feed, the claim and the builder.
+async fn retiring_feed_with_claim() -> (BanksClient, Pubkey, Pubkey, Pubkey, Pubkey) {
+    let program_id = Pubkey::new_unique();
+    let builder = Pubkey::new_unique();
+    let (feed, data) = retiring_feed(program_id, "named", Pubkey::new_unique(), builder, 0);
+    let (index, bump_seed) = get_feed_name_index_pda(&program_id, "Retiring");
+    let claim = borsh::to_vec(&Index {
+        account_type: AccountType::Index,
+        pk: feed,
+        entity_account_type: AccountType::Feed,
+        key: "retiring".to_string(),
+        bump_seed,
+    })
+    .unwrap();
+    let (mut banks_client, payer, recent_blockhash) =
+        init_test_with_accounts(program_id, &[(feed, data), (index, claim)]).await;
+    init_globalstate(&mut banks_client, program_id, &payer, recent_blockhash).await;
+    (banks_client, program_id, feed, index, builder)
+}
+
+/// A bonded feed cannot be deleted, so finalizing its retirement gives its name back. The claim's
+/// rent goes to the builder, who paid it at create, and not to whoever finalizes.
+#[tokio::test]
+async fn test_finalizing_a_retirement_gives_the_name_back() {
+    let (mut banks_client, program_id, feed, index, builder) = retiring_feed_with_claim().await;
+    let rent = banks_client
+        .get_account(index)
+        .await
+        .unwrap()
+        .expect("the claim should exist")
+        .lamports;
+
+    let result = try_execute_and_get_error(
+        &mut banks_client,
+        program_id,
+        DoubleZeroInstruction::FinalizeFeedRetirement(FeedFinalizeRetirementArgs {}),
+        vec![AccountMeta::new(feed, false)],
+        &test_payer(),
+        &[
+            feed_name_meta(&program_id, "Retiring"),
+            AccountMeta::new(builder, false),
+        ],
+    )
+    .await;
+    assert_eq!(result, Ok(()));
+
+    assert_eq!(
+        feed_status(&mut banks_client, feed).await,
+        FeedStatus::Retired
+    );
+    assert_eq!(banks_client.get_account(index).await.unwrap(), None);
+    assert_eq!(
+        banks_client
+            .get_account(builder)
+            .await
+            .unwrap()
+            .map(|account| account.lamports),
+        Some(rent)
+    );
+}
+
+/// The rent of the claim belongs to the builder, so a finalize that leaves the builder's account
+/// off is refused rather than paying the caller.
+#[tokio::test]
+async fn test_finalizing_without_the_builder_account_is_refused() {
+    let (mut banks_client, program_id, feed, index, _builder) = retiring_feed_with_claim().await;
+
+    let result = try_execute_and_get_error(
+        &mut banks_client,
+        program_id,
+        DoubleZeroInstruction::FinalizeFeedRetirement(FeedFinalizeRetirementArgs {}),
+        vec![AccountMeta::new(feed, false)],
+        &test_payer(),
+        &[feed_name_meta(&program_id, "Retiring")],
+    )
+    .await;
+    assert_custom_at_ix0(&result, custom_code(DoubleZeroError::InvalidArgument));
+    assert!(banks_client.get_account(index).await.unwrap().is_some());
+}
+
+/// A client from before feeds claimed their names sends no Index account. The feed still retires,
+/// and the claim stays until the feed name migration reports it.
+#[tokio::test]
+async fn test_finalizing_from_an_older_client_leaves_the_claim() {
+    let (mut banks_client, program_id, feed, index, _builder) = retiring_feed_with_claim().await;
+
+    let result = try_execute_and_get_error(
+        &mut banks_client,
+        program_id,
+        DoubleZeroInstruction::FinalizeFeedRetirement(FeedFinalizeRetirementArgs {}),
+        vec![AccountMeta::new(feed, false)],
+        &test_payer(),
+        &[],
+    )
+    .await;
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        feed_status(&mut banks_client, feed).await,
+        FeedStatus::Retired
+    );
+    assert!(banks_client.get_account(index).await.unwrap().is_some());
 }

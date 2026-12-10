@@ -132,6 +132,12 @@ pub fn process_update_feed(
             &added,
             &added_accounts,
         )?;
+        // As at create, the builder path is new, so no older client depends on renaming without
+        // the Index accounts. The pair check above makes one account imply the other.
+        if value.name.is_some() && new_index_account.is_none() {
+            msg!("A builder's rename must pass the Index accounts of the current and the new name");
+            return Err(DoubleZeroError::FeedNameClaimMissing.into());
+        }
     } else {
         authorize(
             program_id,

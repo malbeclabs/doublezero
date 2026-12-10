@@ -285,13 +285,29 @@ pub fn retire_feed(program_id: &Pubkey, payer: &Pubkey, feed: &Pubkey) -> Instru
 /// Moves a feed from `Retiring` to `Retired` once its notice has elapsed. Permissionless, and so
 /// on the no-permission path: the clock decides the outcome, and this instruction can only agree
 /// with it. No globalstate either, because there is no authority to check against.
-pub fn finalize_feed_retirement(program_id: &Pubkey, payer: &Pubkey, feed: &Pubkey) -> Instruction {
-    common::build(
+///
+/// The retired feed gives its name back, so the Index account of `name` follows the system
+/// program. The claim's rent goes to the feed's `builder`, whose account follows the Index account
+/// unless the builder pays. A catalog feed has no builder (`Pubkey::default()`), and its rent goes
+/// to the payer.
+pub fn finalize_feed_retirement(
+    program_id: &Pubkey,
+    payer: &Pubkey,
+    feed: &Pubkey,
+    name: &str,
+    builder: &Pubkey,
+) -> Instruction {
+    let mut ix = common::build(
         program_id,
         DoubleZeroInstruction::FinalizeFeedRetirement(FeedFinalizeRetirementArgs {}),
         vec![AccountMeta::new(*feed, false)],
         payer,
-    )
+    );
+    ix.accounts.push(name_index_account(program_id, name));
+    if builder != &Pubkey::default() && builder != payer {
+        ix.accounts.push(AccountMeta::new(*builder, false));
+    }
+    ix
 }
 
 #[cfg(test)]
@@ -573,7 +589,10 @@ mod tests {
         // Finalize is permissionless, so it carries no globalstate: nothing about it is checked
         // against an authority, and sending one would ask a caller for an account the processor
         // never reads.
-        let finalize = finalize_feed_retirement(&pid, &payer, &feed);
+        // It gives the feed's name back, so the name's Index account follows the system program,
+        // and the builder that paid the claim's rent follows it to receive the rent.
+        let builder = Pubkey::new_unique();
+        let finalize = finalize_feed_retirement(&pid, &payer, &feed, "Shreds", &builder);
         assert_eq!(finalize.data[0], 123);
         assert_eq!(
             finalize.accounts,
@@ -581,8 +600,16 @@ mod tests {
                 AccountMeta::new(feed, false),
                 AccountMeta::new(payer, true),
                 AccountMeta::new(system_program::ID, false),
+                name_index_account(&pid, "Shreds"),
+                AccountMeta::new(builder, false),
             ]
         );
+        // A catalog feed, or a builder that pays, needs no extra account for the rent.
+        for builder in [Pubkey::default(), payer] {
+            let finalize = finalize_feed_retirement(&pid, &payer, &feed, "Shreds", &builder);
+            assert_eq!(finalize.accounts.len(), 4);
+            assert_eq!(finalize.accounts[3], name_index_account(&pid, "Shreds"));
+        }
 
         // A bonded feed's mirror rides after the payer and system program, where the processor
         // looks for it. Without it, resume refuses with `BondMirrorMissing`.

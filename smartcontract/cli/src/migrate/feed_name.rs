@@ -7,7 +7,7 @@ use doublezero_cli_core::CliContext;
 use doublezero_sdk::commands::feed::{list::ListFeedCommand, update::UpdateFeedCommand};
 use doublezero_serviceability::{
     pda::get_feed_name_index_pda,
-    state::{accounttype::AccountType, index::Index},
+    state::{accounttype::AccountType, feed::FeedStatus, index::Index},
 };
 use solana_client::{
     rpc_config::RpcProgramAccountsConfig,
@@ -76,9 +76,13 @@ impl FeedNameMigrateCliCommand {
         let feeds = client.list_feed(ListFeedCommand)?;
         let claims = scan_claims(client, &program_id)?;
 
-        // Feed names are unique without ASCII case, so one Index account serves every spelling.
+        // Feed names are unique without ASCII case, so one Index account serves every spelling. A
+        // retired feed gives its name back, so it neither claims a name nor shares one.
         let mut by_name: BTreeMap<String, Vec<(Pubkey, String)>> = BTreeMap::new();
-        for (pubkey, feed) in &feeds {
+        for (pubkey, feed) in feeds
+            .iter()
+            .filter(|(_, feed)| feed.status != FeedStatus::Retired)
+        {
             by_name
                 .entry(feed.name.to_ascii_lowercase())
                 .or_default()
@@ -304,7 +308,10 @@ mod tests {
     use crate::{doublezerocommand::CliCommand, tests::utils::create_test_client};
     use doublezero_cli_core::testing::{block_on, cli_context_default_for_tests};
     use doublezero_sdk::{commands::feed::update::UpdateFeedCommand, AccountType, Feed};
-    use doublezero_serviceability::{pda::get_feed_name_index_pda, state::index::Index};
+    use doublezero_serviceability::{
+        pda::get_feed_name_index_pda,
+        state::{feed::FeedStatus, index::Index},
+    };
     use mockall::predicate;
     use solana_sdk::{account::Account, pubkey::Pubkey, signature::Signature};
     use std::collections::HashMap;
@@ -314,6 +321,13 @@ mod tests {
             account_type: AccountType::Feed,
             name: name.to_string(),
             ..Default::default()
+        }
+    }
+
+    fn retired_feed(name: &str) -> Feed {
+        Feed {
+            status: FeedStatus::Retired,
+            ..feed(name)
         }
     }
 
@@ -359,6 +373,8 @@ mod tests {
     /// - `shreds-lon` is claimed for a feed that does not exist.
     /// - `alpha` is claimed for `shreds-fra`, and no feed uses that name: an older client renamed
     ///   the feed without giving the name back.
+    /// - Two retired feeds: `SHREDS-AMS` shares the name of `shreds-ams`, and `gone` has no claim.
+    ///   A retired feed gave its name back, so the migration neither claims for it nor counts it.
     fn fixture(ams_claimed_after: bool) -> (MockClient, Pubkey) {
         let mut client = create_test_client();
         let program_id = client.get_program_id();
@@ -378,6 +394,8 @@ mod tests {
                 (dup_a, feed("Dup")),
                 (dup_b, feed("dup")),
                 (lon, feed("shreds-lon")),
+                (Pubkey::new_unique(), retired_feed("SHREDS-AMS")),
+                (Pubkey::new_unique(), retired_feed("gone")),
             ]))
         });
         client.expect_get_program_accounts().returning(move |_, _| {
@@ -449,6 +467,8 @@ mod tests {
         assert_eq!(output.matches("which does not use the name").count(), 2);
         assert!(output.contains("1 feed name(s) to claim"), "{output}");
         assert!(!output.contains("shreds-fra"), "{output}");
+        assert!(!output.contains("SHREDS-AMS"), "{output}");
+        assert!(!output.contains("gone"), "{output}");
     }
 
     #[test]

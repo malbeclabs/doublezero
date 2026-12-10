@@ -2842,3 +2842,83 @@ async fn test_a_feed_count_write_fails_when_the_count_changed_after_the_read() {
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::FeedCountChanged));
     assert_eq!(feed_count(&mut banks_client, groups[0]).await, 1);
 }
+
+/// The Index account is optional only for the clients from before feeds claimed their names, and
+/// none of them takes the builder's path. A builder that leaves the account off a create or a
+/// rename is refused, so it cannot take a name with no claim.
+#[tokio::test]
+async fn test_a_builder_must_pass_the_name_accounts() {
+    let builder = test_payer();
+    let (mut banks_client, program_id, _foundation, globalstate_pubkey, bond_ref) =
+        init_bonded_for(builder.pubkey(), BondTier::UpTo5Gbps).await;
+
+    let exchange = Pubkey::new_unique();
+    let (feed_pubkey, _) = get_feed_pda(&program_id, "named", &exchange);
+    let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
+
+    let mut args = bonded_args("named", exchange);
+    args.builder = builder.pubkey();
+    args.bond_ref = bond_ref;
+    args.committed_rate_bits_per_sec = 5_000_000_000;
+    let group = AccountMeta::new(builder_group(&program_id), false);
+    let mirror = AccountMeta::new(mirror_pubkey, false);
+
+    let result = try_execute_and_get_error(
+        &mut banks_client,
+        program_id,
+        DoubleZeroInstruction::CreateFeed(args.clone()),
+        feed_accounts(feed_pubkey, globalstate_pubkey),
+        &builder,
+        &[group.clone(), mirror.clone()],
+    )
+    .await;
+    assert_custom_at_ix0(&result, custom_code(DoubleZeroError::FeedNameClaimMissing));
+
+    let result = try_execute_and_get_error(
+        &mut banks_client,
+        program_id,
+        DoubleZeroInstruction::CreateFeed(args.clone()),
+        feed_accounts(feed_pubkey, globalstate_pubkey),
+        &builder,
+        &[group, mirror, feed_name_meta(&program_id, &args.name)],
+    )
+    .await;
+    assert_eq!(result, Ok(()));
+
+    let rename = DoubleZeroInstruction::UpdateFeed(FeedUpdateArgs {
+        name: Some("Renamed".to_string()),
+        ..Default::default()
+    });
+    let result = try_execute_and_get_error(
+        &mut banks_client,
+        program_id,
+        rename.clone(),
+        feed_accounts(feed_pubkey, globalstate_pubkey),
+        &builder,
+        &[],
+    )
+    .await;
+    assert_custom_at_ix0(&result, custom_code(DoubleZeroError::FeedNameClaimMissing));
+    assert_eq!(
+        get_feed(&mut banks_client, feed_pubkey).await.name,
+        args.name
+    );
+
+    let result = try_execute_and_get_error(
+        &mut banks_client,
+        program_id,
+        rename,
+        feed_accounts(feed_pubkey, globalstate_pubkey),
+        &builder,
+        &[
+            feed_name_meta(&program_id, &args.name),
+            feed_name_meta(&program_id, "Renamed"),
+        ],
+    )
+    .await;
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        get_feed(&mut banks_client, feed_pubkey).await.name,
+        "Renamed"
+    );
+}

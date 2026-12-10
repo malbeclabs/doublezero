@@ -13,7 +13,7 @@ use doublezero_sdk::{
     },
     *,
 };
-use doublezero_serviceability::state::device::DeviceDesiredStatus;
+use doublezero_serviceability::{helper::is_global, state::device::DeviceDesiredStatus};
 use solana_sdk::pubkey::Pubkey;
 use std::{io::Write, net::Ipv4Addr, str::FromStr};
 
@@ -102,9 +102,35 @@ impl UpdateDeviceCliCommand {
         // Check requirements
         client.check_requirements(CHECK_ID_JSON | CHECK_BALANCE)?;
 
-        let (pubkey, _) = client.get_device(GetDeviceCommand {
+        let (pubkey, device) = client.get_device(GetDeviceCommand {
             pubkey_or_code: self.pubkey,
         })?;
+
+        // allowlist-sync builds the telemetry allowlists from the global addresses among
+        // the public IP, the interface IPs and the agent IP. Agents connect from the public
+        // IP unless the agent IP says otherwise. Removing a public IP that no other address
+        // covers would drop the device from the allowlists and stop its telemetry.
+        let agent_ip = if self.clear_agent_ip {
+            Some(Ipv4Addr::UNSPECIFIED)
+        } else {
+            self.agent_ip
+        };
+        let old_public_ip = device.public_ip;
+        if self.public_ip.is_some_and(|ip| ip.is_unspecified()) && is_global(old_public_ip) {
+            let new_agent_ip = agent_ip.unwrap_or(device.agent_ip);
+            let covered = new_agent_ip == old_public_ip
+                || device
+                    .interfaces
+                    .iter()
+                    .any(|iface| iface.ip_net.ip() == old_public_ip);
+            if !covered {
+                eyre::bail!(
+                    "Removing public IP '{old_public_ip}' would drop it from the telemetry allowlists, \
+                     because neither the agent IP nor an interface IP is '{old_public_ip}'. \
+                     If the device's agents connect from '{old_public_ip}', set --agent-ip {old_public_ip} first"
+                );
+            }
+        }
 
         let devices = client.list_device(ListDeviceCommand)?;
         if let Some(code) = &self.code {
@@ -213,11 +239,7 @@ impl UpdateDeviceCliCommand {
             max_multicast_publishers: self.max_multicast_publishers,
             multicast_subscribers_count: self.multicast_subscribers_count,
             multicast_publishers_count: self.multicast_publishers_count,
-            agent_ip: if self.clear_agent_ip {
-                Some(Ipv4Addr::UNSPECIFIED)
-            } else {
-                self.agent_ip
-            },
+            agent_ip,
         })?;
         writeln!(out, "Signature: {signature}",)?;
 
@@ -824,8 +846,13 @@ mod tests {
         run_update_agent_ip(&["--max-users", "64"], None);
     }
 
-    #[test]
-    fn test_cli_device_update_removes_transit_public_ip() {
+    /// Runs `device update --public-ip 0.0.0.0` plus `extra_args` on a transit device
+    /// whose public IP is 1.2.3.4. Returns the result and whether the update was sent.
+    fn run_remove_transit_public_ip(
+        agent_ip: std::net::Ipv4Addr,
+        interfaces: Vec<doublezero_sdk::Interface>,
+        extra_args: &[&str],
+    ) -> (eyre::Result<()>, bool) {
         let mut client = create_test_client();
         let (pda_pubkey, _) = get_device_pda(&client.get_program_id(), 1);
         let device = Device {
@@ -835,6 +862,8 @@ mod tests {
             public_ip: [1, 2, 3, 4].into(),
             dz_prefixes: "110.1.0.0/23".parse().unwrap(),
             status: DeviceStatus::Activated,
+            agent_ip,
+            interfaces,
             ..Default::default()
         };
         // Another transit device already has no public IP: 0.0.0.0 is not a duplicate.
@@ -861,17 +890,69 @@ mod tests {
             .expect_list_device()
             .with(predicate::eq(ListDeviceCommand))
             .returning(move |_| Ok(device_list.clone()));
+        let sent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let sent_in_mock = sent.clone();
         client
             .expect_update_device()
             .withf(move |cmd| {
                 cmd.pubkey == pda_pubkey && cmd.public_ip == Some(std::net::Ipv4Addr::UNSPECIFIED)
             })
-            .times(1)
-            .returning(|_| Ok(Signature::default()));
+            .returning(move |_| {
+                sent_in_mock.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(Signature::default())
+            });
 
-        let mut cmd = parse_update(&["--public-ip", "0.0.0.0"]).unwrap();
+        let mut args = vec!["--public-ip", "0.0.0.0"];
+        args.extend_from_slice(extra_args);
+        let mut cmd = parse_update(&args).unwrap();
         cmd.pubkey = pda_pubkey.to_string();
         let mut output = Vec::new();
-        block_on(cmd.execute(&cli_context_default_for_tests(), &client, &mut output)).unwrap();
+        let res = block_on(cmd.execute(&cli_context_default_for_tests(), &client, &mut output));
+        (res, sent.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    #[test]
+    fn test_cli_device_update_refuses_uncovered_public_ip_removal() {
+        let (res, sent) =
+            run_remove_transit_public_ip(std::net::Ipv4Addr::UNSPECIFIED, vec![], &[]);
+        let err = res.unwrap_err().to_string();
+        assert!(err.contains("--agent-ip 1.2.3.4"), "{err}");
+        assert!(!sent, "the update must not be sent");
+
+        // Clearing the agent IP that covered the public IP in the same update is refused too.
+        let (res, sent) =
+            run_remove_transit_public_ip([1, 2, 3, 4].into(), vec![], &["--clear-agent-ip"]);
+        assert!(res.is_err());
+        assert!(!sent, "the update must not be sent");
+    }
+
+    #[test]
+    fn test_cli_device_update_removes_public_ip_covered_by_agent_ip() {
+        // The stored agent IP covers the public IP.
+        let (res, sent) = run_remove_transit_public_ip([1, 2, 3, 4].into(), vec![], &[]);
+        res.unwrap();
+        assert!(sent);
+
+        // The agent IP set in the same update covers the public IP.
+        let (res, sent) = run_remove_transit_public_ip(
+            std::net::Ipv4Addr::UNSPECIFIED,
+            vec![],
+            &["--agent-ip", "1.2.3.4"],
+        );
+        res.unwrap();
+        assert!(sent);
+    }
+
+    #[test]
+    fn test_cli_device_update_removes_public_ip_covered_by_interface_ip() {
+        let iface = doublezero_sdk::Interface {
+            name: "Loopback255".to_string(),
+            ip_net: "1.2.3.4/32".parse().unwrap(),
+            ..Default::default()
+        };
+        let (res, sent) =
+            run_remove_transit_public_ip(std::net::Ipv4Addr::UNSPECIFIED, vec![iface], &[]);
+        res.unwrap();
+        assert!(sent);
     }
 }

@@ -87,7 +87,7 @@ pub struct ProgramConfig {
     pub oracle_key: Pubkey,
     _validator_client_rewards: [u8; 144],
     _guardian_key: Pubkey,
-    /// The sha256 of the Protocol Terms text in effect. All zero while the program has none.
+    /// The sha256 of the DoubleZero Terms of Use text in effect. All zero while the program has none.
     pub terms_sha256: [u8; 32],
     /// The hash `terms_sha256` replaced. An acceptance of it still counts until
     /// `previous_terms_end_timestamp`.

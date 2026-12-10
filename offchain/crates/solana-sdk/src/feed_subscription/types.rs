@@ -12,7 +12,7 @@ pub struct ConfigureFeedPublisherRewardsAuthMessage {
     pub node_id: Pubkey,
     pub rewards_token_owner_key: Pubkey,
     pub rewards_token_mint_key: Pubkey,
-    /// The sha256 of the Protocol Terms text the validator accepts: the program's `terms_sha256`,
+    /// The sha256 of the DoubleZero Terms of Use text the validator accepts: the program's `terms_sha256`,
     /// or all zero while the program has none.
     pub terms_sha256: [u8; 32],
     pub deadline_slot: u64,

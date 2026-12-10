@@ -11,14 +11,11 @@ use doublezero_cli_core::CliContext;
 use doublezero_solana_client_tools::{
     account::zero_copy::ZeroCopyAccountOwnedData, rpc::SolanaConnection,
 };
-use doublezero_solana_sdk::{
-    DISCRIMINATOR_LEN,
-    feed_subscription::state::{
-        FeedPublishersRewardToken, ProgramConfig, find_feed_publishers_reward_token_address,
-        find_program_config_address,
-    },
+use doublezero_solana_sdk::feed_subscription::state::{
+    FeedPublishersRewardToken, ProgramConfig, find_feed_publishers_reward_token_address,
+    find_program_config_address,
 };
-use solana_sdk::{account::Account, pubkey::Pubkey};
+use solana_sdk::pubkey::Pubkey;
 
 #[derive(Debug, Args)]
 pub struct PublisherRewardsCommand {
@@ -72,32 +69,16 @@ fn terms_version(terms_sha256: &[u8; 32]) -> Option<&'static str> {
 
 async fn try_fetch_program_config(connection: &SolanaConnection) -> Result<ProgramConfig> {
     let program_config_key = find_program_config_address().0;
-    let account = connection
-        .get_account_with_commitment(&program_config_key, connection.commitment())
+    let program_config = connection
+        .try_fetch_zero_copy_data_with_commitment::<ProgramConfig>(
+            &program_config_key,
+            connection.commitment(),
+        )
         .await
         .with_context(|| {
             format!("reading the feed subscription program config (PDA {program_config_key})")
-        })?
-        .value
-        .with_context(|| {
-            format!("the feed subscription program config (PDA {program_config_key}) is missing")
         })?;
-    try_program_config_from_account(&account).with_context(|| {
-        format!("the feed subscription program config at {program_config_key} is malformed")
-    })
-}
-
-/// The program config, with the fields an account from before them lacks read as zero, as the
-/// program reads them. So an account without the terms hash has no terms.
-fn try_program_config_from_account(account: &Account) -> Result<ProgramConfig> {
-    let mut account = account.clone();
-    let full_len = DISCRIMINATOR_LEN + size_of::<ProgramConfig>();
-    if account.data.len() < full_len {
-        account.data.resize(full_len, 0);
-    }
-    ZeroCopyAccountOwnedData::<ProgramConfig>::from_account(&account)
-        .map(|program_config| *program_config)
-        .context("the discriminator or the layout does not match")
+    Ok(*program_config)
 }
 
 /// Print the terms that a configure with `terms_sha256` accepts, then refuse without
@@ -178,8 +159,6 @@ async fn try_check_feed_publishers_reward_token(
 
 #[cfg(test)]
 mod tests {
-    use doublezero_solana_sdk::PrecomputedDiscriminator;
-
     use super::*;
 
     fn terms_3_0() -> [u8; 32] {
@@ -231,21 +210,6 @@ mod tests {
             "configuring publisher rewards accepts the DoubleZero Terms of Use at \
              https://doublezero.xyz/terms-protocol. Read them, then pass --accept-terms"
         );
-    }
-
-    #[test]
-    fn test_program_config_from_before_the_terms_reads_no_terms() {
-        // The 264-byte account from before the terms hash.
-        let mut data = ProgramConfig::discriminator_slice().to_vec();
-        data.resize(data.len() + 264, 0);
-        let account = Account {
-            data,
-            ..Default::default()
-        };
-
-        let program_config = try_program_config_from_account(&account).unwrap();
-        assert_eq!(program_config.terms_sha256, [0; 32]);
-        assert!(!program_config.is_terms_hold_enabled());
     }
 
     #[test]

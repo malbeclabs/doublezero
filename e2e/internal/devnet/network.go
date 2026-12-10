@@ -3,6 +3,7 @@ package devnet
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"strings"
 )
 
@@ -34,9 +35,10 @@ func isPoolOverlapErr(err error) bool {
 // already in use by existing docker networks) and invokes create with it. On a Docker
 // pool-overlap error — a TOCTOU race where a concurrent process grabbed the CIDR between
 // allocation and creation — it re-allocates and retries, since the newly conflicting network
-// now shows up in the allocator's docker scan and a different subnet is chosen. It returns the
-// subnet that was successfully used.
-func createNetworkWithSubnet(ctx context.Context, alloc subnetFinder, allocID string, create func(subnetCIDR string) error) (string, error) {
+// now shows up in the allocator's docker scan and a different subnet is chosen. It parses the
+// allocated CIDR before it calls create, so callers get a validated prefix. It returns the subnet
+// that was successfully used.
+func createNetworkWithSubnet(ctx context.Context, alloc subnetFinder, allocID string, create func(subnet netip.Prefix) error) (string, error) {
 	var lastErr error
 	for attempt := 0; attempt < poolOverlapMaxRetries; attempt++ {
 		// FindAvailableSubnet is deterministic on its ID (it hashes ID+salt and only skips subnets
@@ -57,7 +59,11 @@ func createNetworkWithSubnet(ctx context.Context, alloc subnetFinder, allocID st
 		if err != nil {
 			return "", fmt.Errorf("failed to get available subnet: %w", err)
 		}
-		if err := create(subnetCIDR); err != nil {
+		subnet, err := netip.ParsePrefix(subnetCIDR)
+		if err != nil {
+			return "", fmt.Errorf("failed to parse subnet %q: %w", subnetCIDR, err)
+		}
+		if err := create(subnet); err != nil {
 			if isPoolOverlapErr(err) {
 				lastErr = err
 				continue

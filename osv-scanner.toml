@@ -12,16 +12,6 @@ ignoreUntil = 2027-01-17
 reason = "ed25519-dalek: ed25519-dalek 1.0.1 comes in through the Solana crates. It moves when Solana moves."
 
 [[IgnoredVulns]]
-id = "GO-2026-4883"
-ignoreUntil = 2027-01-17
-reason = "github.com/docker/docker: the e2e harness imports the docker/docker client directly; testcontainers-go already uses the moby/moby modules. v28.5.2 is the last docker/docker release, so the fix is to move the harness to github.com/moby/moby/client."
-
-[[IgnoredVulns]]
-id = "GHSA-6m9p-4h64-m6vh"
-ignoreUntil = 2027-03-03
-reason = "github.com/docker/docker: the bug is in the daemon's encrypted Swarm overlay networks, and only the e2e harness uses this module, as a Docker client. v28.5.2 is the last docker/docker release, so the fix is to move the harness to github.com/moby/moby/client."
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2026-0340"
 ignoreUntil = 2027-01-17
 reason = "quinn-proto: quinn-proto in solana/ is held at 0.11.15 by solana-client 3.0 (its portable-atomic requirement blocks 0.11.17+). It moves when the Solana crates move."

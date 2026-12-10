@@ -9,11 +9,10 @@ import (
 	"strings"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerfilters "github.com/docker/docker/api/types/filters"
 	"github.com/malbeclabs/doublezero/e2e/internal/docker"
 	"github.com/malbeclabs/doublezero/e2e/internal/logging"
 	mobycontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -117,14 +116,14 @@ func (m *Manager) dockerContainerHostname() string {
 
 // Exists checks if the ledger container exists.
 func (m *Manager) Exists(ctx context.Context) (bool, error) {
-	containers, err := m.dn.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
+	containers, err := m.dn.dockerClient.ContainerList(ctx, client.ContainerListOptions{
 		All:     true, // Include non-running containers.
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", m.dockerContainerName())),
+		Filters: make(client.Filters).Add("name", m.dockerContainerName()),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list containers: %w", err)
 	}
-	for _, container := range containers {
+	for _, container := range containers.Items {
 		if container.Names[0] == "/"+m.dockerContainerName() {
 			return true, nil
 		}
@@ -139,7 +138,7 @@ func (m *Manager) StartIfNotRunning(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("failed to check if manager exists: %w", err)
 	}
 	if exists {
-		container, err := m.dn.dockerClient.ContainerInspect(ctx, m.dockerContainerName())
+		container, err := m.dn.inspectContainer(ctx, m.dockerContainerName())
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
@@ -159,7 +158,7 @@ func (m *Manager) StartIfNotRunning(ctx context.Context) (bool, error) {
 
 		// Otherwise, start the container.
 		m.log.Debug("--> Starting manager", "container", container.ID, "serviceabilityProgramID", m.ServiceabilityProgramID, "telemetryProgramID", m.TelemetryProgramID)
-		err = m.dn.dockerClient.ContainerStart(ctx, container.ID, dockercontainer.StartOptions{})
+		_, err = m.dn.dockerClient.ContainerStart(ctx, container.ID, client.ContainerStartOptions{})
 		if err != nil {
 			return false, fmt.Errorf("failed to start manager: %w", err)
 		}

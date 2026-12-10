@@ -13,9 +13,6 @@ import (
 	"strings"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerfilters "github.com/docker/docker/api/types/filters"
-	dockervolume "github.com/docker/docker/api/types/volume"
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
 	"github.com/malbeclabs/doublezero/e2e/internal/logging"
@@ -23,6 +20,7 @@ import (
 	serviceability "github.com/malbeclabs/doublezero/smartcontract/sdk/go/serviceability"
 	"github.com/malbeclabs/doublezero/smartcontract/sdk/go/telemetry"
 	mobycontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	tcwait "github.com/testcontainers/testcontainers-go/wait"
 )
@@ -109,14 +107,14 @@ func (l *Ledger) dockerContainerHostname() string {
 
 // Exists checks if the ledger container exists.
 func (l *Ledger) Exists(ctx context.Context) (bool, error) {
-	containers, err := l.dn.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
+	containers, err := l.dn.dockerClient.ContainerList(ctx, client.ContainerListOptions{
 		All:     true, // Include non-running containers.
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", l.dockerContainerName())),
+		Filters: make(client.Filters).Add("name", l.dockerContainerName()),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list containers: %w", err)
 	}
-	for _, container := range containers {
+	for _, container := range containers.Items {
 		if container.Names[0] == "/"+l.dockerContainerName() {
 			return true, nil
 		}
@@ -131,7 +129,7 @@ func (l *Ledger) StartIfNotRunning(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("failed to check if ledger exists: %w", err)
 	}
 	if exists {
-		container, err := l.dn.dockerClient.ContainerInspect(ctx, l.dockerContainerName())
+		container, err := l.dn.inspectContainer(ctx, l.dockerContainerName())
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
@@ -150,7 +148,7 @@ func (l *Ledger) StartIfNotRunning(ctx context.Context) (bool, error) {
 		}
 
 		// Otherwise, start the container.
-		err = l.dn.dockerClient.ContainerStart(ctx, container.ID, dockercontainer.StartOptions{})
+		_, err = l.dn.dockerClient.ContainerStart(ctx, container.ID, client.ContainerStartOptions{})
 		if err != nil {
 			return false, fmt.Errorf("failed to start ledger: %w", err)
 		}
@@ -188,7 +186,7 @@ func (l *Ledger) Start(ctx context.Context) error {
 		"org.testcontainers.sessionId": testcontainers.SessionID(),
 	}
 	maps.Copy(labels, l.dn.labels)
-	_, err := l.dn.dockerClient.VolumeCreate(ctx, dockervolume.CreateOptions{
+	_, err := l.dn.dockerClient.VolumeCreate(ctx, client.VolumeCreateOptions{
 		Name:   volumeName,
 		Labels: labels,
 	})
@@ -302,7 +300,7 @@ func (l *Ledger) setState(ctx context.Context, containerID string) error {
 		return fmt.Errorf("failed to wait for ledger RPC port to be exposed: %w", err)
 	}
 
-	container, err := l.dn.dockerClient.ContainerInspect(ctx, containerID)
+	container, err := l.dn.inspectContainer(ctx, containerID)
 	if err != nil {
 		return fmt.Errorf("failed to inspect container: %w", err)
 	}

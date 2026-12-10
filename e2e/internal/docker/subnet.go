@@ -9,8 +9,7 @@ import (
 	"net"
 	"sync"
 
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 )
 
 const (
@@ -96,7 +95,7 @@ func (a *SubnetAllocator) FindAvailableSubnet(ctx context.Context, testID string
 }
 
 func (a *SubnetAllocator) isSubnetInUseLocked(ctx context.Context, subnet string) (bool, error) {
-	nets, err := a.docker.NetworkList(ctx, network.ListOptions{})
+	nets, err := a.docker.NetworkList(ctx, client.NetworkListOptions{})
 	if err != nil {
 		return false, err
 	}
@@ -104,12 +103,12 @@ func (a *SubnetAllocator) isSubnetInUseLocked(ctx context.Context, subnet string
 	if err != nil {
 		return false, err
 	}
-	for _, netInfo := range nets {
+	for _, netInfo := range nets.Items {
 		for _, ipam := range netInfo.IPAM.Config {
-			if ipam.Subnet == "" {
+			if !ipam.Subnet.IsValid() {
 				continue
 			}
-			_, existingCIDR, err := net.ParseCIDR(ipam.Subnet)
+			_, existingCIDR, err := net.ParseCIDR(ipam.Subnet.String())
 			if err != nil {
 				continue
 			}

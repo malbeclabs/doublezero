@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"testing"
 
 	"github.com/malbeclabs/doublezero/e2e/internal/docker"
@@ -57,8 +58,8 @@ func TestIsPoolOverlapErr(t *testing.T) {
 func TestCreateNetworkWithSubnet_Success(t *testing.T) {
 	finder := &fakeSubnetFinder{subnets: []string{"10.1.2.0/24"}}
 	var used string
-	got, err := createNetworkWithSubnet(context.Background(), finder, "deploy-1", func(subnet string) error {
-		used = subnet
+	got, err := createNetworkWithSubnet(context.Background(), finder, "deploy-1", func(subnet netip.Prefix) error {
+		used = subnet.String()
 		return nil
 	})
 	if err != nil {
@@ -77,8 +78,8 @@ func TestCreateNetworkWithSubnet_RetriesOnPoolOverlap(t *testing.T) {
 	overlap := errors.New("Error response from daemon: Pool overlaps with other one on this address space")
 
 	var attempts []string
-	got, err := createNetworkWithSubnet(context.Background(), finder, "deploy-1", func(subnet string) error {
-		attempts = append(attempts, subnet)
+	got, err := createNetworkWithSubnet(context.Background(), finder, "deploy-1", func(subnet netip.Prefix) error {
+		attempts = append(attempts, subnet.String())
 		// Fail the first two attempts with a pool overlap, succeed on the third.
 		if len(attempts) < 3 {
 			return overlap
@@ -120,7 +121,7 @@ func TestCreateNetworkWithSubnet_GivesUpAfterMaxRetries(t *testing.T) {
 	finder := &fakeSubnetFinder{subnets: []string{"10.1.0.0/24"}}
 	overlap := errors.New("invalid pool request: Pool overlaps")
 
-	_, err := createNetworkWithSubnet(context.Background(), finder, "deploy-1", func(subnet string) error {
+	_, err := createNetworkWithSubnet(context.Background(), finder, "deploy-1", func(netip.Prefix) error {
 		return overlap
 	})
 	if err == nil {
@@ -135,7 +136,7 @@ func TestCreateNetworkWithSubnet_NonOverlapErrorNotRetried(t *testing.T) {
 	finder := &fakeSubnetFinder{subnets: []string{"10.1.0.0/24"}}
 	fatal := errors.New("permission denied")
 
-	_, err := createNetworkWithSubnet(context.Background(), finder, "deploy-1", func(subnet string) error {
+	_, err := createNetworkWithSubnet(context.Background(), finder, "deploy-1", func(netip.Prefix) error {
 		return fatal
 	})
 	if !errors.Is(err, fatal) {
@@ -196,7 +197,7 @@ func TestCreateNetworkWithSubnet_AllocationErrorPropagates(t *testing.T) {
 	allocErr := errors.New("no available subnet")
 	finder := &fakeSubnetFinder{err: allocErr}
 
-	_, err := createNetworkWithSubnet(context.Background(), finder, "deploy-1", func(subnet string) error {
+	_, err := createNetworkWithSubnet(context.Background(), finder, "deploy-1", func(netip.Prefix) error {
 		t.Fatal("create should not be called when allocation fails")
 		return nil
 	})

@@ -1,6 +1,6 @@
 pub mod account;
 
-use std::io::{self, Read};
+use std::io;
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use doublezero_program_tools::{DISCRIMINATOR_LEN, Discriminator};
@@ -76,40 +76,54 @@ impl BorshSerialize for FeedSubscriptionInstructionData {
     }
 }
 
-impl BorshDeserialize for FeedSubscriptionInstructionData {
-    fn deserialize_reader<R: io::Read>(reader: &mut R) -> io::Result<Self> {
-        match Discriminator::deserialize_reader(reader)? {
+impl FeedSubscriptionInstructionData {
+    /// Decodes a whole instruction's data, as the program does. Not a `BorshDeserialize`, because
+    /// `ConfigureFeedPublisherRewards` ends in a terms hash of 0 or 32 bytes that only the length
+    /// of the whole data tells apart.
+    pub fn try_from_instruction_data(data: &[u8]) -> io::Result<Self> {
+        let mut data = data;
+        let instruction = match Discriminator::deserialize(&mut data)? {
             Self::CONFIGURE_VALIDATOR_CLIENT_REWARDS_PROPORTION => {
-                let proportion_bps = u16::deserialize_reader(reader)?;
-                Ok(Self::ConfigureValidatorClientRewardsProportion(
-                    proportion_bps,
-                ))
+                Self::ConfigureValidatorClientRewardsProportion(u16::deserialize(&mut data)?)
             }
-            Self::CLAIM_FEED_VALIDATOR_CLIENT_REWARDS => Ok(Self::ClaimFeedValidatorClientRewards),
+            Self::CLAIM_FEED_VALIDATOR_CLIENT_REWARDS => Self::ClaimFeedValidatorClientRewards,
             Self::CONFIGURE_FEED_PUBLISHER_REWARDS => {
-                let rewards_token_owner_key = Pubkey::deserialize_reader(reader)?;
+                let rewards_token_owner_key = Pubkey::deserialize(&mut data)?;
                 let offchain_authorization =
-                    Option::<ValidatorOffchainAuthorization>::deserialize_reader(reader)?;
+                    Option::<ValidatorOffchainAuthorization>::deserialize(&mut data)?;
                 // Data that ends before the hash names no terms.
-                let mut terms_bytes = Vec::new();
-                reader.take(32).read_to_end(&mut terms_bytes)?;
-                let terms_sha256 = match terms_bytes.len() {
-                    0 => [0; 32],
-                    _ => terms_bytes.try_into().map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidData, "Terms hash is cut short")
+                let terms_sha256 = match std::mem::take(&mut data) {
+                    [] => [0; 32],
+                    terms_bytes => terms_bytes.try_into().map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!(
+                                "the terms hash must be 0 or 32 bytes, got {}",
+                                terms_bytes.len()
+                            ),
+                        )
                     })?,
                 };
-                Ok(Self::ConfigureFeedPublisherRewards {
+                Self::ConfigureFeedPublisherRewards {
                     rewards_token_owner_key,
                     offchain_authorization,
                     terms_sha256,
-                })
+                }
             }
-            _ => Err(io::Error::new(
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Invalid discriminator",
+                ));
+            }
+        };
+        if !data.is_empty() {
+            return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "Invalid discriminator",
-            )),
+                format!("{} bytes follow the instruction data", data.len()),
+            ));
         }
+        Ok(instruction)
     }
 }
 
@@ -125,7 +139,7 @@ mod tests {
         // The discriminator is the one in the onchain IDL, then the share as a little-endian u16.
         assert_eq!(bytes, vec![230, 201, 59, 64, 173, 186, 113, 43, 0xAC, 0x0D]);
         assert_eq!(
-            FeedSubscriptionInstructionData::try_from_slice(&bytes).unwrap(),
+            FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap(),
             ix
         );
     }
@@ -138,7 +152,7 @@ mod tests {
         // The discriminator in the onchain IDL, and no arguments.
         assert_eq!(bytes, vec![149, 214, 202, 33, 104, 18, 90, 151]);
         assert_eq!(
-            FeedSubscriptionInstructionData::try_from_slice(&bytes).unwrap(),
+            FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap(),
             ix
         );
     }
@@ -181,7 +195,7 @@ mod tests {
             let bytes = borsh::to_vec(&ix).unwrap();
             assert_eq!(bytes, expected_bytes);
             assert_eq!(
-                FeedSubscriptionInstructionData::try_from_slice(&bytes).unwrap(),
+                FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap(),
                 ix
             );
         }
@@ -195,7 +209,7 @@ mod tests {
         bytes.extend_from_slice(&[3; 32]);
         bytes.push(0);
         assert_eq!(
-            FeedSubscriptionInstructionData::try_from_slice(&bytes).unwrap(),
+            FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap(),
             FeedSubscriptionInstructionData::ConfigureFeedPublisherRewards {
                 rewards_token_owner_key: Pubkey::new_from_array([3; 32]),
                 offchain_authorization: None,
@@ -204,12 +218,27 @@ mod tests {
         );
 
         bytes.extend_from_slice(&[9; 31]);
-        assert!(FeedSubscriptionInstructionData::try_from_slice(&bytes).is_err());
+        let error = FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            error.to_string(),
+            "the terms hash must be 0 or 32 bytes, got 31"
+        );
+    }
+
+    #[test]
+    fn test_trailing_bytes_are_refused() {
+        // The share, then a byte no field reads.
+        let bytes = [230, 201, 59, 64, 173, 186, 113, 43, 0xAC, 0x0D, 0];
+        let error = FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "1 bytes follow the instruction data");
     }
 
     #[test]
     fn test_unknown_discriminator_is_refused() {
-        let error = FeedSubscriptionInstructionData::try_from_slice(&[0; 10]).unwrap_err();
+        let error =
+            FeedSubscriptionInstructionData::try_from_instruction_data(&[0; 10]).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 }

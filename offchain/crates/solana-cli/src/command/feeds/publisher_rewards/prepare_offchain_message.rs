@@ -13,7 +13,7 @@ use super::rewards_mint_arg::RewardsMintArg;
 
 /*
    doublezero-solana feeds publisher-rewards prepare-offchain-message \
-       --node-id <PUBKEY> --rewards-token-owner <WALLET> --accept-terms \
+       --node-id <PUBKEY> --rewards-token-owner <WALLET> --accept-terms <SHA256> \
        [--rewards-token-mint <MINT|2z|usdc|wsol>] \
        [--deadline-slot <ABS> | --valid-for <DURATION>] [--json]
 */
@@ -46,10 +46,11 @@ pub struct PrepareOffchainMessageCommand {
     #[arg(long, value_parser = humantime::parse_duration)]
     valid_for: Option<Duration>,
 
-    /// Accept the DoubleZero Terms of Use that the command prints. The signed message holds
-    /// their hash. Required while the feed subscription program sets terms.
-    #[arg(long)]
-    accept_terms: bool,
+    /// Accept the DoubleZero Terms of Use that the command prints, by passing their SHA-256 as
+    /// it prints it. Refused when it is not the hash of the terms in effect. Not needed while the
+    /// feed subscription program sets no terms.
+    #[arg(long, value_name = "SHA256", value_parser = super::parse_terms_sha256)]
+    accept_terms: Option<[u8; 32]>,
 
     /// Print JSON instead of the summary. The terms print to stderr.
     #[arg(long)]
@@ -78,9 +79,13 @@ impl PrepareOffchainMessageCommand {
             .terms_sha256;
         // On stderr with `--json`, so the JSON stays parseable.
         if self.json {
-            super::try_accept_terms(&mut std::io::stderr(), &terms_sha256, self.accept_terms)?;
+            super::try_accept_terms(
+                &mut std::io::stderr(),
+                &terms_sha256,
+                self.accept_terms.as_ref(),
+            )?;
         } else {
-            super::try_accept_terms(out, &terms_sha256, self.accept_terms)?;
+            super::try_accept_terms(out, &terms_sha256, self.accept_terms.as_ref())?;
         }
 
         let rewards_token_mint_key = self.rewards_token_mint.try_resolve(&connection).await?;
@@ -115,17 +120,18 @@ impl PrepareOffchainMessageCommand {
         let hex = std::str::from_utf8(&hex).expect("hex is ASCII");
 
         if self.json {
-            writeln!(
-                out,
-                "{}",
-                serde_json::json!({
-                    "hex": hex,
-                    "deadline_slot": deadline_slot,
-                    "cluster": cluster.get_name(),
-                    "genesis_hash": genesis_hash.to_string(),
-                    "terms_sha256": hex::encode(terms_sha256),
-                })
-            )?;
+            let mut report = serde_json::json!({
+                "hex": hex,
+                "deadline_slot": deadline_slot,
+                "cluster": cluster.get_name(),
+                "genesis_hash": genesis_hash.to_string(),
+            });
+            if let (Some(report), serde_json::Value::Object(terms)) =
+                (report.as_object_mut(), super::terms_json(&terms_sha256))
+            {
+                report.extend(terms);
+            }
+            writeln!(out, "{report}")?;
         } else {
             writeln!(out, "Hex message:    {hex}")?;
             writeln!(out, "Deadline slot:  {deadline_slot}")?;
@@ -149,11 +155,7 @@ impl PrepareOffchainMessageCommand {
     --deadline-slot {deadline_slot} --signature <BASE58>{}",
                 self.node_id,
                 self.rewards_token_owner_key,
-                if self.accept_terms {
-                    " --accept-terms"
-                } else {
-                    ""
-                }
+                super::accept_terms_arg(&terms_sha256)
             )?;
         }
 

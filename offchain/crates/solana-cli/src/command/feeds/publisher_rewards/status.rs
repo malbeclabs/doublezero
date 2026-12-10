@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use borsh::BorshDeserialize;
-use chrono::{DateTime, Datelike, Months, NaiveDate};
+use chrono::{DateTime, Datelike, Months, NaiveDate, SecondsFormat};
 use clap::Args;
 use doublezero_cli_core::CliContext;
 use doublezero_solana_client_tools::{
@@ -101,8 +101,10 @@ struct TermsView {
     terms_sha256: Option<String>,
     terms_version: Option<&'static str>,
     accepted: TermsAcceptance,
-    // When an acceptance of the previous terms stops counting. Set only for `Previous`.
+    // When an acceptance of the previous terms stops counting, in RFC 3339 and as a unix
+    // timestamp. Set only for `Previous`.
     previous_terms_end: Option<String>,
+    previous_terms_end_timestamp: Option<i64>,
     accepted_terms_sha256: Option<String>,
     accepted_terms_slot: Option<u64>,
     terms_hold_enabled: bool,
@@ -634,14 +636,16 @@ fn terms_view(
     } else {
         TermsAcceptance::NotAccepted
     };
+    let previous_terms_end = (acceptance == TermsAcceptance::Previous)
+        .then(|| DateTime::from_timestamp(program_config.previous_terms_end_timestamp, 0))
+        .flatten();
     TermsView {
         terms_sha256: has_terms.then(|| hex::encode(program_config.terms_sha256)),
         terms_version: super::terms_version(&program_config.terms_sha256),
         accepted: acceptance,
-        previous_terms_end: (acceptance == TermsAcceptance::Previous)
-            .then(|| DateTime::from_timestamp(program_config.previous_terms_end_timestamp, 0))
-            .flatten()
-            .map(|end| end.format("%Y-%m-%d %H:%M UTC").to_string()),
+        previous_terms_end: previous_terms_end
+            .map(|end| end.to_rfc3339_opts(SecondsFormat::Secs, true)),
+        previous_terms_end_timestamp: previous_terms_end.map(|end| end.timestamp()),
         accepted_terms_sha256: accepted_terms_sha256.map(hex::encode),
         accepted_terms_slot: accepted.map(|(_, accepted_terms_slot)| accepted_terms_slot),
         terms_hold_enabled: program_config.is_terms_hold_enabled(),
@@ -657,7 +661,11 @@ fn write_terms_view(out: &mut impl Write, terms: &TermsView) -> Result<()> {
         },
         TermsAcceptance::Previous => format!(
             "the previous terms, which count until {}",
-            terms.previous_terms_end.as_deref().unwrap_or_default()
+            terms
+                .previous_terms_end_timestamp
+                .and_then(|end| DateTime::from_timestamp(end, 0))
+                .map(|end| end.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+                .unwrap_or_default()
         ),
         TermsAcceptance::NotAccepted => "no".to_string(),
     };
@@ -682,7 +690,8 @@ fn write_terms_view(out: &mut impl Write, terms: &TermsView) -> Result<()> {
         writeln!(
             out,
             "\nThe program holds this validator's rewards until it accepts the terms in effect. \
-             Run `doublezero-solana feeds publisher-rewards configure` with `--accept-terms`."
+             Run `doublezero-solana feeds publisher-rewards configure` with `--accept-terms` and \
+             the terms SHA-256."
         )?;
     }
     Ok(())
@@ -734,8 +743,8 @@ mod tests {
     }
 
     const TERMS_HOLD_ENABLED: u64 = 1 << 18;
-    // 2027-01-01 00:00 UTC.
-    const PREVIOUS_TERMS_END: i64 = 1_798_761_600;
+    // 2027-01-01 00:00:07 UTC, off a minute boundary.
+    const PREVIOUS_TERMS_END: i64 = 1_798_761_607;
 
     #[test]
     fn test_terms_status_for_each_acceptance() {
@@ -755,8 +764,16 @@ mod tests {
 
         let previous = terms_view(&config, Some(([2; 32], 300)), PREVIOUS_TERMS_END - 1);
         assert_eq!(previous.accepted, TermsAcceptance::Previous);
+        assert_eq!(
+            serde_json::to_value(&previous).unwrap()["previous_terms_end"],
+            "2027-01-01T00:00:07Z"
+        );
+        assert_eq!(
+            serde_json::to_value(&previous).unwrap()["previous_terms_end_timestamp"],
+            PREVIOUS_TERMS_END
+        );
         assert!(terms_output(&previous).starts_with(
-            "Terms accepted: the previous terms, which count until 2027-01-01 00:00 UTC\n"
+            "Terms accepted: the previous terms, which count until 2027-01-01 00:00:07 UTC\n"
         ));
 
         // At the end time the previous terms stop counting, as in the program.
@@ -765,7 +782,8 @@ mod tests {
         assert!(terms_output(&expired).ends_with(
             "Terms hold:     on\n\n\
              The program holds this validator's rewards until it accepts the terms in effect. \
-             Run `doublezero-solana feeds publisher-rewards configure` with `--accept-terms`.\n"
+             Run `doublezero-solana feeds publisher-rewards configure` with `--accept-terms` and \
+             the terms SHA-256.\n"
         ));
 
         // An account with no acceptance, or no account, accepted nothing.

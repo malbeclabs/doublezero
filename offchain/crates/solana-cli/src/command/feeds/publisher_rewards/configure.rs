@@ -28,12 +28,12 @@ use super::rewards_mint_arg::RewardsMintArg;
 /*
    # Direct path (the -k signer must be the validator identity)
    doublezero-solana feeds publisher-rewards configure \
-       --node-id <PUBKEY> --rewards-token-owner <WALLET> --accept-terms \
+       --node-id <PUBKEY> --rewards-token-owner <WALLET> --accept-terms <SHA256> \
        [--rewards-token-mint <MINT|2z|usdc|wsol>] [-k <KEYPAIR>]
 
    # Offchain path
    doublezero-solana feeds publisher-rewards configure \
-       --node-id <PUBKEY> --rewards-token-owner <WALLET> --accept-terms \
+       --node-id <PUBKEY> --rewards-token-owner <WALLET> --accept-terms <SHA256> \
        [--rewards-token-mint <MINT|2z|usdc|wsol>] \
        --signature <BASE58> --deadline-slot <ABS>
 */
@@ -66,10 +66,11 @@ pub struct ConfigureCommand {
     #[arg(long, requires = "signature")]
     deadline_slot: Option<u64>,
 
-    /// Accept the DoubleZero Terms of Use that the command prints. The program records their
-    /// hash for this validator. Required while the feed subscription program sets terms.
-    #[arg(long)]
-    accept_terms: bool,
+    /// Accept the DoubleZero Terms of Use that the command prints, by passing their SHA-256 as
+    /// it prints it. Refused when it is not the hash of the terms in effect. Not needed while the
+    /// feed subscription program sets no terms.
+    #[arg(long, value_name = "SHA256", value_parser = super::parse_terms_sha256)]
+    accept_terms: Option<[u8; 32]>,
 
     #[command(flatten)]
     write_opts: crate::command::WriteVerbOptions,
@@ -91,7 +92,7 @@ impl ConfigureCommand {
         let terms_sha256 = super::try_fetch_program_config(&wallet.connection)
             .await?
             .terms_sha256;
-        super::try_accept_terms(out, &terms_sha256, self.accept_terms)?;
+        super::try_accept_terms(out, &terms_sha256, self.accept_terms.as_ref())?;
 
         let wallet_key = wallet.pubkey();
         let offchain_authorization = try_offchain_authorization(
@@ -375,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn test_accept_terms_is_a_flag() {
+    fn test_accept_terms_takes_the_hash() {
         let args = [
             "test",
             "--node-id",
@@ -383,14 +384,29 @@ mod tests {
             "--rewards-token-owner",
             "11111111111111111111111111111111",
         ];
-        assert!(!TestCli::try_parse_from(args).unwrap().cmd.accept_terms);
-        let mut accepted_args = args.to_vec();
-        accepted_args.push("--accept-terms");
-        assert!(
-            TestCli::try_parse_from(accepted_args)
+        assert_eq!(
+            TestCli::try_parse_from(args).unwrap().cmd.accept_terms,
+            None
+        );
+
+        let with = |extra: &[&str]| {
+            TestCli::try_parse_from(args.iter().chain(extra).map(ToString::to_string))
+        };
+        assert_eq!(
+            with(&["--accept-terms", &"AB".repeat(32)])
                 .unwrap()
                 .cmd
-                .accept_terms
+                .accept_terms,
+            Some([0xab; 32])
+        );
+        // A bare flag accepts nothing, so a script cannot accept terms it never read.
+        assert_eq!(
+            with(&["--accept-terms"]).unwrap_err().kind(),
+            ErrorKind::InvalidValue
+        );
+        assert_eq!(
+            with(&["--accept-terms", "ab"]).unwrap_err().kind(),
+            ErrorKind::ValueValidation
         );
     }
 
@@ -413,7 +429,7 @@ mod tests {
             terms_sha256: [0; 32],
             deadline_slot: 12_345,
         };
-        let signature = sign_offchain_message(&keypair, &message.to_v2().to_hex_encoded());
+        let signature = sign_offchain_message(&keypair, &message.to_signed_hex());
         try_check_offchain_signature(&message, &signature).unwrap();
     }
 
@@ -461,7 +477,7 @@ mod tests {
             terms_sha256: [1; 32],
             deadline_slot: 12_345,
         };
-        let signature = sign_offchain_message(&keypair, &message.to_hex_encoded());
+        let signature = sign_offchain_message(&keypair, &message.to_signed_hex());
         try_check_offchain_signature(&message, &signature).unwrap();
 
         // The admin set new terms after the validator signed.

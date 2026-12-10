@@ -30,8 +30,9 @@ impl ConfigureFeedPublisherRewardsAuthMessage {
         hashv(&[Self::DOMAIN_TAG, bytemuck::bytes_of(self)])
     }
 
-    /// Lower-case hex of `hash()`, the `v3` message.
-    pub fn to_hex_encoded(&self) -> [u8; Self::OFFCHAIN_MESSAGE_LENGTH as usize] {
+    // Lower-case hex of `hash()`, the `v3` message. Private, because the program refuses it while
+    // it has no terms. `to_signed_hex` picks the message the program reads.
+    fn v3_hex_encoded(&self) -> [u8; Self::OFFCHAIN_MESSAGE_LENGTH as usize] {
         hex_encoded(self.hash())
     }
 
@@ -52,9 +53,9 @@ impl ConfigureFeedPublisherRewardsAuthMessage {
     /// has terms it reads only the `v3` message.
     pub fn to_signed_hex(&self) -> [u8; Self::OFFCHAIN_MESSAGE_LENGTH as usize] {
         if self.terms_sha256 == [0; 32] {
-            self.to_v2().to_hex_encoded()
+            self.to_v2().v2_hex_encoded()
         } else {
-            self.to_hex_encoded()
+            self.v3_hex_encoded()
         }
     }
 
@@ -90,8 +91,8 @@ impl ConfigureFeedPublisherRewardsAuthMessageV2 {
         hashv(&[Self::DOMAIN_TAG, bytemuck::bytes_of(self)])
     }
 
-    /// Lower-case hex of `hash()`.
-    pub fn to_hex_encoded(
+    // Lower-case hex of `hash()`. Callers sign through `to_signed_hex`.
+    fn v2_hex_encoded(
         &self,
     ) -> [u8; ConfigureFeedPublisherRewardsAuthMessage::OFFCHAIN_MESSAGE_LENGTH as usize] {
         hex_encoded(self.hash())
@@ -127,7 +128,7 @@ mod tests {
 
         // What the feed program's own `to_hex_encoded` returns for these terms.
         assert_eq!(
-            &message.to_hex_encoded(),
+            &message.v3_hex_encoded(),
             b"966a4cb31b6d05bf02ac0cc1f5933eebbead0a30fc6f04b463041928f7bfd769"
         );
     }
@@ -145,7 +146,7 @@ mod tests {
 
         // What the `v2` message returned before the terms hash existed.
         assert_eq!(
-            &message.to_hex_encoded(),
+            &message.v2_hex_encoded(),
             b"aa053dd621d18efdeab89ff90ccbab472d8af3314f00ce36a93865ea2950b704"
         );
     }
@@ -195,9 +196,9 @@ mod tests {
                 .unwrap()
         };
 
-        assert!(message.has_valid_signature(&sign(&message.to_v2().to_hex_encoded())));
+        assert!(message.has_valid_signature(&sign(&message.to_signed_hex())));
         // The program reads no `v3` message while it has no terms.
-        assert!(!message.has_valid_signature(&sign(&message.to_hex_encoded())));
+        assert!(!message.has_valid_signature(&sign(&message.v3_hex_encoded())));
     }
 
     // `OffchainMessage` is what `solana sign-offchain-message` signs with. The envelope below is
@@ -214,7 +215,7 @@ mod tests {
             terms_sha256: [6; 32],
             deadline_slot: 12_345,
         };
-        let hex = message.to_hex_encoded();
+        let hex = message.to_signed_hex();
         let signature = OffchainMessage::new(0, &hex)
             .unwrap()
             .sign(&keypair)

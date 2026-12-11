@@ -11,7 +11,7 @@ use doublezero_solana_sdk::feed_subscription::{
     state::{FeedPublisherRewards, find_feed_publisher_rewards_address},
     types::ConfigureFeedPublisherRewardsAuthMessage,
 };
-use solana_sdk::pubkey::Pubkey;
+use solana_sdk::{account::Account, pubkey::Pubkey};
 
 use super::rewards_mint_arg::RewardsMintArg;
 
@@ -111,24 +111,17 @@ impl PrepareOffchainMessageCommand {
             .context("reading the current slot")?;
 
         let feed_publisher_rewards_key = find_feed_publisher_rewards_address(&self.node_id).0;
-        let last_accepted_deadline_slot = connection
+        let feed_publisher_rewards_account = connection
             .get_account_with_commitment(&feed_publisher_rewards_key, connection.commitment())
             .await
             .with_context(|| {
                 format!("reading the feed publisher rewards at {feed_publisher_rewards_key}")
             })?
-            .value
-            .map(|account| {
-                ZeroCopyAccountOwnedData::<FeedPublisherRewards>::from_account(&account)
-                    .map(|feed_publisher_rewards| feed_publisher_rewards.last_accepted_deadline_slot)
-                    .with_context(|| {
-                        format!(
-                            "the feed publisher rewards at {feed_publisher_rewards_key} is malformed"
-                        )
-                    })
-            })
-            .transpose()?
-            .unwrap_or_default();
+            .value;
+        let last_accepted_deadline_slot = try_last_accepted_deadline_slot(
+            &feed_publisher_rewards_key,
+            feed_publisher_rewards_account,
+        )?;
 
         let deadline_slot = try_deadline_slot(
             current_slot,
@@ -193,6 +186,26 @@ impl PrepareOffchainMessageCommand {
     }
 }
 
+fn try_last_accepted_deadline_slot(
+    feed_publisher_rewards_key: &Pubkey,
+    feed_publisher_rewards_account: Option<Account>,
+) -> Result<u64> {
+    feed_publisher_rewards_account
+        // Anyone can send SOL to the address before the program creates the account there.
+        .filter(|account| account.owner == *ID)
+        .map(|account| {
+            ZeroCopyAccountOwnedData::<FeedPublisherRewards>::from_account(&account)
+                .map(|feed_publisher_rewards| feed_publisher_rewards.last_accepted_deadline_slot)
+                .with_context(|| {
+                    format!(
+                        "the feed publisher rewards at {feed_publisher_rewards_key} is malformed"
+                    )
+                })
+        })
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
 /// The deadline slot to sign, refused when the program would refuse it: already passed, more
 /// than `MAX_DEADLINE_SLOTS_AHEAD` past the current slot, or not above the deadline of the
 /// signature the program accepted last for this validator.
@@ -229,6 +242,8 @@ fn try_deadline_slot(
 
 #[cfg(test)]
 mod tests {
+    use doublezero_solana_sdk::{DISCRIMINATOR_LEN, PrecomputedDiscriminator};
+
     use super::*;
 
     #[test]
@@ -297,6 +312,46 @@ mod tests {
         assert_eq!(
             try_deadline_slot(90_000, 103_000, Some(103_001), None).unwrap(),
             103_001
+        );
+    }
+
+    #[test]
+    fn test_last_accepted_deadline_slot_skips_an_account_the_program_does_not_own() {
+        let feed_publisher_rewards_key = Pubkey::new_unique();
+
+        assert_eq!(
+            try_last_accepted_deadline_slot(&feed_publisher_rewards_key, None).unwrap(),
+            0
+        );
+
+        // Someone sent 0.001 SOL to the address before the program created the account.
+        let funded_account = Account {
+            lamports: 1_000_000,
+            owner: solana_sdk_ids::system_program::ID,
+            ..Default::default()
+        };
+        assert_eq!(
+            try_last_accepted_deadline_slot(&feed_publisher_rewards_key, Some(funded_account))
+                .unwrap(),
+            0
+        );
+
+        let mut data = FeedPublisherRewards::discriminator_slice().to_vec();
+        // The program's 176-byte account, with the last accepted deadline slot at byte 112.
+        data.resize(DISCRIMINATOR_LEN + 176, 0);
+        data[DISCRIMINATOR_LEN + 112..][..8].copy_from_slice(&103_000_u64.to_le_bytes());
+        let feed_publisher_rewards_account = Account {
+            data,
+            owner: *ID,
+            ..Default::default()
+        };
+        assert_eq!(
+            try_last_accepted_deadline_slot(
+                &feed_publisher_rewards_key,
+                Some(feed_publisher_rewards_account)
+            )
+            .unwrap(),
+            103_000
         );
     }
 }

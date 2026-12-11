@@ -8,6 +8,77 @@ All notable changes to this project will be documented in this file.
 
 ### Changes
 
+## [v0.52.0](https://github.com/malbeclabs/doublezero/compare/client/v0.51.0...client/v0.52.0) - 2026-12-11
+
+### Breaking
+
+- CLI
+  - `doublezero-solana feeds publisher-rewards prepare-offchain-message` and `configure` print the DoubleZero Terms of Use that the feed subscription program sets: the version, the link and the SHA-256 hash. While the program sets terms, both refuse to run without `--accept-terms <SHA256>`, which takes the hash the command prints. A hash that is not the one in effect is refused, so a rerun after the terms change does not accept terms the validator did not read. `prepare-offchain-message --json` reports `terms_sha256`, `terms_version` and `terms_url`. With terms set, the signed message and the instruction hold the hash, and the domain tag of the message is `v3`. Until the program sets terms, the CLI sends the same `v2` message and instruction data as before, so nothing changes for a validator.
+  - `doublezero-solana feeds publisher-rewards prepare-offchain-message` puts the genesis hash of the cluster in the message that the validator signs. The command prints the cluster name and its genesis hash. The feed subscription program refuses a signature made for another cluster. After the program upgrade, the program also refuses a signature over the message that an older CLI prints. (malbeclabs/infra#4119)
+- SDK
+  - `UpdateFeedCommand` takes `expected_name`. Code that builds it field by field must set it. A rename sends the name it read as `expected_name`, so the program refuses it after a newer rename.
+  - The `finalize_feed_retirement` instruction builder takes the feed's name and builder, and `FinalizeFeedRetirementCommand` now reads the feed to get them.
+  - `CreateSubscribeUserCommand` takes `feed_pks`, a list of feeds, in place of `feed_pk`. The `create_subscribe_user` instruction builder takes a slice of feeds in place of one optional feed. (#4593)
+  - `CreateSubscribeUserCommand` takes `accesspass_pk`. Code that builds it field by field must set it. `None` keeps the access pass that `ResolveAccessPassCommand` finds. (#4594)
+  - `CreateSubscribeUserCommand::execute` returns `CreatedSubscribeUser` in place of a signature and a user pubkey. When the transaction is over the size limit, the command sends the feeds that fit and returns the rest in `remaining_feed_pks`. (#4594)
+
+### Changes
+
+- E2E/QA
+  - Devnet devices use `192.0.2.1` (RFC 5737) instead of `8.8.8.8` for `Loopback0`.
+- CI
+  - The pre-commit hook accepts a new fragment in `changelog.d/` as the changelog entry, as `changelog.d/README.md` and AGENTS.md ask. It refused any branch that did not edit `CHANGELOG.md`.
+- CLI
+  - `doublezero-solana feeds publisher-rewards status` shows whether the validator accepted the terms in effect, the hash and slot it accepted, and whether the program holds the rewards of a validator that did not accept. The end of the grace for the previous terms shows to the second in UTC, and `--json` gives it in RFC 3339 and as a unix timestamp.
+  - `doublezero multicast group update --autosubscribe none|subscriber|publisher|both` sets the roles that `connect ibrl` joins.
+  - `multicast group get` and `multicast group list` show the `autosubscribe` value. With `--json`, each group has a new `autosubscribe` key with a string value: `"none"`, `"subscriber"`, `"publisher"` or `"both"`.
+  - `doublezero status` shows the onchain status of the current device in a new `Device Status` column, and `--json` adds `current_device_status`, a string such as `"activated"` or `"drained"`. When the device is not activated, for example drained for maintenance, the table output ends with a warning. `doublezerod` sends the status in `/v2/status`. With an older daemon, the column shows `N/A`. (#2590)
+  - New `doublezero migrate feed-name` claims the name of each feed that has no claim, after the program deploy. It lists the names that it cannot claim, such as a name that two feeds share or a claim whose feed no longer uses the name, and it takes `--dry-run` and `--yes`. It skips retired feeds.
+  - `doublezero link list` shows a `side_z_contributor` column, the contributor of the side Z device. For a DZX link, this contributor accepts the link.
+  - `doublezero link list --side-z-contributor <pubkey|code|me>` lists the links whose side Z device belongs to that contributor. `--contributor` and `--side-z-contributor` accept `me`, which matches the contributors that the current keypair owns.
+  - `doublezero link list --dzx --status requested --side-z-contributor me` lists the DZX links that wait for your accept. `doublezero link list --dzx --status requested --contributor me` lists your DZX requests that nobody accepted yet.
+  - `doublezero permission audit` audits the `SENTINEL` and `QA` flags and no longer lists user creation as a subsystem outside the Permission model.
+  - For a new user, `doublezero connect --subscribe-feed` sends `CreateSubscribeUser` with the feeds and groups that fit one transaction, and `SubscribeFeed` for the rest. It no longer sends `CreateUser` for a multicast user. (#4594)
+  - `doublezero user create-subscribe` takes `--feed` and `--subscriber` more than once, and it sends the feeds that fit one transaction. It prints the other feeds to join with `doublezero connect multicast --subscribe-feed`. (#4594)
+  - `doublezero user create-subscribe` refuses `--publisher` together with `--subscriber`. (#4594)
+  - When a user holds a feed but not all of its groups, a re-run of `doublezero connect multicast` with no feed flags adds the missing groups. (#4594)
+- Dependencies
+  - `golang.org/x/net` 0.64.0, which fixes the HTTP/2 trailer advisory GO-2026-7052. It needs `golang.org/x/crypto` 0.60.0, `x/sync` 0.25.0, `x/sys` 0.50.0, `x/term` 0.48.0 and `x/text` 0.44.0, so those move too.
+  - The e2e harness uses the `github.com/moby/moby/client` and `github.com/moby/moby/api` modules, and the root Go module no longer depends on `github.com/docker/docker`. `osv-scanner.toml` no longer accepts GO-2026-4883 and GHSA-6m9p-4h64-m6vh.
+- Serviceability
+  - A `MulticastGroup` account has a new trailing `autosubscribe` byte. Bit `0x01` marks the subscriber role and bit `0x02` marks the publisher role that `doublezero connect ibrl` joins automatically. A group created before this release reads the byte as 0, which joins no role.
+  - `UpdateMulticastGroup` takes an optional `autosubscribe` value and needs `MULTICAST_ADMIN` as before. The program refuses a value with an undefined bit with `InvalidArgument`.
+  - `CreateFeed` refuses a name that another feed already uses, in any ASCII case, with `AccountAlreadyInitialized`. Each feed claims its name with an Index account derived from the SHA-256 of the lowercase name, so names keep their spaces and their 64-byte limit. (#4516)
+  - `UpdateFeed` moves the claim to the new name and refuses a name that another feed holds. `DeleteFeed` gives the name back, so a new feed can take it.
+  - The Index accounts ride after the groups and are optional, so a client from an older release still creates, renames and deletes feeds. Such a call neither claims nor gives back a name. A rename to another name takes both Index accounts or neither, and each Index account may appear once.
+  - An `UpdateFeed` to the feed's own name claims the name for a feed created before this change.
+  - `UpdateFeed` takes an optional `expected_name` and fails when the feed's name differs, so a caller with a stale read cannot undo a newer rename.
+  - A builder's `CreateFeed` and a builder's rename must pass the Index accounts, and the program refuses them otherwise with the new error `FeedNameClaimMissing` (151). The accounts stay optional on the admin path only.
+  - `FinalizeFeedRetirement` gives the feed's name back, because a bonded feed cannot be deleted. It takes the Index account after the system program, and the rent goes to the feed's builder, whose account follows the Index account.
+  - User creation and multicast role changes check every remaining privilege through `authorize()`, so `RequirePermissionAccounts` now also covers the sentinel custom owner, the RFC-27 proof waiver, the QA and foundation device bypasses and the foundation shortcut on another owner's pass.
+  - `CreateUser` accepts the payer's Permission PDA as an optional account after the system program.
+  - `CreateUser` counts a multicast user against the multicast cap of the access pass, as it does an IBRL user. Before, a multicast user with no group and no feed took no place on the pass, so one owner could fill the subscriber places of a device. (#4592)
+  - `CreateUser` refuses a multicast user with the new error `AccessPassGrantsNoMulticast` (148) when the access pass lists no multicast group and no feed. An IBRL user is not affected.
+  - `CreateSubscribeUser` accepts up to 5 feeds. The user takes a seat on each feed, and each public group in the call must be on one of the feeds. A call with one feed or no feed works as before. (#4593)
+  - `check_feed_covers_group` is now `check_feed_on_pass_and_metro`, and it takes the feed account with no group. (#4593)
+  - `CreateSubscribeUser` refuses a feed that lists no group in the call with the new error `FeedListsNoGroup` (150). (#4593)
+  - `CreateSubscribeUser`, `SubscribeFeed` and `UnsubscribeFeed` refuse a call that names the same feed twice with the new error `DuplicateFeed` (149), in place of `InvalidArgument`. (#4593)
+  - `CreateFeed` checks the exchange of a bonded feed. The exchange must be an Exchange account of the program, and its status must be activated. A missing account, an account of another type, or a suspended exchange fails with the new error `FeedExchangeInvalid` (152). Before, a made-up exchange took one of the bond's 64 feed slots for good. A catalog feed is not checked, and the program reads its accounts as before.
+  - A bonded `CreateFeed` must pass the Exchange account. The shared `create_feed` builder, which the SDK and the CLI use, sends it after the Permission account. A program from before the check ignores that account, so upgrade the clients first. The program refuses a bonded create from a client that does not send the account. A catalog create sends the same accounts as before.
+  - The bond mirror records how many feeds a bond created and the code of the stream it backs.
+  - One bond backs one stream in many metros: `CreateFeed` admits more feeds on a bond that already backs one, if they have the same code, up to 64 feeds. A feed with another code fails with `FeedNotOnBondStream` (146), and a 65th feed fails with `BondFeedLimitReached` (147).
+  - `ResumeFeed` and `ActivateFeed` check the bond's stream, so a second-metro feed can resume and activate.
+- SDK
+  - The Go, Python and TypeScript serviceability SDKs read the `autosubscribe` byte of a multicast group.
+  - `CreateFeedCommand` creates the feed with the groups that fit one transaction and adds the rest with an update, when a long code, a bond and the name claim do not fit together.
+  - The Rust SDK keeps the Permission account on feed joins and leaves by a foundation member when `RequirePermissionAccounts` is set.
+  - The TypeScript and Python serviceability SDKs export the `BOND_ORACLE` permission flag (bit 18).
+  - `unsubscribe_feed_with_kept_groups` in `doublezero-serviceability-instruction` builds an `UnsubscribeFeed` that also carries the user's kept multicast groups, read-only, after the departing groups. The processor reads these groups when a user leaves its last feed, and it releases the pass seat when every kept group is private. `unsubscribe_feed` could not send them, so the feed oracle built this instruction by hand. `unsubscribe_feed` now calls the new builder with no kept groups and sends the same accounts as before.
+- Client
+  - `doublezero connect ibrl` joins the multicast groups that the access pass allows and that an admin flagged with `autosubscribe`, after IBRL comes up. It adds a publisher role only for a group in the publisher allowlist with the publisher bit, and a subscriber role only for a group in the subscriber allowlist with the subscriber bit. It picks the device for the multicast user by latency and ignores `--device`, which names the IBRL device only. A host that already has a multicast user keeps its groups. A failure of this step prints a warning and does not undo IBRL. Bare `doublezero connect` still joins every group of the access pass.
+  - `doublezero connect ibrl --no-multicast` skips this step, so a host stays IBRL-only when its access pass allows flagged groups. After it joins groups, `connect ibrl` prints how to leave them.
+  - `doublezero disconnect ibrl` keeps the multicast user of the same keypair, as before, and now prints a note that names `doublezero disconnect multicast` to remove it. A plain `doublezero disconnect` removes every user of the keypair.
+
 ## [v0.51.0](https://github.com/malbeclabs/doublezero/compare/client/v0.50.0...client/v0.51.0) - 2026-12-04
 
 ### Breaking

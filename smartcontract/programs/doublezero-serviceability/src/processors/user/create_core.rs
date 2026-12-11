@@ -29,7 +29,7 @@ pub struct CreateUserCoreAccounts<'a, 'b> {
     pub user_account: &'a AccountInfo<'b>,
     pub device_account: &'a AccountInfo<'b>,
     pub accesspass_account: &'a AccountInfo<'b>,
-    pub globalstate_account: &'a AccountInfo<'b>,
+    pub globalstate: &'a GlobalState,
     pub tenant_account: Option<&'a AccountInfo<'b>>,
     pub payer_account: &'a AccountInfo<'b>,
     // Optional trailing Permission PDA for the payer, which both processors peel by address.
@@ -110,7 +110,7 @@ pub fn create_user_core(
         }
     }
 
-    let globalstate = GlobalState::load(program_id, core.globalstate_account)?;
+    let globalstate = core.globalstate;
 
     // Whether the payer holds one of `flags`, through its Permission account or, while strict
     // mode is off, through the legacy GlobalState key that authorize() maps the flag to. Called
@@ -120,7 +120,7 @@ pub fn create_user_core(
             program_id,
             &mut core.permission_account.into_iter(),
             core.payer_account.key,
-            &globalstate,
+            globalstate,
             flags,
         )
         .is_ok()
@@ -245,7 +245,7 @@ pub fn create_user_core(
     validate_ip_ownership_proof(
         core.instructions_sysvar_account,
         ip_proof,
-        &globalstate,
+        globalstate,
         &effective_owner,
         &client_ip,
         user_type as u8,

@@ -87,15 +87,15 @@ pub fn process_create_ibrl_user(
     let accesspass_account = next_account_info(accounts_iter)?;
     let globalstate_account = next_account_info(accounts_iter)?;
 
-    if value.user_type == UserType::Multicast {
-        let globalstate = GlobalState::load(program_id, globalstate_account)?;
-        if is_feature_enabled(
+    let globalstate = GlobalState::load(program_id, globalstate_account)?;
+    if value.user_type == UserType::Multicast
+        && is_feature_enabled(
             globalstate.feature_flags,
             FeatureFlag::RequireCreateSubscribeUser,
-        ) {
-            msg!("CreateIbrlUser does not create a multicast user");
-            return Err(DoubleZeroError::MulticastUserNeedsCreateSubscribe.into());
-        }
+        )
+    {
+        msg!("CreateIbrlUser does not create a multicast user");
+        return Err(DoubleZeroError::MulticastUserNeedsCreateSubscribe.into());
     }
 
     // Required ResourceExtension accounts for on-chain allocation.
@@ -133,7 +133,7 @@ pub fn process_create_ibrl_user(
         user_account,
         device_account,
         accesspass_account,
-        globalstate_account,
+        globalstate: &globalstate,
         tenant_account,
         payer_account,
         // CreateIbrlUser never overrides the owner, but the device status and seat cap bypasses

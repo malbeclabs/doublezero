@@ -320,6 +320,10 @@ pub enum DoubleZeroError {
     FeedListsNoGroup, // variant 150
     #[error("A feed's builder must pass the Index account of each feed name the call claims or gives back")]
     FeedNameClaimMissing, // variant 151
+    #[error(
+        "A bonded feed must pass the account of its exchange, and the exchange must be activated"
+    )]
+    FeedExchangeInvalid, // variant 152
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -477,6 +481,7 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::DuplicateFeed => ProgramError::Custom(149),
             DoubleZeroError::FeedListsNoGroup => ProgramError::Custom(150),
             DoubleZeroError::FeedNameClaimMissing => ProgramError::Custom(151),
+            DoubleZeroError::FeedExchangeInvalid => ProgramError::Custom(152),
         }
     }
 }
@@ -635,6 +640,7 @@ impl From<u32> for DoubleZeroError {
             149 => DoubleZeroError::DuplicateFeed,
             150 => DoubleZeroError::FeedListsNoGroup,
             151 => DoubleZeroError::FeedNameClaimMissing,
+            152 => DoubleZeroError::FeedExchangeInvalid,
             _ => DoubleZeroError::Custom(e),
         }
     }

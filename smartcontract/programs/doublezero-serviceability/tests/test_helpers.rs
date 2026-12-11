@@ -1268,3 +1268,55 @@ pub fn multicast_group(owner: Pubkey, bond_ref: Pubkey) -> Vec<u8> {
     })
     .unwrap()
 }
+
+/// An Exchange account's data with `status`. For seeding the exchange of a bonded feed at
+/// start-up with `init_test_with_accounts`.
+#[allow(dead_code)]
+pub fn exchange(status: doublezero_serviceability::state::exchange::ExchangeStatus) -> Vec<u8> {
+    use doublezero_serviceability::state::{accounttype::AccountType, exchange::Exchange};
+    borsh::to_vec(&Exchange {
+        account_type: AccountType::Exchange,
+        owner: Pubkey::new_unique(),
+        index: 1,
+        bump_seed: 255,
+        lat: 35.68,
+        lng: 139.69,
+        bgp_community: 10_000,
+        unused: 0,
+        status,
+        code: "xtyo".to_string(),
+        name: "Tokyo".to_string(),
+        reference_count: 0,
+        device1_pk: Pubkey::default(),
+        device2_pk: Pubkey::default(),
+    })
+    .unwrap()
+}
+
+/// The address of seeded exchange `n`. See `metros`.
+#[allow(dead_code)]
+pub fn metro(n: u8) -> Pubkey {
+    let mut bytes = [0xEE; 32];
+    bytes[0] = n;
+    Pubkey::new_from_array(bytes)
+}
+
+/// `count` activated exchanges at `metro(0)` and on. For seeding with `init_test_with_accounts`,
+/// so a bonded feed has real exchanges to take.
+#[allow(dead_code)]
+pub fn metros(count: u8) -> Vec<(Pubkey, Vec<u8>)> {
+    (0..count)
+        .map(|n| {
+            (
+                metro(n),
+                exchange(doublezero_serviceability::state::exchange::ExchangeStatus::Activated),
+            )
+        })
+        .collect()
+}
+
+/// The Exchange account that a bonded `CreateFeed` passes.
+#[allow(dead_code)]
+pub fn exchange_meta(exchange: Pubkey) -> AccountMeta {
+    AccountMeta::new_readonly(exchange, false)
+}

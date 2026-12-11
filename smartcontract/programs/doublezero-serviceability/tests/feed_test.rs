@@ -816,7 +816,14 @@ async fn init_bonded_with(
                 multicast_group(builder, bond_ref),
                 Pubkey::new_unique(),
             ),
-        ],
+        ]
+        .into_iter()
+        .chain(
+            metros(MAX_FEEDS_PER_BOND + 1)
+                .into_iter()
+                .map(|(key, data)| (key, data, program_id)),
+        )
+        .collect::<Vec<_>>(),
     )
     .await;
 
@@ -874,7 +881,7 @@ async fn test_feed_create_covered_by_bond_tier() {
         init_bonded(BondTier::UpTo5Gbps).await;
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
 
-    let exchange = Pubkey::new_unique();
+    let exchange = metro(0);
     let (feed_pubkey, _) = get_feed_pda(&program_id, "covered", &exchange);
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
 
@@ -896,6 +903,7 @@ async fn test_feed_create_covered_by_bond_tier() {
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
             feed_name_meta(&program_id, &args.name),
+            exchange_meta(exchange),
         ],
     )
     .await;
@@ -925,7 +933,7 @@ async fn test_feed_update_refuses_a_chain_on_a_bonded_feed() {
         init_bonded(BondTier::UpTo5Gbps).await;
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
 
-    let exchange = Pubkey::new_unique();
+    let exchange = metro(0);
     let (feed_pubkey, _) = get_feed_pda(&program_id, "polymarket", &exchange);
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
 
@@ -945,6 +953,7 @@ async fn test_feed_update_refuses_a_chain_on_a_bonded_feed() {
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
             feed_name_meta(&program_id, &args.name),
+            exchange_meta(exchange),
         ],
     )
     .await;
@@ -1094,6 +1103,7 @@ impl OnBond {
                 AccountMeta::new(self.group, false),
                 AccountMeta::new(self.mirror(), false),
                 name_meta,
+                exchange_meta(exchange),
             ],
         )
         .await;
@@ -1167,11 +1177,11 @@ async fn test_a_bond_backs_its_stream_in_a_second_metro() {
     let (mut banks_client, payer, bond) = admin_on_bond().await;
 
     let (first, result) = bond
-        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .create(&mut banks_client, &payer, "perps", metro(0))
         .await;
     result.expect("the first metro should claim the bond");
     let (_, result) = bond
-        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .create(&mut banks_client, &payer, "perps", metro(1))
         .await;
     result.expect("a second metro on the same stream should share the bond");
 
@@ -1190,14 +1200,14 @@ async fn test_a_bond_refuses_a_second_stream() {
         bond_mirror(bond_ref, builder, BondTier::UpTo5Gbps, bump)
     })
     .await;
-    let exchange = Pubkey::new_unique();
+    let exchange = metro(0);
 
     let (_, result) = bond
         .create(&mut banks_client, &payer, "perps", exchange)
         .await;
     result.expect("the first feed should claim the bond");
 
-    for exchange in [exchange, Pubkey::new_unique()] {
+    for exchange in [exchange, metro(1)] {
         let (_, result) = bond
             .create(&mut banks_client, &payer, "options", exchange)
             .await;
@@ -1211,9 +1221,9 @@ async fn test_a_bond_refuses_a_second_stream() {
 async fn test_a_bond_refuses_its_sixty_fifth_feed() {
     let (mut banks_client, payer, bond) = admin_on_bond().await;
 
-    for _ in 0..MAX_FEEDS_PER_BOND - 1 {
+    for n in 0..MAX_FEEDS_PER_BOND - 1 {
         let (_, result) = bond
-            .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+            .create(&mut banks_client, &payer, "perps", metro(n))
             .await;
         result.expect("a feed below the limit should fit");
     }
@@ -1223,7 +1233,12 @@ async fn test_a_bond_refuses_its_sixty_fifth_feed() {
     );
 
     let (_, result) = bond
-        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .create(
+            &mut banks_client,
+            &payer,
+            "perps",
+            metro(MAX_FEEDS_PER_BOND - 1),
+        )
         .await;
     result.expect("the 64th feed should fit");
     assert_eq!(
@@ -1232,7 +1247,12 @@ async fn test_a_bond_refuses_its_sixty_fifth_feed() {
     );
 
     let (_, result) = bond
-        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .create(
+            &mut banks_client,
+            &payer,
+            "perps",
+            metro(MAX_FEEDS_PER_BOND),
+        )
         .await;
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::BondFeedLimitReached));
 }
@@ -1242,7 +1262,7 @@ async fn test_a_bond_refuses_its_sixty_fifth_feed() {
 #[tokio::test]
 async fn test_a_repeat_metro_fails_without_moving_the_counter() {
     let (mut banks_client, payer, bond) = admin_on_bond().await;
-    let exchange = Pubkey::new_unique();
+    let exchange = metro(0);
 
     let (_, result) = bond
         .create(&mut banks_client, &payer, "perps", exchange)
@@ -1269,11 +1289,11 @@ async fn test_an_admin_bonded_feed_obeys_the_stream() {
     let (mut banks_client, payer, bond) = admin_on_bond().await;
 
     let (_, result) = bond
-        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .create(&mut banks_client, &payer, "perps", metro(0))
         .await;
     result.expect("the first feed should claim the bond");
     let (_, result) = bond
-        .create(&mut banks_client, &payer, "options", Pubkey::new_unique())
+        .create(&mut banks_client, &payer, "options", metro(1))
         .await;
 
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::FeedNotOnBondStream));
@@ -1293,7 +1313,7 @@ async fn test_an_old_mirror_takes_the_next_code() {
     .await;
 
     let (_, result) = bond
-        .create(&mut banks_client, &payer, "perps", Pubkey::new_unique())
+        .create(&mut banks_client, &payer, "perps", metro(0))
         .await;
     result.expect("an old mirror should take the next code");
 
@@ -1312,7 +1332,7 @@ async fn test_bonded_feed_cannot_be_deleted() {
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
 
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
-    let exchange = Pubkey::new_unique();
+    let exchange = metro(0);
     let (feed_pubkey, _) = get_feed_pda(&program_id, "nodelete", &exchange);
 
     let mut args = bonded_args("nodelete", exchange);
@@ -1331,6 +1351,7 @@ async fn test_bonded_feed_cannot_be_deleted() {
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
             feed_name_meta(&program_id, &args.name),
+            exchange_meta(exchange),
         ],
     )
     .await;
@@ -1410,7 +1431,10 @@ async fn test_builder_grants_its_own_publish_rights() {
         &[(
             mirror_pubkey,
             bond_mirror(bond_ref, builder.pubkey(), BondTier::UpTo1Gbps, bump),
-        )],
+        )]
+        .into_iter()
+        .chain(metros(1))
+        .collect::<Vec<_>>(),
     )
     .await;
 
@@ -1455,7 +1479,7 @@ async fn test_builder_grants_its_own_publish_rights() {
     }
 
     // The admin creates the bonded feed over those groups.
-    let exchange = Pubkey::new_unique();
+    let exchange = metro(0);
     let (feed_pubkey, _) = get_feed_pda(&program_id, "rights", &exchange);
     let mut args = bonded_args("rights", exchange);
     args.builder = builder.pubkey();
@@ -1474,6 +1498,7 @@ async fn test_builder_grants_its_own_publish_rights() {
             group_metas(&groups),
             vec![AccountMeta::new(mirror_pubkey, false)],
             vec![feed_name_meta(&program_id, &args.name)],
+            vec![exchange_meta(exchange)],
         ]
         .concat(),
     )
@@ -1540,7 +1565,7 @@ async fn test_a_mirror_update_keeps_the_claiming_feed() {
     let bond_ref = Pubkey::new_unique();
 
     let (mut banks_client, payer, recent_blockhash) =
-        init_test_with_accounts(program_id, &[]).await;
+        init_test_with_accounts(program_id, &metros(1)).await;
     let globalstate_pubkey =
         init_globalstate(&mut banks_client, program_id, &payer, recent_blockhash).await;
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
@@ -1588,7 +1613,7 @@ async fn test_a_mirror_update_keeps_the_claiming_feed() {
     )
     .await;
 
-    let exchange = Pubkey::new_unique();
+    let exchange = metro(0);
     let (feed_pubkey, _) = get_feed_pda(&program_id, "claimed", &exchange);
 
     let mut args = bonded_args("claimed", exchange);
@@ -1606,6 +1631,7 @@ async fn test_a_mirror_update_keeps_the_claiming_feed() {
         &[
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
+            exchange_meta(exchange),
             feed_name_meta(&program_id, &args.name),
         ],
     )
@@ -1663,7 +1689,7 @@ async fn test_a_mirror_update_keeps_the_stream() {
     let bond_ref = Pubkey::new_unique();
 
     let (mut banks_client, payer, recent_blockhash) =
-        init_test_with_accounts(program_id, &[]).await;
+        init_test_with_accounts(program_id, &metros(1)).await;
     let globalstate_pubkey =
         init_globalstate(&mut banks_client, program_id, &payer, recent_blockhash).await;
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
@@ -1711,7 +1737,7 @@ async fn test_a_mirror_update_keeps_the_stream() {
     )
     .await;
 
-    let exchange = Pubkey::new_unique();
+    let exchange = metro(0);
     let (feed_pubkey, _) = get_feed_pda(&program_id, "perps", &exchange);
 
     let mut args = bonded_args("perps", exchange);
@@ -1729,6 +1755,7 @@ async fn test_a_mirror_update_keeps_the_stream() {
         &[
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
+            exchange_meta(exchange),
         ],
     )
     .await;
@@ -1780,7 +1807,7 @@ async fn test_a_builder_with_no_permission_deploys_against_its_own_bond() {
     let (mut banks_client, program_id, _foundation, globalstate_pubkey, bond_ref) =
         init_bonded_for(builder.pubkey(), BondTier::UpTo5Gbps).await;
 
-    let exchange = Pubkey::new_unique();
+    let exchange = metro(0);
     let (feed_pubkey, _) = get_feed_pda(&program_id, "ownbond", &exchange);
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
 
@@ -1801,6 +1828,7 @@ async fn test_a_builder_with_no_permission_deploys_against_its_own_bond() {
             AccountMeta::new(builder_group(&program_id), false),
             AccountMeta::new(mirror_pubkey, false),
             feed_name_meta(&program_id, &args.name),
+            exchange_meta(exchange),
         ],
     )
     .await;
@@ -2049,7 +2077,7 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
 
     // The builder creates the feed with a group it created on its bond.
-    let exchange = Pubkey::new_unique();
+    let exchange = metro(0);
     let (feed_pubkey, _) = get_feed_pda(&program_id, "mine", &exchange);
     let mut args = bonded_args("mine", exchange);
     args.builder = builder.pubkey();
@@ -2066,6 +2094,7 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
             AccountMeta::new(builder_group(&program_id), false),
             AccountMeta::new(mirror_pubkey, false),
             feed_name_meta(&program_id, &args.name),
+            exchange_meta(exchange),
         ],
     )
     .await;
@@ -2852,7 +2881,7 @@ async fn test_a_builder_must_pass_the_name_accounts() {
     let (mut banks_client, program_id, _foundation, globalstate_pubkey, bond_ref) =
         init_bonded_for(builder.pubkey(), BondTier::UpTo5Gbps).await;
 
-    let exchange = Pubkey::new_unique();
+    let exchange = metro(0);
     let (feed_pubkey, _) = get_feed_pda(&program_id, "named", &exchange);
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
 
@@ -2880,7 +2909,12 @@ async fn test_a_builder_must_pass_the_name_accounts() {
         DoubleZeroInstruction::CreateFeed(args.clone()),
         feed_accounts(feed_pubkey, globalstate_pubkey),
         &builder,
-        &[group, mirror, feed_name_meta(&program_id, &args.name)],
+        &[
+            group,
+            mirror,
+            feed_name_meta(&program_id, &args.name),
+            exchange_meta(exchange),
+        ],
     )
     .await;
     assert_eq!(result, Ok(()));

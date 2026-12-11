@@ -31,7 +31,12 @@ use solana_program::{
 };
 
 /// `CreateFeed` (variant 112). Accounts: `[feed, globalstate]`, then each of `groups`, then the
-/// bond mirror of a bonded feed, then the Index account that claims the feed name.
+/// bond mirror of a bonded feed, then the Index account that claims the feed name, then the
+/// Exchange account of a bonded feed.
+///
+/// Only a bonded create sends the Exchange account. A program from before the exchange check reads
+/// the first extra account of a catalog create as the Permission account, so a catalog create keeps
+/// its old account list.
 ///
 /// The feed PDA is derived from `args.code` and `args.exchange`. The program reads the feed's
 /// groups from their accounts and adds one to the feed count of each, so `args.group_count` is
@@ -47,6 +52,12 @@ pub fn create_feed(
     args.group_count = group_count(groups);
     let bond_mirror_accounts = bond_mirror_accounts(program_id, &args);
     let name_index_account = name_index_account(program_id, &args.name);
+    // The program checks that a bonded feed's exchange is a real Exchange account.
+    let exchange_accounts = if args.builder == Pubkey::default() {
+        Vec::new()
+    } else {
+        vec![AccountMeta::new_readonly(args.exchange, false)]
+    };
     common::build_with_permission_after_system(
         program_id,
         DoubleZeroInstruction::CreateFeed(args),
@@ -58,6 +69,7 @@ pub fn create_feed(
             group_accounts(groups),
             bond_mirror_accounts,
             vec![name_index_account],
+            exchange_accounts,
         ]
         .concat(),
         payer,
@@ -360,7 +372,7 @@ mod tests {
     }
 
     /// The groups come right after the system program, so the bond mirror and the Permission
-    /// account keep their places at the end.
+    /// account keep their places at the end. A bonded create also sends its Exchange account.
     #[test]
     fn test_create_feed_sends_the_groups_before_the_bond_mirror() {
         let pid = Pubkey::new_unique();
@@ -396,6 +408,7 @@ mod tests {
                 AccountMeta::new(group, false),
                 AccountMeta::new(mirror, false),
                 AccountMeta::new(get_feed_name_index_pda(&pid, "Bonded").0, false),
+                AccountMeta::new_readonly(exchange, false),
                 common::permission_meta(&pid, &builder),
             ]
         );
@@ -483,6 +496,7 @@ mod tests {
         );
     }
 
+    /// A catalog create does not send the Exchange account. See `create_feed`.
     #[test]
     fn test_create_feed_derives_pda_from_code_and_exchange() {
         let pid = Pubkey::new_unique();

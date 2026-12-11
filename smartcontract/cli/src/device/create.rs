@@ -38,9 +38,10 @@ pub struct CreateDeviceCliCommand {
     /// Exchange (pubkey or code) associated with the device
     #[arg(long, value_parser = validate_pubkey_or_code)]
     pub exchange: String,
-    /// Device public IPv4 address (e.g. 10.0.0.1)
+    /// Device public IPv4 address (e.g. 10.0.0.1). Required unless the device type is
+    /// transit; a transit device created without it has no public IP (0.0.0.0)
     #[arg(long)]
-    pub public_ip: Ipv4Addr,
+    pub public_ip: Option<Ipv4Addr>,
     /// List of DZ prefixes in comma-separated CIDR format (e.g. 10.1.0.0/16,10.2.0.0/16)
     #[arg(long)]
     pub dz_prefixes: NetworkV4List,
@@ -72,34 +73,50 @@ impl CreateDeviceCliCommand {
         // Check requirements
         client.check_requirements(CHECK_ID_JSON | CHECK_BALANCE)?;
 
+        let device_type = match DeviceType::from_str(&self.device_type) {
+            Ok(dt) => dt,
+            Err(e) => return Err(eyre::eyre!(e)),
+        };
+
+        // A transit device carries no users, so it needs no public IP. The program
+        // stores 0.0.0.0 for it, and the user-facing consumers skip that address.
+        let public_ip = match self.public_ip {
+            Some(public_ip) => public_ip,
+            None if device_type == DeviceType::Transit => Ipv4Addr::UNSPECIFIED,
+            None => eyre::bail!("--public-ip is required for a {device_type} device"),
+        };
+
         let devices = client.list_device(ListDeviceCommand)?;
         if devices.iter().any(|(_, d)| d.code == self.code) {
             eyre::bail!("Device with code '{}' already exists", self.code);
         }
-        if devices.iter().any(|(_, d)| d.public_ip == self.public_ip) {
-            eyre::bail!("Device with public ip '{}' already exists", &self.public_ip);
-        }
 
-        for device in devices.values() {
-            for dz_prefix in device.dz_prefixes.iter() {
-                if dz_prefix.contains(self.public_ip) {
+        if !public_ip.is_unspecified() {
+            if devices.iter().any(|(_, d)| d.public_ip == public_ip) {
+                eyre::bail!("Device with public ip '{}' already exists", public_ip);
+            }
+
+            for device in devices.values() {
+                for dz_prefix in device.dz_prefixes.iter() {
+                    if dz_prefix.contains(public_ip) {
+                        eyre::bail!(
+                            "Public IP '{}' conflicts with existing device '{}' dz_prefix '{}'",
+                            public_ip,
+                            device.code,
+                            dz_prefix
+                        );
+                    }
+                }
+            }
+
+            for dz_prefix in self.dz_prefixes.iter() {
+                if dz_prefix.contains(public_ip) {
                     eyre::bail!(
-                        "Public IP '{}' conflicts with existing device '{}' dz_prefix '{}'",
-                        self.public_ip,
-                        device.code,
+                        "Public IP '{}' conflicts with device's own dz_prefix '{}'",
+                        public_ip,
                         dz_prefix
                     );
                 }
-            }
-        }
-
-        for dz_prefix in self.dz_prefixes.iter() {
-            if dz_prefix.contains(self.public_ip) {
-                eyre::bail!(
-                    "Public IP '{}' conflicts with device's own dz_prefix '{}'",
-                    self.public_ip,
-                    dz_prefix
-                );
             }
         }
 
@@ -152,18 +169,13 @@ impl CreateDeviceCliCommand {
             client.get_payer()
         };
 
-        let device_type = match DeviceType::from_str(&self.device_type) {
-            Ok(dt) => dt,
-            Err(e) => return Err(eyre::eyre!(e)),
-        };
-
         let (signature, pubkey) = client.create_device(CreateDeviceCommand {
             code: self.code.clone(),
             contributor_pk,
             location_pk,
             exchange_pk,
             device_type,
-            public_ip: self.public_ip,
+            public_ip,
             dz_prefixes: self.dz_prefixes,
             metrics_publisher,
             mgmt_vrf: self.mgmt_vrf.clone(),
@@ -185,7 +197,7 @@ impl CreateDeviceCliCommand {
 mod tests {
     use doublezero_cli_core::testing::{block_on, cli_context_default_for_tests};
 
-    use std::collections::HashMap;
+    use std::{collections::HashMap, net::Ipv4Addr};
 
     use crate::{
         device::create::CreateDeviceCliCommand,
@@ -316,7 +328,7 @@ mod tests {
                 location: location_pk.to_string(),
                 exchange: exchange_pk.to_string(),
                 device_type: "hybrid".to_string(),
-                public_ip: [100, 0, 0, 1].into(),
+                public_ip: Some([100, 0, 0, 1].into()),
                 dz_prefixes: "10.1.0.0/16".parse().unwrap(),
                 metrics_publisher: Some(Pubkey::default().to_string()),
                 mgmt_vrf: "default".to_string(),
@@ -402,7 +414,7 @@ mod tests {
                 location: location_pk.to_string(),
                 exchange: exchange_pk.to_string(),
                 device_type: "hybrid".to_string(),
-                public_ip: [10, 1, 5, 10].into(), // This is within 10.1.0.0/16
+                public_ip: Some([10, 1, 5, 10].into()), // This is within 10.1.0.0/16
                 dz_prefixes: "192.168.0.0/16".parse().unwrap(),
                 metrics_publisher: Some(Pubkey::default().to_string()),
                 mgmt_vrf: String::default(),
@@ -446,7 +458,7 @@ mod tests {
                 location: location_pk.to_string(),
                 exchange: exchange_pk.to_string(),
                 device_type: "hybrid".to_string(),
-                public_ip: [10, 1, 5, 10].into(), // This is within 10.1.0.0/16
+                public_ip: Some([10, 1, 5, 10].into()), // This is within 10.1.0.0/16
                 dz_prefixes: "10.1.0.0/16".parse().unwrap(), // Own prefix contains public_ip
                 metrics_publisher: Some(Pubkey::default().to_string()),
                 mgmt_vrf: String::default(),
@@ -462,6 +474,106 @@ mod tests {
         assert!(err
             .to_string()
             .contains("Public IP '10.1.5.10' conflicts with device's own dz_prefix '10.1.0.0/16'"));
+    }
+
+    #[test]
+    fn test_cli_device_create_transit_without_public_ip() {
+        use doublezero_sdk::Device;
+
+        let mut client = create_test_client();
+        let contributor_pk = Pubkey::from_str_const("HQ3UUt18uJqKaQFJhgV9zaTdQxUZjNrsKFgoEDquBkcx");
+        let location_pk = Pubkey::from_str_const("HQ2UUt18uJqKaQFJhgV9zaTdQxUZjNrsKFgoEDquBkcx");
+        let exchange_pk = Pubkey::from_str_const("HQ2UUt18uJqKaQFJhgV9zaTdQxUZjNrsKFgoEDquBkcc");
+        let (pda_pubkey, _) = get_device_pda(&client.get_program_id(), 2);
+
+        // Another transit device without a public IP already exists: the shared 0.0.0.0
+        // must not count as a duplicate public IP.
+        let existing_pk = Pubkey::new_unique();
+        let existing = Device {
+            account_type: AccountType::Device,
+            code: "transit1".to_string(),
+            device_type: DeviceType::Transit,
+            public_ip: Ipv4Addr::UNSPECIFIED,
+            dz_prefixes: "110.2.0.0/23".parse().unwrap(),
+            ..Default::default()
+        };
+        let devices = HashMap::from([(existing_pk, existing)]);
+
+        client
+            .expect_check_requirements()
+            .with(predicate::eq(CHECK_ID_JSON | CHECK_BALANCE))
+            .returning(|_| Ok(()));
+        client
+            .expect_list_device()
+            .with(predicate::eq(ListDeviceCommand))
+            .returning(move |_| Ok(devices.clone()));
+        client
+            .expect_create_device()
+            .with(predicate::eq(CreateDeviceCommand {
+                code: "transit2".to_string(),
+                contributor_pk,
+                location_pk,
+                exchange_pk,
+                device_type: DeviceType::Transit,
+                public_ip: Ipv4Addr::UNSPECIFIED,
+                dz_prefixes: "110.1.0.0/23".parse().unwrap(),
+                metrics_publisher: Pubkey::default(),
+                mgmt_vrf: "default".to_string(),
+                desired_status: None,
+                agent_ip: None,
+            }))
+            .times(1)
+            .returning(move |_| Ok((Signature::default(), pda_pubkey)));
+
+        let mut cmd = parse_create_without_public_ip(&["--device-type", "transit"]).unwrap();
+        cmd.code = "transit2".to_string();
+        cmd.contributor = contributor_pk.to_string();
+        cmd.location = location_pk.to_string();
+        cmd.exchange = exchange_pk.to_string();
+        cmd.metrics_publisher = Some(Pubkey::default().to_string());
+        let mut output = Vec::new();
+        block_on(cmd.execute(&cli_context_default_for_tests(), &client, &mut output)).unwrap();
+    }
+
+    #[test]
+    fn test_cli_device_create_requires_public_ip_unless_transit() {
+        for device_type in ["hybrid", "edge"] {
+            let mut client = create_test_client();
+            client
+                .expect_check_requirements()
+                .with(predicate::eq(CHECK_ID_JSON | CHECK_BALANCE))
+                .returning(|_| Ok(()));
+            client.expect_create_device().never();
+
+            let cmd = parse_create_without_public_ip(&["--device-type", device_type]).unwrap();
+            let mut output = Vec::new();
+            let err = block_on(cmd.execute(&cli_context_default_for_tests(), &client, &mut output))
+                .unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!("--public-ip is required for a {device_type} device")
+            );
+        }
+    }
+
+    fn parse_create_without_public_ip(
+        extra: &[&str],
+    ) -> Result<CreateDeviceCliCommand, clap::Error> {
+        let base = [
+            "create",
+            "--code",
+            "dz1",
+            "--contributor",
+            "co01",
+            "--location",
+            "lax",
+            "--exchange",
+            "xlax",
+            "--dz-prefixes",
+            "110.1.0.0/23",
+        ];
+        <TestCli as clap::Parser>::try_parse_from(base.iter().chain(extra.iter()).copied())
+            .map(|cli| cli.cmd)
     }
 
     #[derive(clap::Parser)]

@@ -402,6 +402,10 @@ func (n *NetlinkManager) enrichStatuses(statuses []*api.StatusResponse) []V2Serv
 	if data != nil {
 		for i := range data.Devices {
 			d := &data.Devices[i]
+			// A transit device has no public IP (0.0.0.0), and no user tunnel ends on it.
+			if d.PublicIp == [4]byte{} {
+				continue
+			}
 			deviceByPublicIP[d.PublicIp] = d
 		}
 	}

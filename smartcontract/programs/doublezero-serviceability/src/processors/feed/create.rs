@@ -4,7 +4,10 @@ use crate::{
     pda::get_feed_pda,
     processors::{
         bond_mirror::split_bond_mirror,
-        feed::{add_feed_to_groups, check_groups_on_bond, group_keys, next_group_accounts},
+        feed::{
+            add_feed_to_groups, check_feed_name_free, check_groups_on_bond, claim_feed_name,
+            group_keys, next_group_accounts, split_feed_name_index,
+        },
     },
     seeds::{SEED_FEED, SEED_PREFIX},
     serializer::{try_acc_create, try_acc_write},
@@ -83,11 +86,14 @@ pub fn process_create_feed(
 
     // The tail holds the bond's BondMirror, the payer's Permission account, both, or neither.
     // `value` rather than a `Feed` here, because this is describing a feed that does not exist yet.
-    let (bond_mirror_account, authorize_candidates) = split_bond_mirror(
+    let (bond_mirror_account, rest) = split_bond_mirror(
         program_id,
         (value.builder != Pubkey::default()).then_some(&value.bond_ref),
         accounts_iter,
     );
+    // The Index account of the feed's name, which the feed claims. Optional for older clients.
+    let (name_index_account, authorize_candidates) =
+        split_feed_name_index(program_id, &value.name, rest)?;
 
     assert!(payer_account.is_signer, "Payer must be a signer");
     assert_eq!(
@@ -118,6 +124,16 @@ pub fn process_create_feed(
             &groups,
             &group_accounts,
         )?;
+        // The account is optional only for the clients from before feeds claimed their names, and
+        // none of them sends a builder's create. A builder that left it off would take a name with
+        // no claim, and a later feed could take the same name.
+        if name_index_account.is_none() {
+            msg!(
+                "A builder's CreateFeed must pass the Index account of the name {:?}",
+                value.name
+            );
+            return Err(DoubleZeroError::FeedNameClaimMissing.into());
+        }
     } else {
         // Authorize before any input validation or existence probing so an unauthorized caller gets
         // NotAllowed rather than being able to trip validation errors or probe whether a feed exists.
@@ -159,6 +175,11 @@ pub fn process_create_feed(
     if let Some((_, mirror)) = claimed_mirror.as_mut() {
         claim_bond(mirror, feed_account.key, &code)?;
     }
+    let name_claim = name_index_account
+        .map(|account| {
+            check_feed_name_free(program_id, account, &value.name).map(|bump| (account, bump))
+        })
+        .transpose()?;
 
     let feed = Feed {
         account_type: AccountType::Feed,
@@ -196,6 +217,17 @@ pub fn process_create_feed(
         ],
     )?;
 
+    if let Some((name_index_account, name_bump_seed)) = name_claim {
+        claim_feed_name(
+            program_id,
+            name_index_account,
+            feed_account.key,
+            payer_account,
+            system_program,
+            &value.name,
+            name_bump_seed,
+        )?;
+    }
     add_feed_to_groups(program_id, &group_accounts, payer_account, accounts)?;
 
     // Count this feed on the bond. The feed account is created first, so a failure anywhere

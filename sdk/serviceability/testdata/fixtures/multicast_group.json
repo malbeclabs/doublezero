@@ -81,6 +81,11 @@
       "name": "FeedCount",
       "value": "3",
       "typ": "u32"
+    },
+    {
+      "name": "Autosubscribe",
+      "value": "3",
+      "typ": "u8"
     }
   ]
 }

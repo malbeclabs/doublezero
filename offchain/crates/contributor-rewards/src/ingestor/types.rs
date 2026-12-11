@@ -236,6 +236,9 @@ fn apply_serviceability_json_compat_migrations(serviceability: &mut Value) {
             group
                 .entry("feed_count")
                 .or_insert_with(|| Value::Number(0.into()));
+            group
+                .entry("autosubscribe")
+                .or_insert_with(|| Value::Number(0.into()));
         }
     }
 
@@ -653,6 +656,7 @@ pub(crate) mod tests {
                 "max_publishers": 0,
                 "max_subscribers": 0,
                 "feed_count": 0,
+                "autosubscribe": 0,
             })
         );
         assert_eq!(
@@ -663,6 +667,7 @@ pub(crate) mod tests {
                 "max_publishers": 0,
                 "max_subscribers": 0,
                 "feed_count": 0,
+                "autosubscribe": 0,
             })
         );
     }

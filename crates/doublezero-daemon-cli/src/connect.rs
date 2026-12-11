@@ -21,7 +21,8 @@ use doublezero_sdk::{
         },
         user::{create::CreateUserCommand, create_subscribe::CreateSubscribeUserCommand},
     },
-    Device, DeviceStatus, DeviceType, Exchange, Feed, User, UserCYOA, UserStatus, UserType,
+    Device, DeviceStatus, DeviceType, Exchange, Feed, MulticastGroup, MulticastGroupStatus, User,
+    UserCYOA, UserStatus, UserType,
 };
 use doublezero_serviceability::{
     pda::get_accesspass_pda,
@@ -29,6 +30,7 @@ use doublezero_serviceability::{
     state::{
         accesspass::{AccessPass, AccessPassType, FeedSeat},
         feed::FeedStatus,
+        multicastgroup::{AUTOSUBSCRIBE_PUBLISHER, AUTOSUBSCRIBE_SUBSCRIBER},
     },
 };
 use indicatif::ProgressBar;
@@ -54,13 +56,17 @@ pub enum MulticastMode {
 #[allow(clippy::upper_case_acronyms)]
 #[derive(Clone, Debug, Subcommand)]
 pub enum DzMode {
-    /// Provision a user in IBRL mode
+    /// Provision a user in IBRL mode, then join the multicast groups that the AccessPass allows
+    /// and that are flagged for autosubscribe
     IBRL {
         /// provide tenant code or pubkey
         tenant: Option<String>,
         /// Allocate a new address for the user
         #[arg(short, long, default_value_t = false)]
         allocate_addr: bool,
+        /// Provision only IBRL, and skip the multicast groups that are flagged for autosubscribe
+        #[arg(long, default_value_t = false)]
+        no_multicast: bool,
     },
     //EdgeFiltering,
     /// Provision a user in Multicast mode
@@ -100,7 +106,7 @@ pub enum DzMode {
 }
 
 /// Connect your server to a doublezero device
-#[derive(Args, Debug, Default)]
+#[derive(Args, Clone, Debug, Default)]
 pub struct Connect {
     /// Omit to provision every mode the AccessPass authorizes.
     #[clap(subcommand)]
@@ -709,6 +715,19 @@ impl Connect {
                     ledger, daemon, user_type, client_ip, tenant, ip_proof, &spinner, out,
                 )
                 .await?;
+                if self.no_multicast() {
+                    tracing::debug!("--no-multicast given; skipping multicast autosubscribe");
+                } else {
+                    self.autosubscribe_multicast(
+                        ledger,
+                        daemon,
+                        client_ip,
+                        proof_client,
+                        &spinner,
+                        out,
+                    )
+                    .await?;
+                }
                 true
             }
             ParsedDzMode::Multicast {
@@ -1063,15 +1082,41 @@ impl Connect {
             (pub_group_pks, sub_group_pks)
         };
 
-        // Look for user and subscribe to all groups
+        self.subscribe_and_activate(
+            ledger,
+            daemon,
+            client_ip,
+            &pub_group_pks,
+            &sub_group_pks,
+            ip_proof,
+            spinner,
+            out,
+        )
+        .await
+    }
+
+    /// Find or create the multicast user, give it the publisher and subscriber roles on the
+    /// given groups, and wait until the daemon provisions it.
+    #[allow(clippy::too_many_arguments)]
+    async fn subscribe_and_activate<D: DaemonClient, L: LedgerClient, W: Write>(
+        &self,
+        ledger: &L,
+        daemon: &D,
+        client_ip: Ipv4Addr,
+        pub_group_pks: &[Pubkey],
+        sub_group_pks: &[Pubkey],
+        ip_proof: &IpProofFetcher<'_>,
+        spinner: &ProgressBar,
+        out: &mut W,
+    ) -> eyre::Result<bool> {
         let (_user_pubkey, user) = self
             .find_or_create_user_and_subscribe(
                 ledger,
                 daemon,
                 &client_ip,
                 spinner,
-                &pub_group_pks,
-                &sub_group_pks,
+                pub_group_pks,
+                sub_group_pks,
                 ip_proof,
                 out,
             )
@@ -1085,6 +1130,113 @@ impl Connect {
             }
             _ => eyre::bail!("User status not expected"),
         }
+    }
+
+    /// After `connect ibrl` brings IBRL up, join the multicast groups that an admin flagged with
+    /// `autosubscribe`, in the roles that both the flag and the access pass allow.
+    ///
+    /// A host that already has a multicast user is left alone: its operator chose its groups,
+    /// and this run must not add a group that the operator left. A failure here does not undo
+    /// IBRL, so it is reported and the command still succeeds. Only a write error is returned.
+    ///
+    /// `--device` names the device for IBRL only. The multicast user picks its own device by
+    /// latency, as a plain `connect multicast` does: reusing the IBRL device would either find
+    /// its only endpoint taken or put both tunnels on one device.
+    async fn autosubscribe_multicast<D: DaemonClient, L: LedgerClient, W: Write>(
+        &self,
+        ledger: &L,
+        daemon: &D,
+        client_ip: Ipv4Addr,
+        proof_client: &dyn IpProofClient,
+        spinner: &ProgressBar,
+        out: &mut W,
+    ) -> eyre::Result<()> {
+        let result = async {
+            let Some(accesspass) = ledger.resolve_accesspass(client_ip, ledger.get_payer())? else {
+                return Ok(());
+            };
+            if accesspass.mgroup_pub_allowlist.is_empty()
+                && accesspass.mgroup_sub_allowlist.is_empty()
+            {
+                return Ok(());
+            }
+            let has_multicast_user = ledger
+                .list_user()?
+                .values()
+                .any(|u| u.client_ip == client_ip && u.user_type == UserType::Multicast);
+            if has_multicast_user {
+                tracing::debug!(
+                    "a multicast user exists for {client_ip}; skipping multicast autosubscribe"
+                );
+                return Ok(());
+            }
+
+            let groups = ledger.list_multicastgroup()?;
+            let (pub_group_pks, sub_group_pks) = autosubscribe_groups(&accesspass, &groups);
+            if pub_group_pks.is_empty() && sub_group_pks.is_empty() {
+                return Ok(());
+            }
+
+            let codes = |pks: &[Pubkey]| {
+                pks.iter()
+                    .map(|pk| groups[pk].code.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            if !pub_group_pks.is_empty() {
+                writeln!(
+                    out,
+                    "    Publishing to (autosubscribe): {}",
+                    codes(&pub_group_pks)
+                )?;
+            }
+            if !sub_group_pks.is_empty() {
+                writeln!(
+                    out,
+                    "    Subscribing to (autosubscribe): {}",
+                    codes(&sub_group_pks)
+                )?;
+            }
+
+            let ip_proof = IpProofFetcher::new(
+                proof_client,
+                ledger.get_payer(),
+                UserType::Multicast,
+                client_ip,
+            );
+            let multicast = Connect {
+                device: None,
+                ..self.clone()
+            };
+            multicast
+                .subscribe_and_activate(
+                    ledger,
+                    daemon,
+                    client_ip,
+                    &pub_group_pks,
+                    &sub_group_pks,
+                    &ip_proof,
+                    spinner,
+                    out,
+                )
+                .await?;
+            writeln!(
+                out,
+                "    To leave these groups, run 'doublezero disconnect multicast', and pass \
+                 --no-multicast to later 'doublezero connect ibrl' runs."
+            )?;
+            eyre::Ok(())
+        }
+        .await;
+
+        if let Err(e) = result {
+            writeln!(
+                out,
+                "⚠️  IBRL is up, but the multicast autosubscribe failed: {e:#}. Run \
+                 'doublezero connect multicast' to join the groups of the AccessPass."
+            )?;
+        }
+        Ok(())
     }
 
     /// `--subscribe-feed` / `--unsubscribe-feed`: join or leave whole feeds on an EdgeSeat pass.
@@ -1827,6 +1979,17 @@ impl Connect {
         Ok(())
     }
 
+    /// `connect ibrl --no-multicast`: the host stays IBRL-only, whatever groups are flagged.
+    fn no_multicast(&self) -> bool {
+        matches!(
+            self.dz_mode,
+            Some(DzMode::IBRL {
+                no_multicast: true,
+                ..
+            })
+        )
+    }
+
     fn parse_dz_mode(&self) -> eyre::Result<ParsedDzMode> {
         // `--tenant`/`--allocate-addr` belong to the bare form; the subcommand has
         // its own. Accepting them here would silently ignore what the caller typed.
@@ -1847,6 +2010,7 @@ impl Connect {
             DzMode::IBRL {
                 tenant,
                 allocate_addr,
+                ..
             } => {
                 if *allocate_addr {
                     Ok(ParsedDzMode::Ibrl(
@@ -2604,6 +2768,29 @@ const MAX_CREATE_GROUPS: usize = 8;
 
 /// One follow-up UpdateMulticastGroupRoles batch: (publisher, subscriber, group_pks).
 type RoleBatch = (bool, bool, Vec<Pubkey>);
+
+/// The groups that `connect ibrl` joins on its own: the access pass allows the role, and the
+/// group is activated and flagged for that role. Allowlist order is kept.
+fn autosubscribe_groups(
+    accesspass: &AccessPass,
+    groups: &HashMap<Pubkey, MulticastGroup>,
+) -> (Vec<Pubkey>, Vec<Pubkey>) {
+    let flagged = |allowlist: &[Pubkey], bit: u8| {
+        allowlist
+            .iter()
+            .filter(|pk| {
+                groups.get(pk).is_some_and(|g| {
+                    g.status == MulticastGroupStatus::Activated && g.autosubscribe & bit != 0
+                })
+            })
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    (
+        flagged(&accesspass.mgroup_pub_allowlist, AUTOSUBSCRIBE_PUBLISHER),
+        flagged(&accesspass.mgroup_sub_allowlist, AUTOSUBSCRIBE_SUBSCRIBER),
+    )
+}
 
 /// Split the deduplicated group list into the batch folded into the
 /// CreateSubscribeUser transaction — every group sharing the first group's
@@ -3663,6 +3850,7 @@ mod tests {
                 max_publishers: 0,
                 max_subscribers: 0,
                 feed_count: 0,
+                autosubscribe: 0,
             };
             mcast_groups.insert(pk, group.clone());
             (pk, group)
@@ -4222,6 +4410,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4299,6 +4488,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -4376,6 +4566,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -4416,6 +4607,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -4454,6 +4646,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: true,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -4489,6 +4682,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -4525,6 +4719,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4580,6 +4775,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4609,6 +4805,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: true,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4637,6 +4834,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: true,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4661,6 +4859,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: true,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -4688,6 +4887,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -5226,6 +5426,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -5533,6 +5734,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -5608,6 +5810,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -5642,6 +5845,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: Some(device.code.clone()), // Explicitly specify the device
                 ip_verifier_url: None,
@@ -5687,6 +5891,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: Some(device.code.clone()), // Explicitly specify the device
                 ip_verifier_url: None,
@@ -5711,6 +5916,7 @@ mod tests {
             dz_mode: Some(DzMode::IBRL {
                 tenant: Some("test-tenant".to_string()),
                 allocate_addr: false,
+                no_multicast: false,
             }),
             device: Some(code.to_string()),
             ..Default::default()
@@ -5817,6 +6023,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -5845,6 +6052,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None, // auto-select
                 ip_verifier_url: None,
@@ -6045,6 +6253,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -6072,6 +6281,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: Some("nonexistent-device".to_string()), // Device that doesn't exist
                 ip_verifier_url: None,
@@ -6106,6 +6316,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: true,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -6203,6 +6414,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some("test-tenant".to_string()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -6251,6 +6463,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: Some(tenant.code.clone()),
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 device: None,
                 ip_verifier_url: None,
@@ -7762,6 +7975,370 @@ mod tests {
         });
     }
 
+    fn ibrl_connect() -> Connect {
+        Connect {
+            dz_mode: Some(DzMode::IBRL {
+                tenant: None,
+                allocate_addr: false,
+                no_multicast: false,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn set_autosubscribe(fixture: &TestFixture, group_pk: Pubkey, bits: u8) {
+        fixture
+            .mcast_groups
+            .lock()
+            .unwrap()
+            .get_mut(&group_pk)
+            .unwrap()
+            .autosubscribe = bits;
+    }
+
+    /// The lines that `connect ibrl` prints after the DoubleZero ID when it provisions
+    /// 1.2.3.4 on the first fixture device.
+    fn ibrl_on_device1_lines() -> Vec<String> {
+        [
+            "⚡  Provisioning for IP: 1.2.3.4",
+            "    Creating account...",
+            "    Device selected: device1",
+            "    Tunnel Src: 1.2.3.4",
+            "    Tunnel Dst: 5.6.7.1",
+            "    DoubleZero IP: 10.1.1.1",
+            "    Session: BGP Session Up",
+        ]
+        .map(String::from)
+        .to_vec()
+    }
+
+    /// Compares every line of a `connect` output. The first two lines name the network and the
+    /// random DoubleZero ID of the test payer, so only their prefix is compared.
+    fn assert_connect_output(output: &str, expected: &[String]) {
+        let lines = output.lines().map(String::from).collect::<Vec<_>>();
+        assert!(lines.len() >= 2, "{output}");
+        assert_eq!(lines[0], "⚡  Connecting to devnet...", "{output}");
+        assert!(lines[1].starts_with("    DoubleZero ID: "), "{output}");
+        assert_eq!(lines[2..], *expected, "{output}");
+    }
+
+    #[test]
+    fn test_autosubscribe_groups_keeps_the_flagged_roles_the_pass_allows() {
+        let group = |autosubscribe: u8, status: MulticastGroupStatus| MulticastGroup {
+            autosubscribe,
+            status,
+            ..MulticastGroup::default()
+        };
+        let sub_only = Pubkey::new_unique();
+        let pub_only = Pubkey::new_unique();
+        let both = Pubkey::new_unique();
+        let off = Pubkey::new_unique();
+        let suspended = Pubkey::new_unique();
+        let deleted = Pubkey::new_unique();
+        let groups = HashMap::from([
+            (
+                sub_only,
+                group(AUTOSUBSCRIBE_SUBSCRIBER, MulticastGroupStatus::Activated),
+            ),
+            (
+                pub_only,
+                group(AUTOSUBSCRIBE_PUBLISHER, MulticastGroupStatus::Activated),
+            ),
+            (
+                both,
+                group(
+                    AUTOSUBSCRIBE_SUBSCRIBER | AUTOSUBSCRIBE_PUBLISHER,
+                    MulticastGroupStatus::Activated,
+                ),
+            ),
+            (off, group(0, MulticastGroupStatus::Activated)),
+            (
+                suspended,
+                group(
+                    AUTOSUBSCRIBE_SUBSCRIBER | AUTOSUBSCRIBE_PUBLISHER,
+                    MulticastGroupStatus::Suspended,
+                ),
+            ),
+        ]);
+        let all = vec![sub_only, pub_only, both, off, suspended, deleted];
+        let base = AccessPass {
+            account_type: AccountType::AccessPass,
+            owner: Pubkey::new_unique(),
+            bump_seed: 1,
+            client_ip: Ipv4Addr::new(1, 2, 3, 4),
+            user_payer: Pubkey::new_unique(),
+            last_access_epoch: u64::MAX,
+            accesspass_type: AccessPassType::Prepaid,
+            connection_count: 0,
+            status: AccessPassStatus::Requested,
+            mgroup_pub_allowlist: vec![],
+            mgroup_sub_allowlist: vec![],
+            tenant_allowlist: vec![],
+            flags: 0,
+            unicast_user_count: 0,
+            max_unicast_users: 1,
+            public_multicast_user_count: 0,
+            max_public_multicast_users: 1,
+        };
+        let accesspass = AccessPass {
+            mgroup_pub_allowlist: all.clone(),
+            mgroup_sub_allowlist: all,
+            ..base.clone()
+        };
+
+        assert_eq!(
+            autosubscribe_groups(&accesspass, &groups),
+            (vec![pub_only, both], vec![sub_only, both])
+        );
+
+        // A flag gives no role that the pass does not allow.
+        let sub_pass = AccessPass {
+            mgroup_sub_allowlist: vec![pub_only, both],
+            ..base
+        };
+        assert_eq!(
+            autosubscribe_groups(&sub_pass, &groups),
+            (vec![], vec![both])
+        );
+    }
+
+    /// `connect ibrl` joins the flagged groups in the flagged roles, and only those.
+    #[test]
+    fn test_connect_ibrl_joins_the_autosubscribe_groups() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (flagged_pk, _) = fixture.add_multicast_group("flagged", "239.0.0.1");
+            let (plain_pk, _) = fixture.add_multicast_group("plain", "239.0.0.2");
+            let (pub_flag_pk, _) = fixture.add_multicast_group("pub-flag", "239.0.0.3");
+            set_autosubscribe(&fixture, flagged_pk, AUTOSUBSCRIBE_SUBSCRIBER);
+            set_autosubscribe(&fixture, pub_flag_pk, AUTOSUBSCRIBE_PUBLISHER);
+            {
+                let mut ap = fixture.accesspass.lock().unwrap();
+                // The pass allows publishing to `flagged`, but its flag names only subscribers.
+                ap.mgroup_pub_allowlist = vec![flagged_pk];
+                ap.mgroup_sub_allowlist = vec![flagged_pk, plain_pk, pub_flag_pk];
+            }
+
+            let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
+            let (device2_pk, _) = fixture.add_device(DeviceType::Hybrid, 110, true);
+
+            let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
+            let ibrl_user_pk = Pubkey::new_unique();
+            fixture.expect_create_user_with_tenant(ibrl_user_pk, &ibrl_user, None);
+            let mcast_user = fixture.create_user(UserType::Multicast, device2_pk, "1.2.3.4");
+            fixture.expect_create_subscribe_user(
+                Pubkey::new_unique(),
+                &mcast_user,
+                vec![flagged_pk],
+                false, // publisher
+                true,  // subscriber
+            );
+
+            let (result, output) = run(&fixture, ibrl_connect()).await;
+            assert!(result.is_ok(), "{:?}", result.err());
+            let mut expected = ibrl_on_device1_lines();
+            expected.extend([
+                "    Subscribing to (autosubscribe): flagged".to_string(),
+                format!(
+                    "    Creating separate Multicast user for concurrent tunnels (IBRL user: {ibrl_user_pk})"
+                ),
+                "    Device selected: device2".to_string(),
+                "    Tunnel Src: 1.2.3.4".to_string(),
+                "    Tunnel Dst: 5.6.7.2".to_string(),
+                "    DoubleZero IP: 10.1.1.2".to_string(),
+                "    Session: BGP Session Up".to_string(),
+                "    To leave these groups, run 'doublezero disconnect multicast', and pass \
+                 --no-multicast to later 'doublezero connect ibrl' runs."
+                    .to_string(),
+                "✅  User Provisioned".to_string(),
+            ]);
+            assert_connect_output(&output, &expected);
+        });
+    }
+
+    /// `connect ibrl --device X` pins only the IBRL user to X. The multicast user picks its own
+    /// device by latency, so it lands on device2 and not on the taken endpoint of device1. The
+    /// mock matches the exact `device_pk`, so a create on device1 would panic.
+    #[test]
+    fn test_connect_ibrl_device_does_not_pin_the_autosubscribe_user() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (flagged_pk, _) = fixture.add_multicast_group("flagged", "239.0.0.1");
+            set_autosubscribe(&fixture, flagged_pk, AUTOSUBSCRIBE_SUBSCRIBER);
+            fixture.accesspass.lock().unwrap().mgroup_sub_allowlist = vec![flagged_pk];
+
+            let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
+            let (device2_pk, _) = fixture.add_device(DeviceType::Hybrid, 110, true);
+            fixture.expect_qa_allowlist(vec![]);
+
+            let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
+            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            let mcast_user = fixture.create_user(UserType::Multicast, device2_pk, "1.2.3.4");
+            fixture.expect_create_subscribe_user(
+                Pubkey::new_unique(),
+                &mcast_user,
+                vec![flagged_pk],
+                false, // publisher
+                true,  // subscriber
+            );
+
+            let command = Connect {
+                device: Some("device1".to_string()),
+                ..ibrl_connect()
+            };
+            let (result, output) = run(&fixture, command).await;
+            assert!(result.is_ok(), "{:?}", result.err());
+            assert!(!output.contains("autosubscribe failed"), "{output}");
+            let lines = output.lines().collect::<Vec<_>>();
+            let sub = lines
+                .iter()
+                .position(|l| *l == "    Subscribing to (autosubscribe): flagged")
+                .unwrap_or_else(|| panic!("{output}"));
+            assert!(
+                lines[..sub].contains(&"    Device selected: device1"),
+                "{output}"
+            );
+            assert!(
+                lines[sub..].contains(&"    Device selected: device2"),
+                "{output}"
+            );
+        });
+    }
+
+    /// `connect ibrl --no-multicast` provisions only IBRL, even with a flagged group that the
+    /// pass allows. Any `create_subscribe_user` call would panic the mock.
+    #[test]
+    fn test_connect_ibrl_no_multicast_skips_autosubscribe() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (flagged_pk, _) = fixture.add_multicast_group("flagged", "239.0.0.1");
+            set_autosubscribe(
+                &fixture,
+                flagged_pk,
+                AUTOSUBSCRIBE_SUBSCRIBER | AUTOSUBSCRIBE_PUBLISHER,
+            );
+            {
+                let mut ap = fixture.accesspass.lock().unwrap();
+                ap.mgroup_pub_allowlist = vec![flagged_pk];
+                ap.mgroup_sub_allowlist = vec![flagged_pk];
+            }
+
+            let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
+            fixture.add_device(DeviceType::Hybrid, 110, true);
+            let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
+            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+
+            let command = Connect {
+                dz_mode: Some(DzMode::IBRL {
+                    tenant: None,
+                    allocate_addr: false,
+                    no_multicast: true,
+                }),
+                ..Default::default()
+            };
+            let (result, output) = run(&fixture, command).await;
+            assert!(result.is_ok(), "{:?}", result.err());
+            let mut expected = ibrl_on_device1_lines();
+            expected.push("✅  User Provisioned".to_string());
+            assert_connect_output(&output, &expected);
+        });
+    }
+
+    #[test]
+    fn test_connect_ibrl_parses_no_multicast() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct TestCli {
+            #[command(flatten)]
+            connect: Connect,
+        }
+
+        let cli = TestCli::try_parse_from(["test", "ibrl", "--no-multicast"]).unwrap();
+        assert!(cli.connect.no_multicast());
+        let cli = TestCli::try_parse_from(["test", "ibrl"]).unwrap();
+        assert!(!cli.connect.no_multicast());
+        // The flag belongs to `connect ibrl` only.
+        assert!(TestCli::try_parse_from(["test", "--no-multicast"]).is_err());
+        assert!(TestCli::try_parse_from(["test", "multicast", "--no-multicast"]).is_err());
+    }
+
+    /// Without a flagged group, `connect ibrl` creates no multicast user. Any
+    /// `create_subscribe_user` call would panic the mock.
+    #[test]
+    fn test_connect_ibrl_without_autosubscribe_groups_joins_nothing() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (group_pk, _) = fixture.add_multicast_group("plain", "239.0.0.1");
+            fixture.accesspass.lock().unwrap().mgroup_sub_allowlist = vec![group_pk];
+
+            let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
+            fixture.add_device(DeviceType::Hybrid, 110, true);
+            let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
+            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+
+            let (result, output) = run(&fixture, ibrl_connect()).await;
+            assert!(result.is_ok(), "{:?}", result.err());
+            let mut expected = ibrl_on_device1_lines();
+            expected.push("✅  User Provisioned".to_string());
+            assert_connect_output(&output, &expected);
+        });
+    }
+
+    /// A host with a multicast user keeps the groups its operator chose. Any
+    /// `create_subscribe_user` or role update would panic the mock.
+    #[test]
+    fn test_connect_ibrl_leaves_an_existing_multicast_user_alone() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (flagged_pk, _) = fixture.add_multicast_group("flagged", "239.0.0.1");
+            set_autosubscribe(&fixture, flagged_pk, AUTOSUBSCRIBE_SUBSCRIBER);
+            fixture.accesspass.lock().unwrap().mgroup_sub_allowlist = vec![flagged_pk];
+
+            let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
+            let (device2_pk, _) = fixture.add_device(DeviceType::Hybrid, 110, true);
+            let mcast_user = fixture.create_user(UserType::Multicast, device2_pk, "1.2.3.4");
+            fixture.add_user(&mcast_user);
+            let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
+            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+
+            let (result, output) = run(&fixture, ibrl_connect()).await;
+            assert!(result.is_ok(), "{:?}", result.err());
+            let mut expected = ibrl_on_device1_lines();
+            expected.push("✅  User Provisioned".to_string());
+            assert_connect_output(&output, &expected);
+        });
+    }
+
+    /// A multicast failure after IBRL is up is a warning: IBRL stays and the command succeeds.
+    /// With one device, IBRL takes the only endpoint and the multicast user finds none.
+    #[test]
+    fn test_connect_ibrl_autosubscribe_failure_keeps_ibrl() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (flagged_pk, _) = fixture.add_multicast_group("flagged", "239.0.0.1");
+            set_autosubscribe(&fixture, flagged_pk, AUTOSUBSCRIBE_SUBSCRIBER);
+            fixture.accesspass.lock().unwrap().mgroup_sub_allowlist = vec![flagged_pk];
+
+            let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
+            let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
+            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+
+            let (result, output) = run(&fixture, ibrl_connect()).await;
+            assert!(result.is_ok(), "{:?}", result.err());
+            let mut expected = ibrl_on_device1_lines();
+            expected.extend([
+                "    Subscribing to (autosubscribe): flagged".to_string(),
+                "⚠️  IBRL is up, but the multicast autosubscribe failed: no tunnel endpoint is \
+                 free: every endpoint on the eligible device(s) is already carrying a tunnel \
+                 from this machine. Run 'doublezero connect multicast' to join the groups of \
+                 the AccessPass."
+                    .to_string(),
+                "✅  User Provisioned".to_string(),
+            ]);
+            assert_connect_output(&output, &expected);
+        });
+    }
+
     #[test]
     fn test_connect_bare_provisions_ibrl_and_multicast() {
         block_on(async {
@@ -8310,6 +8887,7 @@ mod tests {
             dz_mode: Some(DzMode::IBRL {
                 tenant: None,
                 allocate_addr: false,
+                no_multicast: false,
             }),
             tenant: Some("my-tenant".to_string()),
             ..Default::default()
@@ -8670,6 +9248,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: None,
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -8715,6 +9294,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: None,
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 ..Default::default()
             };
@@ -8776,6 +9356,7 @@ mod tests {
                 dz_mode: Some(DzMode::IBRL {
                     tenant: None,
                     allocate_addr: false,
+                    no_multicast: false,
                 }),
                 client_ip: Some(PINNED),
                 ..Default::default()

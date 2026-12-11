@@ -145,6 +145,32 @@ pub fn group_metas(groups: &[Pubkey]) -> Vec<AccountMeta> {
         .collect()
 }
 
+/// The Index account of the name the feed at `feed` holds now, for `DeleteFeed`.
+#[allow(dead_code)]
+pub async fn current_feed_name_meta(
+    banks_client: &mut BanksClient,
+    program_id: Pubkey,
+    feed: Pubkey,
+) -> AccountMeta {
+    let name = get_account_data(banks_client, feed)
+        .await
+        .expect("Unable to get Feed")
+        .get_feed()
+        .unwrap()
+        .name;
+    feed_name_meta(&program_id, &name)
+}
+
+/// The writable Index account that claims the feed name `name`. `CreateFeed`, `DeleteFeed` and a
+/// renaming `UpdateFeed` take it after the groups. The program finds it by address.
+#[allow(dead_code)]
+pub fn feed_name_meta(program_id: &Pubkey, name: &str) -> AccountMeta {
+    AccountMeta::new(
+        doublezero_serviceability::pda::get_feed_name_index_pda(program_id, name).0,
+        false,
+    )
+}
+
 /// Same as `init_test`, but on a caller-chosen `program_id` and with `accounts` already present
 /// and owned by the program. The caller picks the id because seeded accounts are usually PDAs,
 /// which cannot be derived until it is known.
@@ -1238,6 +1264,7 @@ pub fn multicast_group(owner: Pubkey, bond_ref: Pubkey) -> Vec<u8> {
         max_publishers: 0,
         max_subscribers: 0,
         feed_count: 0,
+        autosubscribe: 0,
     })
     .unwrap()
 }

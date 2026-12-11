@@ -3388,6 +3388,7 @@ dependencies = [
  "doublezero_sdk",
  "eyre",
  "futures",
+ "hex",
  "humantime",
  "itertools 0.14.0",
  "libc",

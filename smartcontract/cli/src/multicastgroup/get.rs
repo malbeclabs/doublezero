@@ -1,4 +1,7 @@
-use crate::{doublezerocommand::CliCommand, validators::validate_pubkey_or_code};
+use crate::{
+    doublezerocommand::CliCommand, multicastgroup::autosubscribe_name,
+    validators::validate_pubkey_or_code,
+};
 use clap::Args;
 use doublezero_cli_core::{label_addresses, labeled_table, CliContext};
 use doublezero_program_common::{serializer, types::parse_utils::bandwidth_to_string};
@@ -37,6 +40,7 @@ struct MulticastGroupDisplay {
     pub private: bool,
     pub max_publishers: u32,
     pub max_subscribers: u32,
+    pub autosubscribe: String,
     pub status: String,
     pub owner: String,
 }
@@ -187,6 +191,7 @@ impl GetMulticastGroupCliCommand {
             private: mgroup.private,
             max_publishers: mgroup.max_publishers,
             max_subscribers: mgroup.max_subscribers,
+            autosubscribe: autosubscribe_name(mgroup.autosubscribe),
             status: mgroup.status.to_string(),
             owner: mgroup.owner.to_string(),
         };
@@ -382,6 +387,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
 
         client
@@ -500,6 +506,7 @@ mod tests {
         assert_eq!(json["private"], serde_json::json!(false));
         assert_eq!(json["max_publishers"], serde_json::json!(0));
         assert_eq!(json["max_subscribers"], serde_json::json!(0));
+        assert_eq!(json["autosubscribe"], serde_json::json!("none"));
         assert!(
             json["allowlist"].is_array(),
             "allowlist should be a JSON array"

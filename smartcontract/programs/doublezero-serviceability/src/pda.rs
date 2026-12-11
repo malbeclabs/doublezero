@@ -6,7 +6,7 @@ use crate::{
     seeds::{
         SEED_ACCESS_PASS, SEED_ADMIN_GROUP_BITS, SEED_BOND_MIRROR, SEED_CONFIG, SEED_CONTRIBUTOR,
         SEED_DEVICE, SEED_DEVICE_TUNNEL_BLOCK, SEED_DZ_PREFIX_BLOCK, SEED_EXCHANGE, SEED_FEED,
-        SEED_GLOBALSTATE, SEED_INDEX, SEED_LINK, SEED_LINK_IDS, SEED_LOCATION,
+        SEED_FEED_NAME, SEED_GLOBALSTATE, SEED_INDEX, SEED_LINK, SEED_LINK_IDS, SEED_LOCATION,
         SEED_MULTICASTGROUP_BLOCK, SEED_MULTICAST_GROUP, SEED_MULTICAST_PUBLISHER_BLOCK,
         SEED_PERMISSION, SEED_PREFIX, SEED_PROGRAM_CONFIG, SEED_SEGMENT_ROUTING_IDS, SEED_TENANT,
         SEED_TOPOLOGY, SEED_TUNNEL_IDS, SEED_USER, SEED_USER_TUNNEL_BLOCK, SEED_VRF_IDS,
@@ -111,6 +111,28 @@ pub fn get_feed_pda(program_id: &Pubkey, code: &str, exchange: &Pubkey) -> (Pubk
         &[SEED_PREFIX, SEED_FEED, code.as_bytes(), exchange.as_ref()],
         program_id,
     )
+}
+
+/// The Index account that claims a feed name, so no two feeds share one.
+///
+/// A feed name may hold spaces and up to 64 bytes, and a PDA seed holds at most 32 bytes, so the
+/// seed is the SHA-256 of the name rather than the name. The name is compared without ASCII case,
+/// as the Index of a group code is.
+pub fn get_feed_name_index_pda(program_id: &Pubkey, name: &str) -> (Pubkey, u8) {
+    Pubkey::find_program_address(
+        &[
+            SEED_PREFIX,
+            SEED_INDEX,
+            SEED_FEED_NAME,
+            &feed_name_seed(name),
+        ],
+        program_id,
+    )
+}
+
+/// The seed of a feed name's Index account: the SHA-256 of the name in ASCII lowercase.
+pub fn feed_name_seed(name: &str) -> [u8; 32] {
+    solana_program::hash::hash(name.to_ascii_lowercase().as_bytes()).to_bytes()
 }
 
 /// One bond mirror per bond, seeded by the `builder-bond` account it mirrors.

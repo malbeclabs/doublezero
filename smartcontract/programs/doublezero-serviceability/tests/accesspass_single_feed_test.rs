@@ -107,7 +107,11 @@ impl Setup {
                 AccountMeta::new(self.globalstate, false),
             ],
             &self.payer,
-            &group_metas(&groups),
+            &[
+                group_metas(&groups),
+                vec![feed_name_meta(&self.program_id, code)],
+            ]
+            .concat(),
         )
         .await;
         feed

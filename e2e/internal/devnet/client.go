@@ -13,16 +13,14 @@ import (
 	"strings"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerfilters "github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/pkg/stdcopy"
-	"github.com/docker/go-connections/nat"
 	"github.com/malbeclabs/doublezero/e2e/internal/docker"
 	"github.com/malbeclabs/doublezero/e2e/internal/netutil"
 	"github.com/malbeclabs/doublezero/e2e/internal/poll"
 	"github.com/malbeclabs/doublezero/e2e/internal/solana"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	mobycontainer "github.com/moby/moby/api/types/container"
 	mobynetwork "github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -135,14 +133,14 @@ func (c *Client) dockerContainerName() string {
 
 // Exists checks if the ledger container exists.
 func (c *Client) Exists(ctx context.Context) (bool, error) {
-	containers, err := c.dn.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
+	containers, err := c.dn.dockerClient.ContainerList(ctx, client.ContainerListOptions{
 		All:     true, // Include non-running containers.
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", c.dockerContainerName())),
+		Filters: make(client.Filters).Add("name", c.dockerContainerName()),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list containers: %w", err)
 	}
-	for _, container := range containers {
+	for _, container := range containers.Items {
 		if container.Names[0] == "/"+c.dockerContainerName() {
 			return true, nil
 		}
@@ -157,7 +155,7 @@ func (c *Client) StartIfNotRunning(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("failed to check if client exists: %w", err)
 	}
 	if exists {
-		container, err := c.dn.dockerClient.ContainerInspect(ctx, c.dockerContainerName())
+		container, err := c.dn.inspectContainer(ctx, c.dockerContainerName())
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
@@ -176,7 +174,7 @@ func (c *Client) StartIfNotRunning(ctx context.Context) (bool, error) {
 		}
 
 		// Otherwise, start the container.
-		err = c.dn.dockerClient.ContainerStart(ctx, container.ID, dockercontainer.StartOptions{})
+		_, err = c.dn.dockerClient.ContainerStart(ctx, container.ID, client.ContainerStartOptions{})
 		if err != nil {
 			return false, fmt.Errorf("failed to start client: %w", err)
 		}
@@ -401,11 +399,11 @@ func (c *Client) setState(ctx context.Context, containerID string) error {
 	var loggedWait bool
 	var attempts int
 	timeout := 10 * time.Second
-	var container dockercontainer.InspectResponse
+	var container mobycontainer.InspectResponse
 	err = poll.Until(ctx, func() (bool, error) {
 		attempts++
 		var err error
-		container, err = c.dn.dockerClient.ContainerInspect(ctx, containerID)
+		container, err = c.dn.inspectContainer(ctx, containerID)
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
@@ -426,7 +424,7 @@ func (c *Client) setState(ctx context.Context, containerID string) error {
 	if container.NetworkSettings.Networks[c.dn.CYOANetwork.Name] == nil {
 		return fmt.Errorf("failed to get client CYOA network IP")
 	}
-	c.CYOANetworkIP = container.NetworkSettings.Networks[c.dn.CYOANetwork.Name].IPAddress
+	c.CYOANetworkIP = container.NetworkSettings.Networks[c.dn.CYOANetwork.Name].IPAddress.String()
 
 	// Recover QA agent host port from port bindings if the QA agent is enabled.
 	if c.Spec.EnableQAAgent && c.QAAgentHostPort == 0 {
@@ -434,7 +432,7 @@ func (c *Client) setState(ctx context.Context, containerID string) error {
 		if qaAgentPort == 0 {
 			qaAgentPort = defaultQAAgentPort
 		}
-		portKey := nat.Port(fmt.Sprintf("%d/tcp", qaAgentPort))
+		portKey, _ := mobynetwork.ParsePort(fmt.Sprintf("%d/tcp", qaAgentPort))
 		if bindings, ok := container.NetworkSettings.Ports[portKey]; ok && len(bindings) > 0 {
 			hostPort, err := strconv.Atoi(bindings[0].HostPort)
 			if err != nil {
@@ -671,7 +669,7 @@ func (c *Client) DumpDiagnostics() {
 	}
 
 	// Dump doublezerod container logs (stdout/stderr).
-	logsReader, err := c.dn.dockerClient.ContainerLogs(ctx, c.ContainerID, dockercontainer.LogsOptions{
+	logsReader, err := c.dn.dockerClient.ContainerLogs(ctx, c.ContainerID, client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 		// Debug-level route-liveness logging is chatty enough to bury the interesting

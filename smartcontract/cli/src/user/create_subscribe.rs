@@ -229,6 +229,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
 
         let contributor_pk = Pubkey::from_str_const("HQ3UUt18uJqKaQFJhgV9zaTdQxUZjNrsKFgoEDquBkcx");
@@ -404,6 +405,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
         client
             .expect_get_multicastgroup()
@@ -537,6 +539,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
         client
             .expect_get_multicastgroup()
@@ -709,6 +712,7 @@ mod tests {
             max_publishers: 0,
             max_subscribers: 0,
             feed_count: 0,
+            autosubscribe: 0,
         };
         client
             .expect_get_multicastgroup()

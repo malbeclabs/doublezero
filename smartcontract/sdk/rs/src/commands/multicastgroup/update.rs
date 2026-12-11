@@ -21,6 +21,7 @@ pub struct UpdateMulticastGroupCommand {
     pub max_subscribers: Option<u32>,
     pub feed_count: Option<FeedCountUpdate>,
     pub expected_private_caps_hash: Option<[u8; 32]>,
+    pub autosubscribe: Option<u8>,
 }
 
 impl UpdateMulticastGroupCommand {
@@ -51,6 +52,7 @@ impl UpdateMulticastGroupCommand {
                 max_subscribers: self.max_subscribers,
                 feed_count: self.feed_count,
                 expected_private_caps_hash: self.expected_private_caps_hash,
+                autosubscribe: self.autosubscribe,
             },
         ))
     }
@@ -94,6 +96,7 @@ mod tests {
                 max_subscribers: None,
                 feed_count: None,
                 expected_private_caps_hash: None,
+                autosubscribe: None,
             },
         );
         client
@@ -114,6 +117,7 @@ mod tests {
             max_subscribers: None,
             feed_count: None,
             expected_private_caps_hash: None,
+            autosubscribe: None,
         };
 
         let update_invalid_command = UpdateMulticastGroupCommand {
@@ -153,6 +157,7 @@ mod tests {
                 max_subscribers: None,
                 feed_count: None,
                 expected_private_caps_hash: None,
+                autosubscribe: None,
             },
         );
         client
@@ -173,6 +178,7 @@ mod tests {
             max_subscribers: None,
             feed_count: None,
             expected_private_caps_hash: None,
+            autosubscribe: None,
         }
         .execute(&client);
         assert!(res.is_ok());

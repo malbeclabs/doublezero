@@ -9,12 +9,11 @@ import (
 	"path/filepath"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerfilters "github.com/docker/docker/api/types/filters"
 	"github.com/gagliardetto/solana-go"
 	"github.com/malbeclabs/doublezero/e2e/internal/logging"
 	"github.com/malbeclabs/doublezero/e2e/internal/prometheus"
 	mobycontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -64,14 +63,14 @@ type Funder struct {
 
 // Exists checks if the funder container exists.
 func (c *Funder) Exists(ctx context.Context) (bool, error) {
-	containers, err := c.dn.dockerClient.ContainerList(ctx, dockercontainer.ListOptions{
+	containers, err := c.dn.dockerClient.ContainerList(ctx, client.ContainerListOptions{
 		All:     true, // Include non-running containers.
-		Filters: dockerfilters.NewArgs(dockerfilters.Arg("name", c.dockerContainerName())),
+		Filters: make(client.Filters).Add("name", c.dockerContainerName()),
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to list containers: %w", err)
 	}
-	for _, container := range containers {
+	for _, container := range containers.Items {
 		if container.Names[0] == "/"+c.dockerContainerName() {
 			return true, nil
 		}
@@ -86,7 +85,7 @@ func (c *Funder) StartIfNotRunning(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("failed to check if funder exists: %w", err)
 	}
 	if exists {
-		container, err := c.dn.dockerClient.ContainerInspect(ctx, c.dockerContainerName())
+		container, err := c.dn.inspectContainer(ctx, c.dockerContainerName())
 		if err != nil {
 			return false, fmt.Errorf("failed to inspect container: %w", err)
 		}
@@ -105,7 +104,7 @@ func (c *Funder) StartIfNotRunning(ctx context.Context) (bool, error) {
 		}
 
 		// Otherwise, start the container.
-		err = c.dn.dockerClient.ContainerStart(ctx, container.ID, dockercontainer.StartOptions{})
+		_, err = c.dn.dockerClient.ContainerStart(ctx, container.ID, client.ContainerStartOptions{})
 		if err != nil {
 			return false, fmt.Errorf("failed to start funder: %w", err)
 		}

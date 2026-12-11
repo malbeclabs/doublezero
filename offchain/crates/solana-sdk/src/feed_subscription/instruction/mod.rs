@@ -29,6 +29,10 @@ pub enum FeedSubscriptionInstructionData {
         rewards_token_owner_key: Pubkey,
         /// `None` when the validator identity signs the transaction.
         offchain_authorization: Option<ValidatorOffchainAuthorization>,
+        /// The program's `terms_sha256`, all zero while it has none. The program records it as
+        /// accepted. All zero sends no hash at all, the data from before the terms hash, which the
+        /// program reads as no terms.
+        terms_sha256: [u8; 32],
     },
 }
 
@@ -58,39 +62,68 @@ impl BorshSerialize for FeedSubscriptionInstructionData {
             Self::ConfigureFeedPublisherRewards {
                 rewards_token_owner_key,
                 offchain_authorization,
+                terms_sha256,
             } => {
                 Self::CONFIGURE_FEED_PUBLISHER_REWARDS.serialize(writer)?;
                 rewards_token_owner_key.serialize(writer)?;
-                offchain_authorization.serialize(writer)
+                offchain_authorization.serialize(writer)?;
+                if terms_sha256 == &[0; 32] {
+                    return Ok(());
+                }
+                terms_sha256.serialize(writer)
             }
         }
     }
 }
 
-impl BorshDeserialize for FeedSubscriptionInstructionData {
-    fn deserialize_reader<R: io::Read>(reader: &mut R) -> io::Result<Self> {
-        match Discriminator::deserialize_reader(reader)? {
+impl FeedSubscriptionInstructionData {
+    /// Decodes a whole instruction's data, as the program does. Not a `BorshDeserialize`, because
+    /// `ConfigureFeedPublisherRewards` ends in a terms hash of 0 or 32 bytes that only the length
+    /// of the whole data tells apart.
+    pub fn try_from_instruction_data(data: &[u8]) -> io::Result<Self> {
+        let mut data = data;
+        let instruction = match Discriminator::deserialize(&mut data)? {
             Self::CONFIGURE_VALIDATOR_CLIENT_REWARDS_PROPORTION => {
-                let proportion_bps = u16::deserialize_reader(reader)?;
-                Ok(Self::ConfigureValidatorClientRewardsProportion(
-                    proportion_bps,
-                ))
+                Self::ConfigureValidatorClientRewardsProportion(u16::deserialize(&mut data)?)
             }
-            Self::CLAIM_FEED_VALIDATOR_CLIENT_REWARDS => Ok(Self::ClaimFeedValidatorClientRewards),
+            Self::CLAIM_FEED_VALIDATOR_CLIENT_REWARDS => Self::ClaimFeedValidatorClientRewards,
             Self::CONFIGURE_FEED_PUBLISHER_REWARDS => {
-                let rewards_token_owner_key = Pubkey::deserialize_reader(reader)?;
+                let rewards_token_owner_key = Pubkey::deserialize(&mut data)?;
                 let offchain_authorization =
-                    Option::<ValidatorOffchainAuthorization>::deserialize_reader(reader)?;
-                Ok(Self::ConfigureFeedPublisherRewards {
+                    Option::<ValidatorOffchainAuthorization>::deserialize(&mut data)?;
+                // Data that ends before the hash names no terms.
+                let terms_sha256 = match std::mem::take(&mut data) {
+                    [] => [0; 32],
+                    terms_bytes => terms_bytes.try_into().map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!(
+                                "the terms hash must be 0 or 32 bytes, got {}",
+                                terms_bytes.len()
+                            ),
+                        )
+                    })?,
+                };
+                Self::ConfigureFeedPublisherRewards {
                     rewards_token_owner_key,
                     offchain_authorization,
-                })
+                    terms_sha256,
+                }
             }
-            _ => Err(io::Error::new(
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Invalid discriminator",
+                ));
+            }
+        };
+        if !data.is_empty() {
+            return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "Invalid discriminator",
-            )),
+                format!("{} bytes follow the instruction data", data.len()),
+            ));
         }
+        Ok(instruction)
     }
 }
 
@@ -106,7 +139,7 @@ mod tests {
         // The discriminator is the one in the onchain IDL, then the share as a little-endian u16.
         assert_eq!(bytes, vec![230, 201, 59, 64, 173, 186, 113, 43, 0xAC, 0x0D]);
         assert_eq!(
-            FeedSubscriptionInstructionData::try_from_slice(&bytes).unwrap(),
+            FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap(),
             ix
         );
     }
@@ -119,7 +152,7 @@ mod tests {
         // The discriminator in the onchain IDL, and no arguments.
         assert_eq!(bytes, vec![149, 214, 202, 33, 104, 18, 90, 151]);
         assert_eq!(
-            FeedSubscriptionInstructionData::try_from_slice(&bytes).unwrap(),
+            FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap(),
             ix
         );
     }
@@ -136,34 +169,76 @@ mod tests {
         offchain_bytes.push(1);
         offchain_bytes.extend_from_slice(&[0xEF, 0xBE, 0xAD, 0xDE, 0, 0, 0, 0]);
         offchain_bytes.extend_from_slice(&[7; 64]);
+        // Without terms, the bytes stop here, as they did before the terms hash existed.
+        let mut direct_terms_bytes = direct_bytes.clone();
+        let mut offchain_terms_bytes = offchain_bytes.clone();
+        // With terms, the hash comes last on both paths.
+        direct_terms_bytes.extend_from_slice(&[9; 32]);
+        offchain_terms_bytes.extend_from_slice(&[9; 32]);
 
-        // The program serializes these two instructions to the same bytes.
-        for (offchain_authorization, expected_bytes) in [
-            (None, direct_bytes),
-            (
-                Some(ValidatorOffchainAuthorization {
-                    deadline_slot: 0xdead_beef,
-                    signature: [7; 64],
-                }),
-                offchain_bytes,
-            ),
+        let offchain_authorization = Some(ValidatorOffchainAuthorization {
+            deadline_slot: 0xdead_beef,
+            signature: [7; 64],
+        });
+        // The program serializes these instructions to the same bytes.
+        for (offchain_authorization, terms_sha256, expected_bytes) in [
+            (None, [0; 32], direct_bytes),
+            (offchain_authorization.clone(), [0; 32], offchain_bytes),
+            (None, [9; 32], direct_terms_bytes),
+            (offchain_authorization, [9; 32], offchain_terms_bytes),
         ] {
             let ix = FeedSubscriptionInstructionData::ConfigureFeedPublisherRewards {
                 rewards_token_owner_key: Pubkey::new_from_array([3; 32]),
                 offchain_authorization,
+                terms_sha256,
             };
             let bytes = borsh::to_vec(&ix).unwrap();
             assert_eq!(bytes, expected_bytes);
             assert_eq!(
-                FeedSubscriptionInstructionData::try_from_slice(&bytes).unwrap(),
+                FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap(),
                 ix
             );
         }
     }
 
+    // The program reads the data of a client from before the terms hash as no terms, and refuses
+    // a hash cut short.
+    #[test]
+    fn test_configure_feed_publisher_rewards_without_terms_hash_reads_no_terms() {
+        let mut bytes = vec![79, 127, 26, 89, 7, 225, 23, 101];
+        bytes.extend_from_slice(&[3; 32]);
+        bytes.push(0);
+        assert_eq!(
+            FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap(),
+            FeedSubscriptionInstructionData::ConfigureFeedPublisherRewards {
+                rewards_token_owner_key: Pubkey::new_from_array([3; 32]),
+                offchain_authorization: None,
+                terms_sha256: [0; 32],
+            }
+        );
+
+        bytes.extend_from_slice(&[9; 31]);
+        let error = FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            error.to_string(),
+            "the terms hash must be 0 or 32 bytes, got 31"
+        );
+    }
+
+    #[test]
+    fn test_trailing_bytes_are_refused() {
+        // The share, then a byte no field reads.
+        let bytes = [230, 201, 59, 64, 173, 186, 113, 43, 0xAC, 0x0D, 0];
+        let error = FeedSubscriptionInstructionData::try_from_instruction_data(&bytes).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "1 bytes follow the instruction data");
+    }
+
     #[test]
     fn test_unknown_discriminator_is_refused() {
-        let error = FeedSubscriptionInstructionData::try_from_slice(&[0; 10]).unwrap_err();
+        let error =
+            FeedSubscriptionInstructionData::try_from_instruction_data(&[0; 10]).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 }

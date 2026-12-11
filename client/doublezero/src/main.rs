@@ -861,7 +861,8 @@ mod tests {
             c.dz_mode,
             Some(DzMode::IBRL {
                 tenant: Some(ref t),
-                allocate_addr: true
+                allocate_addr: true,
+                no_multicast: false,
             }) if t == "foo"
         ));
         assert!(c.tenant.is_none());

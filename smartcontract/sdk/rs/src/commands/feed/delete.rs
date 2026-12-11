@@ -17,6 +17,7 @@ impl DeleteFeedCommand {
             &client.get_program_id(),
             &client.get_payer(),
             &self.pubkey,
+            &feed.name,
             &feed.groups,
             FeedDeleteArgs {},
         );
@@ -55,6 +56,7 @@ mod tests {
             .returning(move |_| {
                 Ok(AccountData::Feed(Feed {
                     account_type: AccountType::Feed,
+                    name: "Test Feed".to_string(),
                     groups: vec![group],
                     ..Default::default()
                 }))
@@ -64,6 +66,7 @@ mod tests {
             &program_id,
             &payer,
             &pda_pubkey,
+            "Test Feed",
             &[group],
             FeedDeleteArgs {},
         );

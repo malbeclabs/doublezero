@@ -945,6 +945,8 @@ class MulticastGroup:
     max_publishers: int = 0
     max_subscribers: int = 0
     feed_count: int = 0
+    # The roles that `doublezero connect ibrl` joins automatically, as MULTICAST_GROUP_AUTOSUBSCRIBE_* bits.
+    autosubscribe: int = 0
 
     @classmethod
     def from_bytes(cls, data: bytes) -> MulticastGroup:
@@ -970,7 +972,14 @@ class MulticastGroup:
             mg.max_subscribers = r.read_u32()
         if r.remaining >= 4:
             mg.feed_count = r.read_u32()
+        if r.remaining >= 1:
+            mg.autosubscribe = r.read_u8()
         return mg
+
+
+# MulticastGroup.autosubscribe bits.
+MULTICAST_GROUP_AUTOSUBSCRIBE_SUBSCRIBER = 0x01
+MULTICAST_GROUP_AUTOSUBSCRIBE_PUBLISHER = 0x02
 
 
 @dataclass

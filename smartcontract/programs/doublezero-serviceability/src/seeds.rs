@@ -25,4 +25,6 @@ pub const SEED_ADMIN_GROUP_BITS: &[u8] = b"admingroupbits";
 pub const SEED_INDEX: &[u8] = b"index";
 pub const SEED_TOPOLOGY: &[u8] = b"topology";
 pub const SEED_FEED: &[u8] = b"feed";
+/// The entity seed of the Index account that claims a feed name.
+pub const SEED_FEED_NAME: &[u8] = b"feedname";
 pub const SEED_BOND_MIRROR: &[u8] = b"bondmirror";

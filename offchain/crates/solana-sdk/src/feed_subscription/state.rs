@@ -168,17 +168,25 @@ impl PrecomputedDiscriminator for FeedDistributionJournal {
 }
 
 // ---------------------------------------------------------------------------
-// FeedPublisherRewards: where one Solana publisher is paid. Only the node ID, owner and mint are
-// mirrored, which is all the CLI reads.
+// FeedPublisherRewards: where one Solana publisher is paid. Only the fields through the last
+// accepted deadline slot are mirrored, which is all the CLI reads.
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
-#[repr(C)]
+#[repr(C, align(8))]
 pub struct FeedPublisherRewards {
     pub node_id: Pubkey,
     pub rewards_token_owner_key: Pubkey,
     pub rewards_token_mint_key: Pubkey,
+    _bump_seed: u8,
+    _padding_0: [u8; 7],
+    _flags: u64,
+    pub last_accepted_deadline_slot: u64,
 }
+
+// Mirrors the onchain `assert!(offset_of!(FeedPublisherRewards, last_accepted_deadline_slot) == 112)`.
+const _: () =
+    assert!(std::mem::offset_of!(FeedPublisherRewards, last_accepted_deadline_slot) == 112);
 
 impl PrecomputedDiscriminator for FeedPublisherRewards {
     const DISCRIMINATOR: Discriminator<8> =

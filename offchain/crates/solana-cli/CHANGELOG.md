@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `feeds publisher-rewards prepare-offchain-message`: refuse a deadline that is not above the deadline of the signature the feed program accepted last for the validator. The program refuses such a signature as superseded, so the validator no longer signs a message on the validator host that `configure` then fails to submit
 - `feeds publisher-rewards prepare-offchain-message`: put the genesis hash of the cluster in the message, so the program on mainnet-beta refuses a signature made for devnet. The command prints the cluster name and its genesis hash (malbeclabs/infra#4119)
 - `shreds`: remove the command group. The shred-subscription program it called is closed on Solana mainnet-beta and devnet, so every `shreds` command failed. The `feeds` commands serve the feed subscription program that replaced it.
 - `feeds validator-client-rewards claim`: create the manager's own 2Z token account when it is missing, in every claim transaction, so a new team manager no longer runs `spl-token create-account` first. The Squads path already did this. A missing `--destination-token-account` that is not the manager's own 2Z token account still fails (malbeclabs/infra#3263)

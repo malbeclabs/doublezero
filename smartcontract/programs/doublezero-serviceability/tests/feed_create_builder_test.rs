@@ -140,6 +140,62 @@ async fn test_a_bonded_feed_that_passes_the_exchange_twice_fails() {
     assert_eq!(setup.run(ix).await, Some(INVALID_ARGUMENT));
 }
 
+/// An admin's bonded create takes the catalog path, and the exchange check holds there too. The
+/// foundation key signs for the builder: a made-up exchange and a suspended one both fail, and a
+/// real activated one then works, so the check and not the admin path refused the first two.
+#[tokio::test]
+async fn test_an_admin_bonded_create_checks_the_exchange() {
+    let mut setup = Setup::new(&[]).await;
+    let real = setup.exchange;
+    let admin_create = |setup: &Setup, exchange: Pubkey| {
+        let mut args = setup.bonded_args([9u8; 32]);
+        args.exchange = exchange;
+        dzi::feed::create_feed(
+            &setup.program_id,
+            &setup.foundation.pubkey(),
+            &[setup.group],
+            args,
+        )
+    };
+
+    let made_up = admin_create(&setup, Pubkey::new_unique());
+    let err = process_instructions(&mut setup.banks_client, &[made_up], &setup.foundation)
+        .await
+        .expect_err("a made-up exchange should fail");
+    assert_feed_exchange_invalid_at_ix0(&err);
+
+    let suspended =
+        create_exchange(&mut setup.banks_client, setup.program_id, &setup.foundation).await;
+    suspend_exchange(
+        &mut setup.banks_client,
+        setup.program_id,
+        &setup.foundation,
+        suspended,
+    )
+    .await;
+    let on_suspended = admin_create(&setup, suspended);
+    let err = process_instructions(&mut setup.banks_client, &[on_suspended], &setup.foundation)
+        .await
+        .expect_err("a suspended exchange should fail");
+    assert_feed_exchange_invalid_at_ix0(&err);
+
+    let on_real = admin_create(&setup, real);
+    assert_eq!(setup.run_as_foundation(on_real).await, None);
+}
+
+fn assert_feed_exchange_invalid_at_ix0(err: &BanksClientError) {
+    assert!(
+        matches!(
+            err,
+            BanksClientError::TransactionError(TransactionError::InstructionError(
+                0,
+                InstructionError::Custom(FEED_EXCHANGE_INVALID)
+            ))
+        ),
+        "{err:?}"
+    );
+}
+
 /// A caller with no bond and no permission sees `NotAllowed`, not the exchange check.
 #[tokio::test]
 async fn test_a_stranger_sees_not_allowed_before_the_exchange_check() {

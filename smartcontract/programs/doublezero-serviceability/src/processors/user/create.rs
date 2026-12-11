@@ -4,7 +4,11 @@ use crate::{
     ip_proof::split_trailing_instructions_sysvar,
     seeds::{SEED_PREFIX, SEED_USER},
     serializer::{try_acc_create, try_acc_write},
-    state::user::*,
+    state::{
+        feature_flags::{is_feature_enabled, FeatureFlag},
+        globalstate::GlobalState,
+        user::*,
+    },
 };
 use borsh::BorshSerialize;
 use borsh_incremental::BorshDeserializeIncremental;
@@ -24,7 +28,7 @@ use super::{
 };
 
 #[derive(BorshSerialize, BorshDeserializeIncremental, PartialEq, Clone)]
-pub struct UserCreateArgs {
+pub struct UserCreateIbrlArgs {
     pub user_type: UserType,
     pub cyoa_type: UserCYOA,
     #[incremental(default = Ipv4Addr::UNSPECIFIED)]
@@ -43,7 +47,7 @@ pub struct UserCreateArgs {
     pub ip_proof: Option<IpOwnershipProof>,
 }
 
-impl fmt::Debug for UserCreateArgs {
+impl fmt::Debug for UserCreateIbrlArgs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The proof renders as a bool: it is 140 bytes, and msg! formatting is charged per byte.
         write!(
@@ -59,13 +63,13 @@ impl fmt::Debug for UserCreateArgs {
     }
 }
 
-pub fn process_create_user(
+pub fn process_create_ibrl_user(
     program_id: &Pubkey,
     accounts: &[AccountInfo],
-    value: &UserCreateArgs,
+    value: &UserCreateIbrlArgs,
 ) -> ProgramResult {
     if value.dz_prefix_count == 0 {
-        msg!("dz_prefix_count must be > 0; CreateUser requires on-chain allocation");
+        msg!("dz_prefix_count must be > 0; CreateIbrlUser requires on-chain allocation");
         return Err(DoubleZeroError::InvalidArgument.into());
     }
 
@@ -82,6 +86,17 @@ pub fn process_create_user(
     let device_account = next_account_info(accounts_iter)?;
     let accesspass_account = next_account_info(accounts_iter)?;
     let globalstate_account = next_account_info(accounts_iter)?;
+
+    if value.user_type == UserType::Multicast {
+        let globalstate = GlobalState::load(program_id, globalstate_account)?;
+        if is_feature_enabled(
+            globalstate.feature_flags,
+            FeatureFlag::RequireCreateSubscribeUser,
+        ) {
+            msg!("CreateIbrlUser does not create a multicast user");
+            return Err(DoubleZeroError::MulticastUserNeedsCreateSubscribe.into());
+        }
+    }
 
     // Required ResourceExtension accounts for on-chain allocation.
     // Account layout:
@@ -112,7 +127,7 @@ pub fn process_create_user(
     let payer_account = next_account_info(accounts_iter)?;
     let system_program = next_account_info(accounts_iter)?;
 
-    msg!("process_create_user({:?})", value);
+    msg!("process_create_ibrl_user({:?})", value);
 
     let core_accounts = CreateUserCoreAccounts {
         user_account,
@@ -121,7 +136,7 @@ pub fn process_create_user(
         globalstate_account,
         tenant_account,
         payer_account,
-        // CreateUser never overrides the owner, but the device status and seat cap bypasses
+        // CreateIbrlUser never overrides the owner, but the device status and seat cap bypasses
         // read the payer's FOUNDATION and QA grants from this account.
         permission_account,
         instructions_sysvar_account,

@@ -50,7 +50,7 @@ pub struct CreateUserCoreResult {
     pub bump_seed: u8,
 }
 
-/// Shared validation and state setup for CreateUser and CreateSubscribeUser.
+/// Shared validation and state setup for CreateIbrlUser and CreateSubscribeUser.
 ///
 /// Performs all common checks (payer signer, access pass validation, PDA derivation,
 /// device validation, max users checks, epoch check) and sets up the initial User struct.
@@ -225,7 +225,7 @@ pub fn create_user_core(
     // restores it.
     //
     // The seed is what an issuing authority chose, so the PDA is the attestation; the stored
-    // `client_ip` field is not, on its own. Between #1608 and #3859 `create_user` wrote the first
+    // `client_ip` field is not, on its own. Between #1608 and #3859 `create_ibrl_user` wrote the first
     // address a dynamic pass connected from into that field and serialized it back, and #3859
     // removed the lock-in without migrating those accounts. Such a pass still sits at the
     // UNSPECIFIED PDA while its field names an address the *user* picked, which no authority ever

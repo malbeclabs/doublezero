@@ -311,7 +311,7 @@ async fn create_and_activate_user(
         &mut env.banks_client,
         recent_blockhash,
         env.program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -442,7 +442,7 @@ async fn test_delete_user_allow_multiple_ip_resets_client_ip() {
     )
     .await;
 
-    // Dynamic pass is not locked to user_ip during CreateUser; it stays UNSPECIFIED.
+    // Dynamic pass is not locked to user_ip during CreateIbrlUser; it stays UNSPECIFIED.
     let pass = get_account_data(&mut env.banks_client, accesspass_pubkey)
         .await
         .unwrap()
@@ -715,7 +715,7 @@ async fn try_create_user(
         &mut env.banks_client,
         recent_blockhash,
         env.program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type,
             cyoa_type: UserCYOA::GREOverDIA,

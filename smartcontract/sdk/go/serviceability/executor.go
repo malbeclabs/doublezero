@@ -225,11 +225,11 @@ func (e *Executor) SetLinkHealthBatch(ctx context.Context, updates []LinkHealthU
 	return lastSig, ErrAllUpdatesFailed
 }
 
-// UserCreateArgs bundles every input the Go executor needs to submit a CreateUser
+// UserCreateIbrlArgs bundles every input the Go executor needs to submit a CreateIbrlUser
 // instruction (variant 36). The first five fields are borsh-encoded into the
-// instruction payload exactly matching Rust's `UserCreateArgs`; the trailing
+// instruction payload exactly matching Rust's `UserCreateIbrlArgs`; the trailing
 // DevicePubkey/TenantPubkey are only used to derive AccountMeta entries.
-type UserCreateArgs struct {
+type UserCreateIbrlArgs struct {
 	UserType       UserUserType
 	CyoaType       CyoaType
 	ClientIP       [4]byte
@@ -242,10 +242,10 @@ type UserCreateArgs struct {
 	TenantPubkey solana.PublicKey
 }
 
-// CreateUser submits a CreateUser instruction (variant 36) and waits for the user
+// CreateIbrlUser submits a CreateIbrlUser instruction (variant 36) and waits for the user
 // PDA to become visible on-chain. Returns the signature and derived user PDA so the
 // caller can correlate (e.g., record t_activate against this user).
-func (e *Executor) CreateUser(ctx context.Context, args UserCreateArgs) (solana.Signature, solana.PublicKey, error) {
+func (e *Executor) CreateIbrlUser(ctx context.Context, args UserCreateIbrlArgs) (solana.Signature, solana.PublicKey, error) {
 	if e.signer == nil {
 		return solana.Signature{}, solana.PublicKey{}, ErrNoPrivateKey
 	}
@@ -253,15 +253,15 @@ func (e *Executor) CreateUser(ctx context.Context, args UserCreateArgs) (solana.
 		return solana.Signature{}, solana.PublicKey{}, ErrNoProgramID
 	}
 	if args.DzPrefixCount == 0 {
-		return solana.Signature{}, solana.PublicKey{}, errors.New("UserCreateArgs.DzPrefixCount must be > 0")
+		return solana.Signature{}, solana.PublicKey{}, errors.New("UserCreateIbrlArgs.DzPrefixCount must be > 0")
 	}
 	if args.DevicePubkey.IsZero() {
-		return solana.Signature{}, solana.PublicKey{}, errors.New("UserCreateArgs.DevicePubkey is required")
+		return solana.Signature{}, solana.PublicKey{}, errors.New("UserCreateIbrlArgs.DevicePubkey is required")
 	}
 
 	instr, userPDA, err := e.buildCreateUserInstruction(args)
 	if err != nil {
-		return solana.Signature{}, solana.PublicKey{}, fmt.Errorf("build CreateUser instruction: %w", err)
+		return solana.Signature{}, solana.PublicKey{}, fmt.Errorf("build CreateIbrlUser instruction: %w", err)
 	}
 
 	sig, _, err := e.executeTransaction(ctx, []solana.Instruction{instr})
@@ -345,7 +345,7 @@ func (e *Executor) DeleteUser(ctx context.Context, userPubkey solana.PublicKey, 
 //	[user_pda, device, accesspass, globalstate,
 //	 user_tunnel_block, multicast_publisher_block, device_tunnel_ids,
 //	 dz_prefix_block[0..N], optional_tenant, payer, system]
-func (e *Executor) buildCreateUserInstruction(args UserCreateArgs) (solana.Instruction, solana.PublicKey, error) {
+func (e *Executor) buildCreateUserInstruction(args UserCreateIbrlArgs) (solana.Instruction, solana.PublicKey, error) {
 	data := make([]byte, 12)
 	data[0] = instructionCreateUser
 	data[1] = byte(args.UserType)
@@ -403,7 +403,7 @@ func (e *Executor) buildCreateUserInstruction(args UserCreateArgs) (solana.Instr
 		solana.Meta(solana.SystemProgramID),
 	)
 
-	// CreateUser never calls authorize() and detects the optional tenant from
+	// CreateIbrlUser never calls authorize() and detects the optional tenant from
 	// accounts.len(), so it must not carry the Permission PDA.
 	return &genericInstruction{
 		programID: e.programID,
@@ -660,7 +660,7 @@ func (e *Executor) executeTransaction(ctx context.Context, instructions []solana
 }
 
 // waitForAccountVisible polls GetAccountInfo until the given account is observable
-// on-chain, or the deadline expires. Used post-CreateUser to give the caller a
+// on-chain, or the deadline expires. Used post-CreateIbrlUser to give the caller a
 // timestamp anchored to when the user PDA actually appears.
 func (e *Executor) waitForAccountVisible(ctx context.Context, pubkey solana.PublicKey, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)

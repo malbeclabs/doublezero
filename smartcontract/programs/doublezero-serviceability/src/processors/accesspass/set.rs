@@ -425,7 +425,7 @@ pub fn process_set_access_pass(
 
     // Airdrop rent exempt + configured lamports to user_payer account. For passes that allow
     // multiple IPs (e.g. seat keypairs that provision many nodes), scale the target by the sum of
-    // the per-category caps so the keypair holds enough SOL to pay for every create_user it admits.
+    // the per-category caps so the keypair holds enough SOL to pay for every create_ibrl_user it admits.
     // Passes without the flag keep today's fixed (1x) airdrop.
     let multiplier = if value.allow_multiple_ip {
         (value.max_unicast_users as u64)

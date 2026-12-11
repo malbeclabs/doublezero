@@ -37,7 +37,7 @@ use doublezero_serviceability::{
             allowlist::subscriber::add::AddMulticastGroupSubAllowlistArgs,
             create::MulticastGroupCreateArgs,
         },
-        user::{create::UserCreateArgs, create_subscribe::UserCreateSubscribeArgs},
+        user::{create::UserCreateIbrlArgs, create_subscribe::UserCreateSubscribeArgs},
     },
     resource::ResourceType,
     state::{
@@ -124,7 +124,7 @@ impl Fixture {
         sign(&self.verifier, payer, &client_ip, epoch, user_type as u8)
     }
 
-    /// The proof a well-formed `CreateUser` for `CLIENT_IP` carries at epoch 0.
+    /// The proof a well-formed `CreateIbrlUser` for `CLIENT_IP` carries at epoch 0.
     fn valid_proof(&self) -> IpOwnershipProof {
         self.proof(&self.payer.pubkey(), CLIENT_IP, 0, UserType::IBRL)
     }
@@ -160,8 +160,8 @@ impl Fixture {
         &self,
         client_ip: Ipv4Addr,
         proof: Option<IpOwnershipProof>,
-    ) -> UserCreateArgs {
-        UserCreateArgs {
+    ) -> UserCreateIbrlArgs {
+        UserCreateIbrlArgs {
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
             client_ip,
@@ -171,9 +171,9 @@ impl Fixture {
         }
     }
 
-    /// Submits `CreateUser` for `CLIENT_IP` with the given proof, optionally preceded by an
+    /// Submits `CreateIbrlUser` for `CLIENT_IP` with the given proof, optionally preceded by an
     /// Ed25519 instruction, with the Instructions sysvar appended when `with_sysvar`.
-    async fn create_user(
+    async fn create_ibrl_user(
         &mut self,
         proof: Option<IpOwnershipProof>,
         prelude: &[solana_sdk::instruction::Instruction],
@@ -193,7 +193,7 @@ impl Fixture {
         let mut instructions = prelude.to_vec();
         instructions.push(solana_sdk::instruction::Instruction::new_with_bytes(
             self.program_id,
-            &borsh::to_vec(&DoubleZeroInstruction::CreateUser(
+            &borsh::to_vec(&DoubleZeroInstruction::CreateIbrlUser(
                 self.create_user_args(CLIENT_IP, proof),
             ))
             .unwrap(),
@@ -212,7 +212,7 @@ impl Fixture {
             &proof.signature,
             &proof.signed_message(),
         )];
-        self.create_user(Some(proof), &prelude, true).await
+        self.create_ibrl_user(Some(proof), &prelude, true).await
     }
 
     /// Turns `FeatureFlag::RequireIpOwnershipProof` on.
@@ -303,7 +303,7 @@ impl Fixture {
     /// *wildcard* PDA whose stored `client_ip` names a specific address.
     ///
     /// `SetAccessPass` derives the PDA from `value.client_ip`, so the two cannot disagree for a
-    /// pass issued now. They can for one issued between #1608 and #3859, when `create_user` wrote
+    /// pass issued now. They can for one issued between #1608 and #3859, when `create_ibrl_user` wrote
     /// the first address a dynamic pass connected from into the field and serialized it back, and
     /// #3859 removed the lock-in without migrating the accounts. The address in that field is one
     /// the *user* chose, so it attests nothing, and the account is written directly here because
@@ -926,7 +926,7 @@ async fn test_missing_proof_is_rejected() {
     f.allow_multiple_ip().await;
     f.require_proof().await;
 
-    let result = f.create_user(None, &[], false).await;
+    let result = f.create_ibrl_user(None, &[], false).await;
     assert_rejected(result, DoubleZeroError::IpOwnershipProofRequired);
     assert!(!f.user_exists(CLIENT_IP, UserType::IBRL).await);
 }
@@ -941,7 +941,7 @@ async fn test_missing_proof_is_rejected_for_a_legacy_self_bound_wildcard_pass() 
     f.legacy_self_bound_wildcard_accesspass(CLIENT_IP).await;
     f.require_proof().await;
 
-    let result = f.create_user(None, &[], false).await;
+    let result = f.create_ibrl_user(None, &[], false).await;
     assert_rejected(result, DoubleZeroError::IpOwnershipProofRequired);
     assert!(!f.user_exists(CLIENT_IP, UserType::IBRL).await);
 }
@@ -968,7 +968,7 @@ async fn test_missing_proof_is_rejected_for_a_pass_at_the_wildcard_pda() {
     f.use_wildcard_accesspass().await;
     f.require_proof().await;
 
-    let result = f.create_user(None, &[], false).await;
+    let result = f.create_ibrl_user(None, &[], false).await;
     assert_rejected(result, DoubleZeroError::IpOwnershipProofRequired);
     assert!(!f.user_exists(CLIENT_IP, UserType::IBRL).await);
 }
@@ -983,7 +983,7 @@ async fn test_missing_proof_is_accepted_on_an_ip_bound_pass() {
     // The fixture's pass is issued for CLIENT_IP with allow_multiple_ip clear.
     f.require_proof().await;
 
-    f.create_user(None, &[], false)
+    f.create_ibrl_user(None, &[], false)
         .await
         .expect("an IP-bound pass waives the proof requirement");
     assert!(f.user_exists(CLIENT_IP, UserType::IBRL).await);
@@ -1017,7 +1017,7 @@ async fn test_proof_for_a_different_payer_is_rejected() {
         &proof.signed_message(),
     )];
 
-    let result = f.create_user(Some(proof), &prelude, true).await;
+    let result = f.create_ibrl_user(Some(proof), &prelude, true).await;
     assert_rejected(result, DoubleZeroError::IpProofPayerMismatch);
 }
 
@@ -1037,7 +1037,7 @@ async fn test_proof_for_a_different_client_ip_is_rejected() {
         &proof.signed_message(),
     )];
 
-    let result = f.create_user(Some(proof), &prelude, true).await;
+    let result = f.create_ibrl_user(Some(proof), &prelude, true).await;
     assert_rejected(result, DoubleZeroError::IpProofClientIpMismatch);
 }
 
@@ -1058,7 +1058,7 @@ async fn test_proof_for_a_different_user_type_is_rejected() {
         &proof.signed_message(),
     )];
 
-    let result = f.create_user(Some(proof), &prelude, true).await;
+    let result = f.create_ibrl_user(Some(proof), &prelude, true).await;
     assert_rejected(result, DoubleZeroError::IpProofUserTypeMismatch);
 }
 
@@ -1190,7 +1190,7 @@ async fn test_unsupported_proof_version_is_rejected() {
         &proof.signed_message(),
     )];
 
-    let result = f.create_user(Some(proof), &prelude, true).await;
+    let result = f.create_ibrl_user(Some(proof), &prelude, true).await;
     assert_rejected(result, DoubleZeroError::IpProofVersionUnsupported);
 }
 
@@ -1213,7 +1213,7 @@ async fn test_previous_epoch_is_accepted() {
         &proof.signed_message(),
     )];
 
-    f.create_user(Some(proof), &prelude, true)
+    f.create_ibrl_user(Some(proof), &prelude, true)
         .await
         .expect("a proof from the previous epoch must still be accepted");
     assert!(f.user_exists(CLIENT_IP, UserType::IBRL).await);
@@ -1237,7 +1237,7 @@ async fn test_epoch_two_back_is_rejected_after_a_warp() {
         &proof.signed_message(),
     )];
 
-    let result = f.create_user(Some(proof), &prelude, true).await;
+    let result = f.create_ibrl_user(Some(proof), &prelude, true).await;
     assert_rejected(result, DoubleZeroError::IpProofEpochOutOfWindow);
 }
 
@@ -1257,7 +1257,7 @@ async fn test_stale_and_future_epochs_are_rejected() {
             &proof.signature,
             &proof.signed_message(),
         )];
-        let result = f.create_user(Some(proof), &prelude, true).await;
+        let result = f.create_ibrl_user(Some(proof), &prelude, true).await;
         assert_rejected(result, DoubleZeroError::IpProofEpochOutOfWindow);
     }
 
@@ -1284,7 +1284,7 @@ async fn test_signature_over_a_different_message_is_rejected() {
         &proof.signature,
         &decoy,
     )];
-    let result = f.create_user(Some(proof), &prelude, true).await;
+    let result = f.create_ibrl_user(Some(proof), &prelude, true).await;
     assert_rejected(result, DoubleZeroError::IpProofMessageMismatch);
 }
 
@@ -1309,7 +1309,7 @@ async fn test_proof_signed_by_the_wrong_key_is_rejected() {
         &proof.signed_message(),
     )];
 
-    let result = f.create_user(Some(proof), &prelude, true).await;
+    let result = f.create_ibrl_user(Some(proof), &prelude, true).await;
     assert_rejected(result, DoubleZeroError::IpProofVerifierKeyMismatch);
 }
 
@@ -1321,7 +1321,7 @@ async fn test_missing_ed25519_instruction_is_rejected() {
     // The proof is genuine; nothing verified it. Without this check the whole scheme reduces to
     // trusting instruction data.
     let proof = f.valid_proof();
-    let result = f.create_user(Some(proof), &[], true).await;
+    let result = f.create_ibrl_user(Some(proof), &[], true).await;
     assert_rejected(result, DoubleZeroError::IpProofEd25519InstructionMissing);
 }
 
@@ -1337,7 +1337,7 @@ async fn test_missing_instructions_sysvar_account_is_rejected() {
         &proof.signed_message(),
     )];
     // The Ed25519 instruction is present, but without the sysvar the program cannot see it.
-    let result = f.create_user(Some(proof), &prelude, false).await;
+    let result = f.create_ibrl_user(Some(proof), &prelude, false).await;
     assert_rejected(result, DoubleZeroError::IpProofInstructionsSysvarMissing);
 }
 
@@ -1365,7 +1365,7 @@ async fn test_signature_mismatch_between_proof_and_instruction_is_rejected() {
         &proof.signature,
         &proof.signed_message(),
     )];
-    let result = f.create_user(Some(tampered), &prelude, true).await;
+    let result = f.create_ibrl_user(Some(tampered), &prelude, true).await;
     assert_rejected(result, DoubleZeroError::IpProofSignatureMismatch);
 }
 
@@ -1393,7 +1393,7 @@ async fn test_ed25519_instruction_is_found_at_any_index() {
             &proof.signed_message(),
         ));
 
-        f.create_user(Some(proof), &prelude, true)
+        f.create_ibrl_user(Some(proof), &prelude, true)
             .await
             .unwrap_or_else(|e| {
                 panic!(
@@ -1424,7 +1424,7 @@ async fn test_ed25519_instruction_after_the_program_instruction_is_found() {
     let instructions = vec![
         solana_sdk::instruction::Instruction::new_with_bytes(
             f.program_id,
-            &borsh::to_vec(&DoubleZeroInstruction::CreateUser(
+            &borsh::to_vec(&DoubleZeroInstruction::CreateIbrlUser(
                 f.create_user_args(CLIENT_IP, Some(proof)),
             ))
             .unwrap(),
@@ -1482,7 +1482,9 @@ async fn test_offsets_pointing_at_another_instruction_do_not_land() {
     // instruction 0, leaving the bytes themselves intact so only the provenance changes.
     ed25519.data[14..16].copy_from_slice(&0u16.to_le_bytes());
 
-    let result = f.create_user(Some(proof), &[carrier, ed25519], true).await;
+    let result = f
+        .create_ibrl_user(Some(proof), &[carrier, ed25519], true)
+        .await;
     assert_not_a_program_rejection(result);
     assert!(!f.user_exists(CLIENT_IP, UserType::IBRL).await);
 }
@@ -1501,7 +1503,7 @@ async fn test_offsets_pointing_outside_the_instruction_do_not_land() {
     // Push message_data_offset past the end of the data.
     ed25519.data[10..12].copy_from_slice(&u16::MAX.to_le_bytes());
 
-    let result = f.create_user(Some(proof), &[ed25519], true).await;
+    let result = f.create_ibrl_user(Some(proof), &[ed25519], true).await;
     assert_not_a_program_rejection(result);
     assert!(!f.user_exists(CLIENT_IP, UserType::IBRL).await);
 }
@@ -1523,7 +1525,7 @@ async fn test_multi_signature_ed25519_instruction_does_not_land() {
         u16::MAX,
     );
 
-    let result = f.create_user(Some(proof), &[ed25519], true).await;
+    let result = f.create_ibrl_user(Some(proof), &[ed25519], true).await;
     assert_not_a_program_rejection(result);
     assert!(!f.user_exists(CLIENT_IP, UserType::IBRL).await);
 }
@@ -1541,7 +1543,7 @@ async fn test_truncated_ed25519_instruction_does_not_land() {
         data: vec![1, 0, 0],
     };
 
-    let result = f.create_user(Some(proof), &[stub], true).await;
+    let result = f.create_ibrl_user(Some(proof), &[stub], true).await;
     assert_not_a_program_rejection(result);
     assert!(!f.user_exists(CLIENT_IP, UserType::IBRL).await);
 }
@@ -1566,7 +1568,7 @@ async fn test_rerun_without_a_proof_is_rejected() {
     // create_user_core returns early for an existing, matching user. Validating the proof before
     // that return is what stops an account squatted earlier from absorbing every later call
     // without its holder ever demonstrating control of the address.
-    let result = f.create_user(None, &[], false).await;
+    let result = f.create_ibrl_user(None, &[], false).await;
     assert_rejected(result, DoubleZeroError::IpOwnershipProofRequired);
 }
 
@@ -1597,7 +1599,7 @@ async fn test_rerun_with_a_valid_proof_is_still_a_no_op() {
 async fn test_creation_without_a_proof_succeeds_while_the_flag_is_off() {
     let mut f = setup().await;
 
-    f.create_user(None, &[], false)
+    f.create_ibrl_user(None, &[], false)
         .await
         .expect("pre-RFC-27 clients must keep working until the flag is set");
     assert!(f.user_exists(CLIENT_IP, UserType::IBRL).await);
@@ -1626,7 +1628,7 @@ async fn test_invalid_proof_is_rejected_even_while_the_flag_is_off() {
         &proof.signed_message(),
     )];
 
-    let result = f.create_user(Some(proof), &prelude, true).await;
+    let result = f.create_ibrl_user(Some(proof), &prelude, true).await;
     assert_rejected(result, DoubleZeroError::IpProofPayerMismatch);
     assert!(!f.user_exists(CLIENT_IP, UserType::IBRL).await);
 }
@@ -1636,6 +1638,6 @@ async fn test_proof_without_its_ed25519_instruction_is_rejected_while_the_flag_i
     let mut f = setup().await;
 
     let proof = f.valid_proof();
-    let result = f.create_user(Some(proof), &[], true).await;
+    let result = f.create_ibrl_user(Some(proof), &[], true).await;
     assert_rejected(result, DoubleZeroError::IpProofEd25519InstructionMissing);
 }

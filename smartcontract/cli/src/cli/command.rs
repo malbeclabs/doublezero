@@ -296,7 +296,7 @@ impl ServiceabilityCommand {
                 AccessPassCommands::SetCounts(args) => args.execute(ctx, client, out).await,
             },
             Self::User(cmd) => match cmd.command {
-                UserCommands::Create(args) => args.execute(ctx, client, out).await,
+                UserCommands::CreateIbrl(args) => args.execute(ctx, client, out).await,
                 UserCommands::CreateSubscribe(args) => args.execute(ctx, client, out).await,
                 UserCommands::Subscribe(args) => args.execute(ctx, client, out).await,
                 UserCommands::Update(args) => args.execute(ctx, client, out).await,

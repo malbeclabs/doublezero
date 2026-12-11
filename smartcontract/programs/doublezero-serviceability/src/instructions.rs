@@ -87,7 +87,7 @@ use crate::processors::{
         create::TopologyCreateArgs, delete::TopologyDeleteArgs,
     },
     user::{
-        check_access_pass::CheckUserAccessPassArgs, create::UserCreateArgs,
+        check_access_pass::CheckUserAccessPassArgs, create::UserCreateIbrlArgs,
         create_subscribe::UserCreateSubscribeArgs, delete::UserDeleteArgs,
         requestban::UserRequestBanArgs, set_bgp_status::SetUserBGPStatusArgs,
         update::UserUpdateArgs,
@@ -149,15 +149,15 @@ pub enum DoubleZeroInstruction {
     /// Deprecated: handler returns DoubleZeroError::Deprecated. See #3623.
     CloseAccountLink(), // variant 35
 
-    CreateUser(UserCreateArgs), // variant 36
+    CreateIbrlUser(UserCreateIbrlArgs), // variant 36
     /// Deprecated: handler returns DoubleZeroError::Deprecated. Variant kept
     /// so the borsh discriminant for variant 37 stays stable. See #3622.
     ActivateUser(), // variant 37
     /// Deprecated: handler returns DoubleZeroError::Deprecated. See #3622.
     RejectUser(), // variant 38
-    UpdateUser(UserUpdateArgs), // variant 39
-    SuspendUser(),              // variant 40
-    ResumeUser(),               // variant 41
+    UpdateUser(UserUpdateArgs),         // variant 39
+    SuspendUser(),                      // variant 40
+    ResumeUser(),                       // variant 41
     /// Still live, and performs no pass type check. New callers send `Delete<Kind>User`
     /// (variants 130-134) instead; deprecating this one is a follow-up, once the
     /// `doublezero-shreds` oracle has moved. See malbeclabs/infra#2470.
@@ -355,7 +355,7 @@ impl DoubleZeroInstruction {
             34 => Ok(Self::DeleteLink(LinkDeleteArgs::try_from(rest).unwrap())),
             35 => Ok(Self::CloseAccountLink()),
 
-            36 => Ok(Self::CreateUser(UserCreateArgs::try_from(rest).unwrap())),
+            36 => Ok(Self::CreateIbrlUser(UserCreateIbrlArgs::try_from(rest).unwrap())),
             37 => Ok(Self::ActivateUser()),
             38 => Ok(Self::RejectUser()),
             39 => Ok(Self::UpdateUser(UserUpdateArgs::try_from(rest).unwrap())),
@@ -536,13 +536,13 @@ impl DoubleZeroInstruction {
             Self::DeleteLink(_) => "DeleteLink".to_string(), // variant 34
             Self::CloseAccountLink() => "CloseAccountLink".to_string(), // variant 35
 
-            Self::CreateUser(_) => "CreateUser".to_string(), // variant 36
-            Self::ActivateUser() => "ActivateUser".to_string(), // variant 37
-            Self::RejectUser() => "RejectUser".to_string(),  // variant 38
-            Self::UpdateUser(_) => "UpdateUser".to_string(), // variant 39
-            Self::SuspendUser() => "SuspendUser".to_string(), // variant 40
-            Self::ResumeUser() => "ResumeUser".to_string(),  // variant 41
-            Self::DeleteUser(_) => "DeleteUser".to_string(), // variant 42
+            Self::CreateIbrlUser(_) => "CreateIbrlUser".to_string(), // variant 36
+            Self::ActivateUser() => "ActivateUser".to_string(),      // variant 37
+            Self::RejectUser() => "RejectUser".to_string(),          // variant 38
+            Self::UpdateUser(_) => "UpdateUser".to_string(),         // variant 39
+            Self::SuspendUser() => "SuspendUser".to_string(),        // variant 40
+            Self::ResumeUser() => "ResumeUser".to_string(),          // variant 41
+            Self::DeleteUser(_) => "DeleteUser".to_string(),         // variant 42
             Self::CloseAccountUser() => "CloseAccountUser".to_string(), // variant 43
 
             Self::RequestBanUser(_) => "RequestBanUser".to_string(), // variant 44
@@ -708,14 +708,14 @@ impl DoubleZeroInstruction {
             Self::DeleteLink(args) => format!("{args:?}"), // variant 34
             Self::CloseAccountLink() => "".to_string(),    // variant 35
 
-            Self::CreateUser(args) => format!("{args:?}"), // variant 36
-            Self::ActivateUser() => "".to_string(),        // variant 37
-            Self::RejectUser() => "".to_string(),          // variant 38
-            Self::UpdateUser(args) => format!("{args:?}"), // variant 39
-            Self::SuspendUser() => "".to_string(),         // variant 40
-            Self::ResumeUser() => "".to_string(),          // variant 41
-            Self::DeleteUser(args) => format!("{args:?}"), // variant 42
-            Self::CloseAccountUser() => "".to_string(),    // variant 43
+            Self::CreateIbrlUser(args) => format!("{args:?}"), // variant 36
+            Self::ActivateUser() => "".to_string(),            // variant 37
+            Self::RejectUser() => "".to_string(),              // variant 38
+            Self::UpdateUser(args) => format!("{args:?}"),     // variant 39
+            Self::SuspendUser() => "".to_string(),             // variant 40
+            Self::ResumeUser() => "".to_string(),              // variant 41
+            Self::DeleteUser(args) => format!("{args:?}"),     // variant 42
+            Self::CloseAccountUser() => "".to_string(),        // variant 43
 
             Self::RequestBanUser(args) => format!("{args:?}"), // variant 44
             Self::BanUser() => "".to_string(),                 // variant 45
@@ -1032,7 +1032,7 @@ mod tests {
             "DeleteLink",
         );
         test_instruction(
-            DoubleZeroInstruction::CreateUser(UserCreateArgs {
+            DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
                 user_type: UserType::IBRL,
                 cyoa_type: UserCYOA::GREOverDIA,
                 client_ip: [1, 2, 3, 4].into(),
@@ -1040,7 +1040,7 @@ mod tests {
                 dz_prefix_count: 0,
                 ip_proof: None,
             }),
-            "CreateUser",
+            "CreateIbrlUser",
         );
         test_instruction(DoubleZeroInstruction::ActivateUser(), "ActivateUser");
         test_instruction(

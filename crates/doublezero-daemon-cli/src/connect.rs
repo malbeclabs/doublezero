@@ -19,7 +19,7 @@ use doublezero_sdk::{
             subscribe_feed::SubscribeFeedCommand,
             unsubscribe_feed::UnsubscribeFeedCommand,
         },
-        user::{create::CreateUserCommand, create_subscribe::CreateSubscribeUserCommand},
+        user::{create::CreateIbrlUserCommand, create_subscribe::CreateSubscribeUserCommand},
     },
     Device, DeviceStatus, DeviceType, Exchange, Feed, MulticastGroup, MulticastGroupStatus, User,
     UserCYOA, UserStatus, UserType,
@@ -205,7 +205,7 @@ enum FeedJoinUser {
 ///    A pass at the exact PDA flagged `allow_multiple_ip` is refused too, for a weaker reason:
 ///    the PDA it sits at already settles which address it names, but its issuer marked it
 ///    reusable across addresses, and the program declines to read that as an attestation of any
-///    one of them. This is the predicate `create_user` applies
+///    one of them. This is the predicate `create_ibrl_user` applies
 ///    to decide whether an RFC-27 proof is still required (`accesspass_is_ip_bound`); matching
 ///    it here is what turns a late `IpOwnershipProofRequired` into an up-front diagnostic for
 ///    the case the flag exists to serve, a host with no obtainable proof.
@@ -263,15 +263,15 @@ async fn resolve_connect_client_ip_with<D: DaemonClient, L: LedgerClient, W: Wri
             return Err(eyre::eyre!(
                 "--client-ip requires an AccessPass that is not flagged allow_multiple_ip: such \
                  a pass authorizes any address, so it does not attest the one named here, and \
-                 `create_user` would still require an RFC-27 proof. Connect without --client-ip \
+                 `create_ibrl_user` would still require an RFC-27 proof. Connect without --client-ip \
                  to use the address the daemon discovered."
             ));
         }
         Some(_) => {}
     }
 
-    // The gate has to predict what `create_user` will evaluate, and what it evaluates is the
-    // pass the *transaction* attaches — which `CreateUserCommand` resolves with
+    // The gate has to predict what `create_ibrl_user` will evaluate, and what it evaluates is the
+    // pass the *transaction* attaches — which `CreateIbrlUserCommand` resolves with
     // `ResolveAccessPassCommand`, preferring the dynamic (0.0.0.0) PDA whenever one exists. A payer
     // holding both passes would clear the check above on the exact one and then have the dynamic
     // one sent, where `accesspass_is_ip_bound` is false and the proof is required after all:
@@ -479,7 +479,7 @@ fn proof_user_type(mode: &ParsedDzMode) -> UserType {
 /// and an `--unsubscribe-feed`-only invocation creates nothing at all. Neither attaches a proof,
 /// so neither may fail on one: fetching up front would let a verification problem take an
 /// already-working host offline on a run that would never have used the answer. The fetch
-/// therefore happens at the four points that actually call `create_user` /
+/// therefore happens at the four points that actually call `create_ibrl_user` /
 /// `create_subscribe_user`, and nowhere else.
 ///
 /// **Cached on purpose.** The proof binds `user_type`, and the several creation paths a multicast
@@ -2304,7 +2304,7 @@ impl Connect {
                     None => None,
                 };
 
-                let res = ledger.create_user(CreateUserCommand {
+                let res = ledger.create_ibrl_user(CreateIbrlUserCommand {
                     user_type,
                     device_pk,
                     cyoa_type: UserCYOA::GREOverDIA,
@@ -3976,7 +3976,7 @@ mod tests {
             accesspass_pk: Option<Pubkey>,
             ip_proof: Option<IpOwnershipProof>,
         ) {
-            let expected_create_user_command = CreateUserCommand {
+            let expected_create_user_command = CreateIbrlUserCommand {
                 user_type: user.user_type,
                 device_pk: user.device_pk,
                 cyoa_type: UserCYOA::GREOverDIA,
@@ -3991,7 +3991,7 @@ mod tests {
             let provisioned = self.provisioned_services.clone();
             let user = user.clone();
             self.ledger
-                .expect_create_user()
+                .expect_create_ibrl_user()
                 .times(1)
                 .with(predicate::eq(expected_create_user_command))
                 .returning_st(move |_| {
@@ -4676,7 +4676,7 @@ mod tests {
             let (_, tenant) = fixture.add_tenant("proof-tenant");
             fixture.add_device(DeviceType::Hybrid, 100, true);
             fixture.add_device(DeviceType::Hybrid, 110, true);
-            // No create_user expectation: reaching the ledger at all is the failure.
+            // No create_ibrl_user expectation: reaching the ledger at all is the failure.
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -6061,7 +6061,7 @@ mod tests {
             };
 
             let (result, _) = run(&fixture, command).await;
-            // The mock expects create_user to be called with device2_pk (via expect_create_user).
+            // The mock expects create_ibrl_user to be called with device2_pk (via expect_create_user).
             // If device1 is incorrectly selected, the mock predicate mismatch causes Err, caught here.
             assert!(
                 result.is_ok(),
@@ -6668,7 +6668,7 @@ mod tests {
     }
 
     /// On a fresh IP the feeds choose the metro; with no eligible device there, the command fails
-    /// before creating anything (no create_user expectation is set, so a create would panic).
+    /// before creating anything (no create_ibrl_user expectation is set, so a create would panic).
     #[test]
     fn test_connect_command_subscribe_feed_wrong_metro_creates_nothing() {
         block_on(async {
@@ -6838,7 +6838,7 @@ mod tests {
     }
 
     /// Machine C: every purchased feed is full and this machine holds none, so the connect fails
-    /// and creates nothing. No create_user or subscribe_feed expectation is set, so either call
+    /// and creates nothing. No create_ibrl_user or subscribe_feed expectation is set, so either call
     /// would panic the mock.
     #[test]
     fn test_connect_command_bare_fails_when_every_seat_is_full() {
@@ -6860,7 +6860,7 @@ mod tests {
         });
     }
 
-    /// No create_user or subscribe_feed expectation is set, so either call would panic the mock.
+    /// No create_ibrl_user or subscribe_feed expectation is set, so either call would panic the mock.
     #[test]
     fn test_connect_command_bare_refuses_a_full_pass_before_the_create() {
         block_on(async {
@@ -6937,7 +6937,7 @@ mod tests {
         });
     }
 
-    /// No create_user or subscribe_feed expectation is set, so either call would panic the mock.
+    /// No create_ibrl_user or subscribe_feed expectation is set, so either call would panic the mock.
     #[test]
     fn test_connect_command_subscribe_feed_refuses_full_feeds_before_the_create() {
         block_on(async {
@@ -6958,7 +6958,7 @@ mod tests {
         });
     }
 
-    /// No create_user or subscribe_feed expectation is set, so either call would panic the mock.
+    /// No create_ibrl_user or subscribe_feed expectation is set, so either call would panic the mock.
     #[test]
     fn test_connect_command_subscribe_feed_refuses_a_full_pass_before_the_create() {
         block_on(async {
@@ -7170,7 +7170,7 @@ mod tests {
         });
     }
 
-    /// No create_user expectation is set, so a create would panic the mock.
+    /// No create_ibrl_user expectation is set, so a create would panic the mock.
     #[test]
     fn test_connect_command_subscribe_feed_refuses_a_pass_that_create_user_would_refuse() {
         block_on(async {
@@ -8398,7 +8398,7 @@ mod tests {
     }
 
     /// Epoch expiry gates unicast only, so the multicast leg still runs. Any
-    /// `create_user` call would panic the mock.
+    /// `create_ibrl_user` call would panic the mock.
     #[test]
     fn test_connect_bare_expired_accesspass_skips_ibrl_runs_multicast() {
         block_on(async {
@@ -8508,7 +8508,7 @@ mod tests {
                 .expect_resolve_accesspass()
                 .returning_st(move |_, _| Ok(Some(accesspass.lock().unwrap().clone())));
 
-            // No create_user expectation: reaching one would be the bug.
+            // No create_ibrl_user expectation: reaching one would be the bug.
             let command = Connect {
                 client_ip: Some(PINNED),
                 ..Default::default()
@@ -8758,8 +8758,8 @@ mod tests {
 
             fixture
                 .ledger
-                .expect_create_user()
-                .returning(|_| Err(eyre::eyre!("simulated create_user failure")));
+                .expect_create_ibrl_user()
+                .returning(|_| Err(eyre::eyre!("simulated create_ibrl_user failure")));
 
             let mcast_user = fixture.create_user(UserType::Multicast, device1_pk, "1.2.3.4");
             fixture.expect_create_subscribe_user(
@@ -8821,7 +8821,7 @@ mod tests {
     /// UNSPECIFIED fallback. That value is legal onchain and the controller reads it as the
     /// device public IP, so writing it would silently put the multicast tunnel on the same
     /// underlay source address as the IBRL tunnel that took the last endpoint. It must fail
-    /// instead — the mock has no `create_user` expectation, so a create here panics the test.
+    /// instead — the mock has no `create_ibrl_user` expectation, so a create here panics the test.
     #[test]
     fn test_connect_bare_with_device_rejects_a_starved_endpoint_instead_of_writing_unspecified() {
         block_on(async {
@@ -9038,7 +9038,7 @@ mod tests {
         }
 
         /// Holding both passes is the case where the gate's predicate and the transaction's
-        /// disagree: `CreateUserCommand` resolves the account with `ResolveAccessPassCommand`, which
+        /// disagree: `CreateIbrlUserCommand` resolves the account with `ResolveAccessPassCommand`, which
         /// prefers the dynamic PDA, so admitting this would fail onchain with
         /// `IpOwnershipProofRequired` after the user was already created.
         #[tokio::test]
@@ -9061,7 +9061,7 @@ mod tests {
         }
 
         /// A pass stored at the exact PDA but flagged `allow_multiple_ip` is the predicate
-        /// `create_user` uses to decide whether an RFC-27 proof is still required: admitting
+        /// `create_ibrl_user` uses to decide whether an RFC-27 proof is still required: admitting
         /// it here would push the failure to `IpOwnershipProofRequired` after the enable,
         /// instead of naming the problem now.
         ///

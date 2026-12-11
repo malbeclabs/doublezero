@@ -364,7 +364,7 @@ impl AccessPass {
     /// are what an EdgeSeat sells. Does NOT touch `connection_count`, which the user
     /// create/delete processors maintain independently.
     ///
-    /// The multicast count includes every multicast user that `CreateUser` creates, and every
+    /// The multicast count includes every multicast user that `CreateIbrlUser` creates, and every
     /// multicast user that joins a public group or a feed. A user that `CreateSubscribeUser` creates
     /// in only private groups is counted in `connection_count` alone. How many users each purchased
     /// feed admits is capped separately by its [`FeedSeat`] (see [`Self::try_take_feed_seat`]).

@@ -108,7 +108,7 @@ func TestE2E_IPOwnershipProof_Enforced(t *testing.T) {
 	// and a wildcard pass does not rescue it.
 	//
 	// This is the one rejection in this file that is genuinely the program's. The CLI attaches no
-	// proof, so nothing is caught client-side, and `create_user` fails with
+	// proof, so nothing is caught client-side, and `create_ibrl_user` fails with
 	// `DoubleZeroError::IpOwnershipProofRequired` — custom program error 105 (0x69).
 	t.Run("wildcard_pass_without_a_proof", func(t *testing.T) {
 		setWildcardAccessPass(t, dn, unverified)

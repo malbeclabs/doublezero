@@ -323,7 +323,7 @@ async fn test_user() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -945,7 +945,7 @@ async fn test_user_create_tenant_allowlist_validation() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip_1,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1019,7 +1019,7 @@ async fn test_user_create_tenant_allowlist_validation() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip_2,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1272,7 +1272,7 @@ async fn setup_activated_user() -> (BanksClient, Keypair, Pubkey, Pubkey, Pubkey
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1492,7 +1492,7 @@ async fn test_user_check_access_pass_expired_epoch_stays_activated_and_delete() 
     assert_eq!(user, None);
 }
 
-/// Re-running CreateUser with the same arguments is a no-op: it succeeds and changes nothing, so a
+/// Re-running CreateIbrlUser with the same arguments is a no-op: it succeeds and changes nothing, so a
 /// client that missed the first confirmation can retry safely.
 #[tokio::test]
 async fn test_user_create_rerun_is_noop() {
@@ -1523,7 +1523,7 @@ async fn test_user_create_rerun_is_noop() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: [100, 0, 0, 1].into(),
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1646,7 +1646,7 @@ async fn test_user_create_existing_different_device_rejected() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: [100, 0, 0, 1].into(),
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1745,7 +1745,7 @@ async fn test_user_create_existing_different_tenant_rejected() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: [100, 0, 0, 1].into(),
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1850,7 +1850,7 @@ async fn test_user_create_existing_different_owner_rejected() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1905,7 +1905,7 @@ async fn test_user_create_existing_different_owner_rejected() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -2002,7 +2002,7 @@ async fn test_user_create_rerun_succeeds_on_full_device() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: [100, 0, 0, 1].into(),
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -2095,7 +2095,7 @@ async fn test_user_create_rerun_on_banned_user_rejected() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: [100, 0, 0, 1].into(),
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,

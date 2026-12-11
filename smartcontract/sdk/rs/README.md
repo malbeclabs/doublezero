@@ -394,7 +394,7 @@ Suspends a tunnel, disabling its operation without deleting it. Returns the tran
 
 The following commands allow you to manage User entities on the DoubleZero protocol. Each command is represented by a struct with the listed arguments.
 
-### CreateUserCommand
+### CreateIbrlUserCommand
 Creates a new user with the specified parameters. Returns the transaction signature and the user's public key on success.
 - `user_type: UserType` — User type enum
 - `device_pk: Pubkey` — Device public key

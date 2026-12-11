@@ -18,7 +18,7 @@ use borsh::BorshSerialize;
 use doublezero_serviceability::id_allocator::IdAllocator;
 use doublezero_serviceability::ip_allocator::IpAllocator;
 use doublezero_serviceability::processors::user::{
-    create::UserCreateArgs, delete::UserDeleteArgs,
+    create::UserCreateIbrlArgs, delete::UserDeleteArgs,
 };
 use doublezero_serviceability::programversion::ProgramVersion;
 use doublezero_serviceability::state::{
@@ -120,12 +120,12 @@ fn main() {
 all fixtures generated in {}", fixtures_dir.display());
 }
 
-/// Borsh-encoded `UserCreateArgs` (the body of instruction variant 36, without the
+/// Borsh-encoded `UserCreateIbrlArgs` (the body of instruction variant 36, without the
 /// 1-byte discriminant). Field order: user_type, cyoa_type, client_ip, tunnel_endpoint,
 /// dz_prefix_count, ip_proof. Non-default IP octets make endianness mistakes detectable.
 /// The trailing byte is the RFC-27 `Option<IpOwnershipProof>` discriminant, `0` for absent.
 fn generate_user_create_args(dir: &Path) {
-    let val = UserCreateArgs {
+    let val = UserCreateIbrlArgs {
         user_type: UserType::IBRL,
         cyoa_type: UserCYOA::GREOverDIA,
         client_ip: Ipv4Addr::new(10, 11, 12, 13),
@@ -137,7 +137,7 @@ fn generate_user_create_args(dir: &Path) {
     let data = borsh::to_vec(&val).unwrap();
 
     let meta = FixtureMeta {
-        name: "UserCreateArgs".into(),
+        name: "UserCreateIbrlArgs".into(),
         // Not an account; account_type=0 since this is an instruction-args fixture.
         account_type: 0,
         fields: vec![
@@ -324,15 +324,15 @@ fn generate_ix_fixtures(dir: &Path) {
     );
     write_ix_fixture(dir, "create_subscribe_user", &create_subscribe_user);
 
-    // create_user (36): the length-detected family — build (no Permission), tenant appended.
-    let create_user = dzi::user::create_user(
+    // create_ibrl_user (36): the length-detected family — build (no Permission), tenant appended.
+    let create_ibrl_user = dzi::user::create_ibrl_user(
         &program_id,
         &payer,
         &a,
         &b,
         1,
         Some(c),
-        UserCreateArgs {
+        UserCreateIbrlArgs {
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
             client_ip: Ipv4Addr::new(10, 11, 12, 13),
@@ -341,7 +341,7 @@ fn generate_ix_fixtures(dir: &Path) {
         ip_proof: None,
         },
     );
-    write_ix_fixture(dir, "create_user", &create_user);
+    write_ix_fixture(dir, "create_user", &create_ibrl_user);
 
     // clear_topology (109): batched family, single chunk with two links.
     let clear_topology = dzi::topology::clear_topology(

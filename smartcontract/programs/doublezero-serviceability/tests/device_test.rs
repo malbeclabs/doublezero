@@ -6,7 +6,7 @@ use doublezero_serviceability::{
         accesspass::set::SetAccessPassArgs,
         contributor::create::ContributorCreateArgs,
         device::{create::*, delete::*, sethealth::DeviceSetHealthArgs, update::*},
-        user::create::UserCreateArgs,
+        user::create::UserCreateIbrlArgs,
         *,
     },
     resource::ResourceType,
@@ -1250,7 +1250,7 @@ async fn test_delete_device_fails_with_reference_count_not_zero() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1945,7 +1945,7 @@ async fn test_delete_device_atomic_close_fails_with_references() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,

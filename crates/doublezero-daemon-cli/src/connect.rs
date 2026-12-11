@@ -40,7 +40,7 @@ use crate::{
     client::{DaemonClient, LatencyRecord, StatusResponse},
     clientip::{validate_client_ip, ClientIpRejection},
     enable::ensure_reconciler_enabled,
-    helpers::{init_spinner, resolve_client_ip},
+    helpers::{find_user_for_payer, init_spinner, resolve_client_ip},
     ip_proof::{HttpIpProofClient, IpProofClient, IpProofError},
     latency::{best_latency, retrieve_latencies, select_tunnel_endpoint, NoAvailableEndpoint},
     ledger::LedgerClient,
@@ -802,7 +802,7 @@ impl Connect {
         // `user_activated` first: a run where every leg skips must still leave the
         // daemon managing tunnels. Non-fatal, matching `user_activated` — the onchain
         // users are still worth creating if only the local daemon is uncooperative.
-        match ensure_reconciler_enabled(daemon, self.client_ip).await {
+        match ensure_reconciler_enabled(daemon, self.client_ip, Some(ledger.get_payer())).await {
             Ok(true) => {}
             Ok(false) => writeln!(out, "    Reconciler enabled")?,
             // A rejected pin is the exception: the address *is* the connection, and the
@@ -952,7 +952,8 @@ impl Connect {
         // Check user status
         match user.status {
             UserStatus::Activated => {
-                self.user_activated(daemon, user_type, spinner, out).await?;
+                self.user_activated(daemon, user_type, Some(ledger.get_payer()), spinner, out)
+                    .await?;
                 Ok(())
             }
             _ => eyre::bail!("User status not expected"),
@@ -1124,8 +1125,14 @@ impl Connect {
 
         match user.status {
             UserStatus::Activated => {
-                self.user_activated(daemon, UserType::Multicast, spinner, out)
-                    .await?;
+                self.user_activated(
+                    daemon,
+                    UserType::Multicast,
+                    Some(ledger.get_payer()),
+                    spinner,
+                    out,
+                )
+                .await?;
                 Ok(true)
             }
             _ => eyre::bail!("User status not expected"),
@@ -1260,10 +1267,9 @@ impl Connect {
     ) -> eyre::Result<bool> {
         let feeds = ledger.list_feed()?;
         let users = ledger.list_user()?;
-        let mcast_user = users
-            .iter()
-            .find(|(_, u)| u.client_ip == client_ip && u.user_type == UserType::Multicast)
-            .map(|(pk, u)| (*pk, u.clone()));
+        let mcast_user =
+            find_user_for_payer(&users, client_ip, UserType::Multicast, ledger.get_payer())?
+                .map(|(pk, u)| (*pk, u.clone()));
 
         let unsub_pks: Vec<Pubkey> = if unsub_feeds.is_empty() {
             vec![]
@@ -1332,8 +1338,14 @@ impl Connect {
         match (unsub_result, sub_result) {
             (Some(Err(unsub_err)), Some(Ok(()))) => {
                 // The join landed, so still hand the daemon its provisioning work.
-                self.user_activated(daemon, UserType::Multicast, spinner, out)
-                    .await?;
+                self.user_activated(
+                    daemon,
+                    UserType::Multicast,
+                    Some(ledger.get_payer()),
+                    spinner,
+                    out,
+                )
+                .await?;
                 writeln!(out, "❌  --unsubscribe-feed failed: {unsub_err:#}")?;
                 writeln!(
                     out,
@@ -1358,8 +1370,14 @@ impl Connect {
             }
             (Some(Err(err)), None) | (None, Some(Err(err))) => Err(err),
             (_, Some(Ok(()))) => {
-                self.user_activated(daemon, UserType::Multicast, spinner, out)
-                    .await?;
+                self.user_activated(
+                    daemon,
+                    UserType::Multicast,
+                    Some(ledger.get_payer()),
+                    spinner,
+                    out,
+                )
+                .await?;
                 Ok(true)
             }
             // A pure leave changes routes only; the daemon reconciler picks that up on its own.
@@ -1394,10 +1412,9 @@ impl Connect {
         // conventionally leads with the metro, but that is a naming convention, not data, so a
         // failure here must degrade to bare codes, never fail the connect.
         let exchanges = ledger.list_exchange().unwrap_or_default();
-        let mcast_user = users
-            .iter()
-            .find(|(_, u)| u.client_ip == client_ip && u.user_type == UserType::Multicast)
-            .map(|(pk, u)| (*pk, u.clone()));
+        let mcast_user =
+            find_user_for_payer(&users, client_ip, UserType::Multicast, ledger.get_payer())?
+                .map(|(pk, u)| (*pk, u.clone()));
         // A new user records --access-pass, and the join takes the seats from that pass.
         let accesspass = match (&mcast_user, self.access_pass) {
             (None, Some(selected)) => get_selected_accesspass(ledger, client_ip, selected)?,
@@ -1643,8 +1660,14 @@ impl Connect {
             // successful re-run, not a failure. Still activate: a re-run whose reconciler is
             // disabled must not exit 0 while leaving the tunnel unprovisioned.
             if !selection.held.is_empty() {
-                self.user_activated(daemon, UserType::Multicast, spinner, out)
-                    .await?;
+                self.user_activated(
+                    daemon,
+                    UserType::Multicast,
+                    Some(ledger.get_payer()),
+                    spinner,
+                    out,
+                )
+                .await?;
                 return Ok(true);
             }
             if !selection.full.is_empty() {
@@ -1704,8 +1727,14 @@ impl Connect {
             out,
         )?;
         writeln!(out, "    Joined feed(s): {}", codes.join(", "))?;
-        self.user_activated(daemon, UserType::Multicast, spinner, out)
-            .await?;
+        self.user_activated(
+            daemon,
+            UserType::Multicast,
+            Some(ledger.get_payer()),
+            spinner,
+            out,
+        )
+        .await?;
         Ok(true)
     }
 
@@ -2210,10 +2239,9 @@ impl Connect {
             });
         }
 
-        // Find user by both client_ip AND user_type to support multiple tunnel types per IP
-        let matched_user = users
-            .iter()
-            .find(|(_, u)| u.client_ip == *client_ip && u.user_type == user_type);
+        // Find user by client_ip, user_type, and owner so we never adopt a previous tenant's account
+        let payer = ledger.get_payer();
+        let matched_user = find_user_for_payer(&users, *client_ip, user_type, payer)?;
 
         let user_pubkey = match matched_user {
             Some((pubkey, user)) => {
@@ -2364,21 +2392,15 @@ impl Connect {
             });
         }
 
-        // Find all users for this IP - multiple user accounts per IP are allowed (one per UserType)
-        let matched_users: Vec<_> = users
-            .iter()
-            .filter(|(_, u)| u.client_ip == *client_ip)
-            .collect();
+        // Find users for this IP owned by payer; refuse if a foreign Multicast user exists
+        let payer = ledger.get_payer();
+        let ibrl_user = users.iter().find(|(_, u)| {
+            u.client_ip == *client_ip
+                && u.owner == payer
+                && matches!(u.user_type, UserType::IBRL | UserType::IBRLWithAllocatedIP)
+        });
 
-        let ibrl_user = matched_users
-            .iter()
-            .find(|(_, u)| matches!(u.user_type, UserType::IBRL | UserType::IBRLWithAllocatedIP))
-            .copied();
-
-        let mcast_user = matched_users
-            .iter()
-            .find(|(_, u)| u.user_type == UserType::Multicast)
-            .copied();
+        let mcast_user = find_user_for_payer(&users, *client_ip, UserType::Multicast, payer)?;
 
         // Combine all group pks (deduplicated) for user creation (first group goes in create_subscribe_user)
         let mut all_group_pks: Vec<Pubkey> = Vec::new();
@@ -2650,6 +2672,7 @@ impl Connect {
         &self,
         daemon: &D,
         user_type: UserType,
+        owner: Option<Pubkey>,
         spinner: &ProgressBar,
         out: &mut W,
     ) -> eyre::Result<()> {
@@ -2657,7 +2680,7 @@ impl Connect {
 
         // Enable the reconciler, pinning the address when `--client-ip` named one (an
         // unpinned enable is a no-op if the reconciler is already on).
-        if let Err(e) = daemon.enable(self.client_ip).await {
+        if let Err(e) = daemon.enable(self.client_ip, owner).await {
             let status = daemon.v2_status().await.ok();
             match self.client_ip {
                 // A pin cannot be written off as a redundant enable. The daemon refuses an
@@ -3450,6 +3473,7 @@ mod tests {
 
     struct TestFixture {
         pub ledger: MockLedgerClient,
+        pub payer: Pubkey,
         pub daemon: MockDaemonClient,
         pub devices: Arc<Mutex<HashMap<Pubkey, Device>>>,
         pub exchanges: Arc<Mutex<HashMap<Pubkey, Exchange>>>,
@@ -3544,6 +3568,7 @@ mod tests {
 
             let mut fixture = Self {
                 ledger: MockLedgerClient::new(),
+                payer,
                 daemon: MockDaemonClient::new(),
                 devices: Arc::new(Mutex::new(HashMap::new())),
                 exchanges: Arc::new(Mutex::new(HashMap::new())),
@@ -3736,7 +3761,7 @@ mod tests {
         }
 
         pub fn setup_enable<F: Fn() -> eyre::Result<()> + Send + 'static>(&mut self, f: F) {
-            self.daemon.expect_enable().returning(move |_| f());
+            self.daemon.expect_enable().returning(move |_, _| f());
         }
 
         pub fn add_device(
@@ -3895,7 +3920,7 @@ mod tests {
 
             User {
                 account_type: AccountType::User,
-                owner: Pubkey::new_unique(),
+                owner: self.payer,
                 index: 1,
                 bump_seed: 1,
                 user_type,
@@ -9103,7 +9128,7 @@ mod tests {
 
         fn daemon_rejecting_enable(reports: &str) -> MockDaemonClient {
             let mut daemon = MockDaemonClient::new();
-            daemon.expect_enable().returning(|_| {
+            daemon.expect_enable().returning(|_, _| {
                 Err(eyre::eyre!(
                     "client_ip 5.6.7.8 is not assigned to any interface that is up on this host"
                 ))
@@ -9131,7 +9156,13 @@ mod tests {
             };
             let mut out = Vec::new();
             let res = command
-                .user_activated(daemon, UserType::IBRL, &ProgressBar::hidden(), &mut out)
+                .user_activated(
+                    daemon,
+                    UserType::IBRL,
+                    None,
+                    &ProgressBar::hidden(),
+                    &mut out,
+                )
                 .await;
             (res, String::from_utf8(out).unwrap())
         }
@@ -9371,6 +9402,111 @@ mod tests {
             assert!(
                 !output.contains("IP ownership verified"),
                 "expected no proof to be attached: {output}"
+            );
+        });
+    }
+
+    #[test]
+    fn test_connect_ibrl_refuses_foreign_owned_user() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (device_pk, _) = fixture.add_device(DeviceType::Hybrid, 10_000_000, true);
+            let foreign_owner = Pubkey::new_unique();
+            let mut user = fixture.create_user(UserType::IBRL, device_pk, "1.2.3.4");
+            user.owner = foreign_owner;
+            fixture.add_user(&user);
+
+            let command = Connect {
+                dz_mode: Some(DzMode::IBRL {
+                    tenant: None,
+                    allocate_addr: false,
+                    no_multicast: true,
+                }),
+                ..Default::default()
+            };
+
+            let (result, output) = run(&fixture, command).await;
+            let err = result.expect_err("expected foreign-owned IBRL user to be refused");
+            let msg = err.to_string();
+            assert!(msg.contains("1.2.3.4"), "error should name IP: {msg}");
+            assert!(
+                msg.contains(&foreign_owner.to_string()),
+                "error should name owning keypair: {msg}"
+            );
+            assert!(
+                msg.contains("previous tenant"),
+                "error should mention previous tenant: {msg}"
+            );
+            assert!(
+                !output.contains("An account already exists"),
+                "must not adopt foreign account: {output}"
+            );
+        });
+    }
+
+    #[test]
+    fn test_connect_multicast_refuses_foreign_owned_user() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (device_pk, _) = fixture.add_device(DeviceType::Hybrid, 10_000_000, true);
+            let _ = fixture.add_multicast_group("group-1", "239.0.0.1");
+            let foreign_owner = Pubkey::new_unique();
+            let mut user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
+            user.owner = foreign_owner;
+            fixture.add_user(&user);
+
+            let command = Connect {
+                dz_mode: Some(DzMode::Multicast {
+                    mode: None,
+                    multicast_groups: vec![],
+                    pub_groups: vec![],
+                    sub_groups: vec!["group-1".to_string()],
+                    sub_feeds: vec![],
+                    unsub_feeds: vec![],
+                }),
+                ..Default::default()
+            };
+
+            let (result, _) = run(&fixture, command).await;
+            let err = result.expect_err("expected foreign-owned Multicast user to be refused");
+            let msg = err.to_string();
+            assert!(msg.contains("1.2.3.4"), "error should name IP: {msg}");
+            assert!(
+                msg.contains(&foreign_owner.to_string()),
+                "error should name owning keypair: {msg}"
+            );
+        });
+    }
+
+    #[test]
+    fn test_connect_subscribe_feed_refuses_foreign_owned_user() {
+        block_on(async {
+            let mut fixture = TestFixture::new();
+            let (device_pk, _) = fixture.add_device(DeviceType::Hybrid, 10_000_000, true);
+            let foreign_owner = Pubkey::new_unique();
+            let mut user = fixture.create_user(UserType::Multicast, device_pk, "1.2.3.4");
+            user.owner = foreign_owner;
+            fixture.add_user(&user);
+
+            let command = Connect {
+                dz_mode: Some(DzMode::Multicast {
+                    mode: None,
+                    multicast_groups: vec![],
+                    pub_groups: vec![],
+                    sub_groups: vec![],
+                    sub_feeds: vec!["feed-1".to_string()],
+                    unsub_feeds: vec![],
+                }),
+                ..Default::default()
+            };
+
+            let (result, _) = run(&fixture, command).await;
+            let err = result.expect_err("expected foreign-owned feed user to be refused");
+            let msg = err.to_string();
+            assert!(msg.contains("1.2.3.4"), "error should name IP: {msg}");
+            assert!(
+                msg.contains(&foreign_owner.to_string()),
+                "error should name owning keypair: {msg}"
             );
         });
     }

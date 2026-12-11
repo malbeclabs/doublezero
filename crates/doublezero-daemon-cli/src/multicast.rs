@@ -26,7 +26,7 @@ use solana_sdk::pubkey::Pubkey;
 
 use crate::{
     client::DaemonClient,
-    helpers::{init_spinner, resolve_client_ip},
+    helpers::{find_user_for_payer, init_spinner, resolve_client_ip},
     ledger::LedgerClient,
 };
 
@@ -86,9 +86,8 @@ fn load_multicast_user<L: LedgerClient>(
     client_ip: Ipv4Addr,
 ) -> eyre::Result<(Pubkey, User)> {
     let users = ledger.list_user()?;
-    users
-        .into_iter()
-        .find(|(_, u)| u.client_ip == client_ip && u.user_type == UserType::Multicast)
+    find_user_for_payer(&users, client_ip, UserType::Multicast, ledger.get_payer())?
+        .map(|(pk, u)| (*pk, u.clone()))
         .ok_or_else(|| {
             eyre::eyre!(
                 "No active multicast user for {client_ip}. \
@@ -451,7 +450,7 @@ mod tests {
     fn make_user(client_ip: Ipv4Addr, user_type: UserType) -> User {
         User {
             account_type: AccountType::User,
-            owner: Pubkey::new_unique(),
+            owner: Pubkey::default(),
             index: 0,
             bump_seed: 0,
             user_type,
@@ -510,6 +509,7 @@ mod tests {
         groups: HashMap<Pubkey, MulticastGroup>,
     ) -> MockLedgerClient {
         let mut ledger = MockLedgerClient::new();
+        ledger.expect_get_payer().return_const(Pubkey::default());
         ledger
             .expect_list_user()
             .returning(move || Ok(users.clone()));
@@ -559,6 +559,26 @@ mod tests {
         assert_eq!(pk, user_pk);
         assert_eq!(loaded.client_ip, ip);
         assert_eq!(loaded.user_type, UserType::Multicast);
+    }
+
+    #[test]
+    fn load_multicast_user_refuses_foreign_owned_user() {
+        let ip = Ipv4Addr::new(10, 0, 0, 1);
+        let user_pk = Pubkey::new_unique();
+        let foreign_owner = Pubkey::new_unique();
+        let mut user = make_user(ip, UserType::Multicast);
+        user.owner = foreign_owner;
+        let mut users = HashMap::new();
+        users.insert(user_pk, user);
+        let ledger = ledger_with_users_and_groups(users, HashMap::new());
+
+        let err = load_multicast_user(&ledger, ip).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("10.0.0.1"), "unexpected error: {msg}");
+        assert!(
+            msg.contains(&foreign_owner.to_string()),
+            "error should name owning keypair: {msg}"
+        );
     }
 
     #[test]

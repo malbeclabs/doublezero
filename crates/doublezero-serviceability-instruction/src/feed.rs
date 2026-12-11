@@ -12,7 +12,9 @@
 //! and delete come right after the system program, and a bonded feed's bond
 //! mirror follows them. The Index accounts of feed names come after those and
 //! before the Permission PDA. The program finds them by address and treats them
-//! as optional, so a client that does not send them still works.
+//! as optional, so a client that does not send them still works. A bonded
+//! create's Exchange account is the one account after the Permission PDA. See
+//! [`create_feed`].
 
 use crate::common;
 use doublezero_serviceability::{
@@ -31,7 +33,16 @@ use solana_program::{
 };
 
 /// `CreateFeed` (variant 112). Accounts: `[feed, globalstate]`, then each of `groups`, then the
-/// bond mirror of a bonded feed, then the Index account that claims the feed name.
+/// bond mirror of a bonded feed, then the Index account that claims the feed name, then the
+/// Permission account. A bonded create sends the Exchange account last, after the Permission
+/// account.
+///
+/// The program finds the Exchange account by its address and checks that the exchange is
+/// activated. It goes after the Permission account because a program from before that check reads
+/// the first account after the name's Index account as the Permission account, and ignores any
+/// account after it. So upgrade clients before the program: the new program refuses a bonded
+/// create from an old client that does not send the account. A catalog create does not send the
+/// Exchange account.
 ///
 /// The feed PDA is derived from `args.code` and `args.exchange`. The program reads the feed's
 /// groups from their accounts and adds one to the feed count of each, so `args.group_count` is
@@ -47,7 +58,8 @@ pub fn create_feed(
     args.group_count = group_count(groups);
     let bond_mirror_accounts = bond_mirror_accounts(program_id, &args);
     let name_index_account = name_index_account(program_id, &args.name);
-    common::build_with_permission_after_system(
+    let bonded_exchange = (args.builder != Pubkey::default()).then_some(args.exchange);
+    let mut ix = common::build_with_permission_after_system(
         program_id,
         DoubleZeroInstruction::CreateFeed(args),
         vec![
@@ -61,7 +73,11 @@ pub fn create_feed(
         ]
         .concat(),
         payer,
-    )
+    );
+    if let Some(exchange) = bonded_exchange {
+        ix.accounts.push(AccountMeta::new_readonly(exchange, false));
+    }
+    ix
 }
 
 /// `UpdateFeed` (variant 113). Accounts: `[feed, globalstate]`, then each of `added`, then each
@@ -360,7 +376,8 @@ mod tests {
     }
 
     /// The groups come right after the system program, so the bond mirror and the Permission
-    /// account keep their places at the end.
+    /// account keep their places at the end. A bonded create sends its Exchange account after the
+    /// Permission account.
     #[test]
     fn test_create_feed_sends_the_groups_before_the_bond_mirror() {
         let pid = Pubkey::new_unique();
@@ -397,6 +414,7 @@ mod tests {
                 AccountMeta::new(mirror, false),
                 AccountMeta::new(get_feed_name_index_pda(&pid, "Bonded").0, false),
                 common::permission_meta(&pid, &builder),
+                AccountMeta::new_readonly(exchange, false),
             ]
         );
     }
@@ -483,6 +501,7 @@ mod tests {
         );
     }
 
+    /// A catalog create does not send the Exchange account. See `create_feed`.
     #[test]
     fn test_create_feed_derives_pda_from_code_and_exchange() {
         let pid = Pubkey::new_unique();

@@ -1268,3 +1268,67 @@ pub fn multicast_group(owner: Pubkey, bond_ref: Pubkey) -> Vec<u8> {
     })
     .unwrap()
 }
+
+/// Create an exchange with `CreateExchange`, signed by `payer`, and return its address. `payer`
+/// must be a foundation key, and the cluster must have its global config. The exchange starts
+/// activated.
+#[allow(dead_code)]
+pub async fn create_exchange(
+    banks_client: &mut BanksClient,
+    program_id: Pubkey,
+    payer: &Keypair,
+) -> Pubkey {
+    let globalstate = get_globalstate(banks_client, get_globalstate_pda(&program_id).0).await;
+    let index = globalstate.account_index + 1;
+    let ix = doublezero_serviceability_instruction::exchange::create_exchange(
+        &program_id,
+        &payer.pubkey(),
+        index,
+        ExchangeCreateArgs {
+            code: format!("x{index}"),
+            name: format!("Exchange {index}"),
+            lat: 35.68,
+            lng: 139.69,
+            reserved: 0,
+        },
+    );
+    process_instructions(banks_client, &[ix], payer)
+        .await
+        .expect("the exchange should be created");
+    get_exchange_pda(&program_id, index).0
+}
+
+/// [`create_exchange`] `count` times.
+#[allow(dead_code)]
+pub async fn create_exchanges(
+    banks_client: &mut BanksClient,
+    program_id: Pubkey,
+    payer: &Keypair,
+    count: usize,
+) -> Vec<Pubkey> {
+    let mut exchanges = Vec::with_capacity(count);
+    for _ in 0..count {
+        exchanges.push(create_exchange(banks_client, program_id, payer).await);
+    }
+    exchanges
+}
+
+/// Suspend `exchange` with `SuspendExchange`, signed by `payer`, a foundation key.
+#[allow(dead_code)]
+pub async fn suspend_exchange(
+    banks_client: &mut BanksClient,
+    program_id: Pubkey,
+    payer: &Keypair,
+    exchange: Pubkey,
+) {
+    use doublezero_serviceability::processors::exchange::suspend::ExchangeSuspendArgs;
+    let ix = doublezero_serviceability_instruction::exchange::suspend_exchange(
+        &program_id,
+        &payer.pubkey(),
+        &exchange,
+        ExchangeSuspendArgs {},
+    );
+    process_instructions(banks_client, &[ix], payer)
+        .await
+        .expect("the exchange should be suspended");
+}

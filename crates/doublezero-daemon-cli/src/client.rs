@@ -10,6 +10,7 @@ use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use hyperlocal::{UnixConnector, Uri};
 use mockall::automock;
 use serde::{Deserialize, Serialize};
+use solana_sdk::pubkey::Pubkey;
 use std::{fmt, fs::File, net::Ipv4Addr, path::Path, sync::OnceLock};
 use tabled::{derive::display, Tabled};
 
@@ -308,12 +309,14 @@ pub trait DaemonClient: Send + Sync {
     async fn latency(&self) -> eyre::Result<LatencyResponse>;
     async fn status(&self) -> eyre::Result<Vec<StatusResponse>>;
     async fn v2_status(&self) -> eyre::Result<V2StatusResponse>;
-    /// Enable the reconciler, optionally pinning the address it provisions against.
+    /// Enable the reconciler, optionally pinning the address and owner keypair it
+    /// provisions against.
     ///
     /// `Some(ip)` is `connect --client-ip`: the daemon adopts it in place of the address it
     /// discovered. `None` leaves the daemon's current address alone, which is what every
-    /// caller without the flag wants.
-    async fn enable(&self, client_ip: Option<Ipv4Addr>) -> eyre::Result<()>;
+    /// caller without the flag wants. `Some(owner)` pins the keypair that owns onchain user
+    /// accounts for this host.
+    async fn enable(&self, client_ip: Option<Ipv4Addr>, owner: Option<Pubkey>) -> eyre::Result<()>;
     async fn disable(&self) -> eyre::Result<()>;
     async fn routes(&self) -> eyre::Result<Vec<RouteRecord>>;
 }
@@ -446,14 +449,18 @@ impl DaemonClient for DaemonClientImpl {
         parse_daemon_response::<V2StatusResponse>(&data, "/v2/status")
     }
 
-    async fn enable(&self, client_ip: Option<Ipv4Addr>) -> eyre::Result<()> {
+    async fn enable(&self, client_ip: Option<Ipv4Addr>, owner: Option<Pubkey>) -> eyre::Result<()> {
         let client: Client<UnixConnector, Full<Bytes>> =
             Client::builder(TokioExecutor::new()).build(UnixConnector);
-        // An absent pin sends an empty body rather than `{"client_ip":""}`, so a daemon that
-        // predates the field behaves exactly as it does today.
-        let body = match client_ip {
-            Some(ip) => Bytes::from(format!(r#"{{"client_ip":"{ip}"}}"#)),
-            None => Bytes::new(),
+        // An absent pin and owner sends an empty body so a daemon that predates
+        // these fields behaves exactly as it does today.
+        let body = match (client_ip, owner) {
+            (None, None) => Bytes::new(),
+            (Some(ip), None) => Bytes::from(format!(r#"{{"client_ip":"{ip}"}}"#)),
+            (None, Some(owner)) => Bytes::from(format!(r#"{{"owner":"{owner}"}}"#)),
+            (Some(ip), Some(owner)) => {
+                Bytes::from(format!(r#"{{"client_ip":"{ip}","owner":"{owner}"}}"#))
+            }
         };
         let req = Request::builder()
             .method(Method::POST)

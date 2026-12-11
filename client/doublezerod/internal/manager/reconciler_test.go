@@ -2718,3 +2718,98 @@ func TestIsLocallyAssigned(t *testing.T) {
 		t.Fatal("expected 8.8.8.8 not to be reported as locally assigned")
 	}
 }
+
+func TestReconcile_SkipsForeignOwnedUser(t *testing.T) {
+	devicePK := [32]byte{1}
+	clientIP := net.IPv4(1, 2, 3, 4).To4()
+	localOwner := [32]byte{10}
+	foreignOwner := [32]byte{20}
+
+	foreignUnicast := testUser([4]uint8{1, 2, 3, 4}, devicePK, serviceability.UserTypeIBRL, serviceability.UserStatusActivated)
+	foreignUnicast.Owner = foreignOwner
+	foreignMulticast := testUser([4]uint8{1, 2, 3, 4}, devicePK, serviceability.UserTypeMulticast, serviceability.UserStatusActivated)
+	foreignMulticast.Owner = foreignOwner
+
+	fetcher := &mockFetcher{
+		data: &serviceability.ProgramData{
+			GlobalConfig: testGlobalConfig(),
+			Devices:      []serviceability.Device{testDevice(devicePK, [4]uint8{5, 6, 7, 8}, [][5]uint8{{10, 0, 0, 0, 24}})},
+			Users:        []serviceability.User{foreignUnicast, foreignMulticast},
+		},
+	}
+
+	n := newTestNLM(fetcher, WithClientIP(clientIP), WithPinnedOwner(base58.Encode(localOwner[:])), WithPollInterval(time.Second))
+	n.reconcile(context.Background())
+
+	if n.UnicastService != nil {
+		t.Fatal("expected no unicast service for foreign-owned user")
+	}
+	if n.MulticastService != nil {
+		t.Fatal("expected no multicast service for foreign-owned user")
+	}
+}
+
+func TestReconcile_AdoptsMatchingOwnerUser(t *testing.T) {
+	devicePK := [32]byte{1}
+	clientIP := net.IPv4(1, 2, 3, 4).To4()
+	localOwner := [32]byte{10}
+	foreignOwner := [32]byte{20}
+
+	foreignUser := testUser([4]uint8{1, 2, 3, 4}, devicePK, serviceability.UserTypeIBRL, serviceability.UserStatusActivated)
+	foreignUser.Owner = foreignOwner
+	ownUser := testUser([4]uint8{1, 2, 3, 4}, devicePK, serviceability.UserTypeIBRL, serviceability.UserStatusActivated)
+	ownUser.Owner = localOwner
+
+	fetcher := &mockFetcher{
+		data: &serviceability.ProgramData{
+			GlobalConfig: testGlobalConfig(),
+			Devices:      []serviceability.Device{testDevice(devicePK, [4]uint8{5, 6, 7, 8}, [][5]uint8{{10, 0, 0, 0, 24}})},
+			Users:        []serviceability.User{foreignUser, ownUser},
+		},
+	}
+
+	n := newTestNLM(fetcher, WithClientIP(clientIP), WithPinnedOwner(base58.Encode(localOwner[:])), WithPollInterval(time.Second))
+	n.reconcile(context.Background())
+
+	if n.UnicastService == nil {
+		t.Fatal("expected unicast service to be provisioned for matching-owner user")
+	}
+}
+
+func TestServeEnable_PinsAndPersistsOwner(t *testing.T) {
+	dir := t.TempDir()
+	ownerBytes := [32]byte{42}
+	ownerB58 := base58.Encode(ownerBytes[:])
+
+	n := newTestNLMForHTTP(dir)
+
+	// Invalid owner must be rejected with 400.
+	wBad := httptest.NewRecorder()
+	n.ServeEnable(wBad, httptest.NewRequest(http.MethodPost, "/enable", strings.NewReader(`{"owner":"not-valid-base58-0OIl"}`)))
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid owner, got %d: %s", wBad.Code, wBad.Body.String())
+	}
+
+	// Valid owner is pinned and persisted.
+	w := httptest.NewRecorder()
+	n.ServeEnable(w, httptest.NewRequest(http.MethodPost, "/enable", strings.NewReader(fmt.Sprintf(`{"owner":%q}`, ownerB58))))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if got := n.PinnedOwner(); got != ownerB58 {
+		t.Fatalf("expected pinned owner %q, got %q", ownerB58, got)
+	}
+	if st := readState(t, dir); st.Owner != ownerB58 || !st.ReconcilerEnabled {
+		t.Fatalf("unexpected persisted state: %+v", st)
+	}
+
+	// Disable preserves the pinned owner.
+	wDis := httptest.NewRecorder()
+	n.ServeDisable(wDis, httptest.NewRequest(http.MethodPost, "/disable", nil))
+	if wDis.Code != http.StatusOK {
+		t.Fatalf("expected 200 on disable, got %d", wDis.Code)
+	}
+	if st := readState(t, dir); st.Owner != ownerB58 || st.ReconcilerEnabled {
+		t.Fatalf("expected owner preserved across disable, got %+v", st)
+	}
+}

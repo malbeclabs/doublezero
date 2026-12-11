@@ -160,6 +160,8 @@ type EnableRequest struct {
 	// pin in effect alone — both the address in use and the one persisted — which is what a
 	// body-less request (every pre-pin client, and every `connect` without the flag) does.
 	ClientIP string `json:"client_ip,omitempty"`
+	// Owner pins the base58 keypair that owns onchain user accounts for this host.
+	Owner string `json:"owner,omitempty"`
 }
 
 // ServeEnable handles POST /enable requests.
@@ -225,6 +227,17 @@ func (n *NetlinkManager) ServeEnable(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var ownerPK *[32]byte
+	if req.Owner != "" {
+		parsedOwner, err := parseOwnerPubkey(req.Owner)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"status": "error", "description": err.Error()}) //nolint:errcheck
+			return
+		}
+		ownerPK = &parsedOwner
+	}
+
 	// What gets persisted is the pin that will be in effect once this request is served: the
 	// new one, or the existing one when none was supplied. A body-less enable must leave it
 	// alone rather than blank it — this request does not touch the address the daemon is
@@ -234,12 +247,16 @@ func (n *NetlinkManager) ServeEnable(w http.ResponseWriter, r *http.Request) {
 	if clientIP != nil {
 		pinned = clientIP.String()
 	}
-	if err := WriteState(n.stateDir, State{ReconcilerEnabled: true, ClientIP: pinned}); err != nil {
+	pinnedOwner := n.PinnedOwner()
+	if ownerPK != nil {
+		pinnedOwner = req.Owner
+	}
+	if err := WriteState(n.stateDir, State{ReconcilerEnabled: true, ClientIP: pinned, Owner: pinnedOwner}); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"status": "error", "description": err.Error()}) //nolint:errcheck
 		return
 	}
-	n.SetReconcilerState(true, clientIP)
+	n.SetReconcilerConfig(true, clientIP, ownerPK, req.Owner)
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"}) //nolint:errcheck
 }
 
@@ -249,7 +266,7 @@ func (n *NetlinkManager) ServeDisable(w http.ResponseWriter, _ *http.Request) {
 	// DoubleZero rather than anything about one session. Dropping it here would only drop it
 	// from disk — the daemon has no discovered address to fall back to without probing for
 	// one again — and that split is what makes a later restart surprising.
-	if err := WriteState(n.stateDir, State{ClientIP: n.PinnedClientIP()}); err != nil {
+	if err := WriteState(n.stateDir, State{ClientIP: n.PinnedClientIP(), Owner: n.PinnedOwner()}); err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"status": "error", "description": err.Error()}) //nolint:errcheck
@@ -456,8 +473,12 @@ func (n *NetlinkManager) enrichStatuses(statuses []*api.StatusResponse) []V2Serv
 		// whose tunnel endpoint differs from the device public IP).
 		if matchedUser == nil {
 			clientIP4 := n.ClientIP().To4()
+			owner, hasOwner := n.Owner()
 			for i := range users {
 				u := &users[i]
+				if hasOwner && u.Owner != owner {
+					continue
+				}
 				if net.IP(u.ClientIp[:]).Equal(clientIP4) && mapUserType(u.UserType) == svc.UserType {
 					matchedUser = u
 					devPK := [32]byte(u.DevicePubKey)

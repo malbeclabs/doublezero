@@ -68,7 +68,7 @@ async fn test_a_builder_deploys_a_feed_that_sells_seats_at_once() {
     let bond_ref = Pubkey::new_unique();
 
     let (mut banks_client, foundation, recent_blockhash) =
-        init_test_with_accounts(program_id, &metros(1)).await;
+        init_test_with_accounts(program_id, &[]).await;
     init_globalstate_and_config(&mut banks_client, program_id, &foundation, recent_blockhash).await;
     let (globalstate, _) = get_globalstate_pda(&program_id);
 
@@ -164,7 +164,7 @@ async fn test_a_builder_deploys_a_feed_that_sells_seats_at_once() {
     .await;
 
     // ---- Builder: create the feed. No admin grants it anything. ------------------------------
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &foundation).await;
     let (feed, _) = get_feed_pda(&program_id, "tokyo1", &exchange);
     let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
     execute_transaction_with_extra_accounts(
@@ -195,7 +195,7 @@ async fn test_a_builder_deploys_a_feed_that_sells_seats_at_once() {
             AccountMeta::new(group, false),
             AccountMeta::new(mirror, false),
             feed_name_meta(&program_id, "Tokyo top of book"),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;

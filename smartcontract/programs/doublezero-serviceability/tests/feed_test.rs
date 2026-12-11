@@ -816,14 +816,7 @@ async fn init_bonded_with(
                 multicast_group(builder, bond_ref),
                 Pubkey::new_unique(),
             ),
-        ]
-        .into_iter()
-        .chain(
-            metros(MAX_FEEDS_PER_BOND + 1)
-                .into_iter()
-                .map(|(key, data)| (key, data, program_id)),
-        )
-        .collect::<Vec<_>>(),
+        ],
     )
     .await;
 
@@ -881,7 +874,7 @@ async fn test_feed_create_covered_by_bond_tier() {
         init_bonded(BondTier::UpTo5Gbps).await;
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
 
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &payer).await;
     let (feed_pubkey, _) = get_feed_pda(&program_id, "covered", &exchange);
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
 
@@ -903,7 +896,7 @@ async fn test_feed_create_covered_by_bond_tier() {
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
             feed_name_meta(&program_id, &args.name),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;
@@ -933,7 +926,7 @@ async fn test_feed_update_refuses_a_chain_on_a_bonded_feed() {
         init_bonded(BondTier::UpTo5Gbps).await;
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
 
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &payer).await;
     let (feed_pubkey, _) = get_feed_pda(&program_id, "polymarket", &exchange);
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
 
@@ -953,7 +946,7 @@ async fn test_feed_update_refuses_a_chain_on_a_bonded_feed() {
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
             feed_name_meta(&program_id, &args.name),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;
@@ -1068,6 +1061,8 @@ struct OnBond {
     builder: Pubkey,
     bond_ref: Pubkey,
     group: Pubkey,
+    /// Activated exchanges that `CreateExchange` made, one for each metro the test uses.
+    exchanges: Vec<Pubkey>,
 }
 
 impl OnBond {
@@ -1103,7 +1098,7 @@ impl OnBond {
                 AccountMeta::new(self.group, false),
                 AccountMeta::new(self.mirror(), false),
                 name_meta,
-                exchange_meta(exchange),
+                AccountMeta::new_readonly(exchange, false),
             ],
         )
         .await;
@@ -1121,33 +1116,38 @@ impl OnBond {
 
 /// A bond on the catalog path: the foundation payer creates feeds for a builder that holds
 /// nothing.
-async fn admin_on_bond() -> (BanksClient, solana_sdk::signature::Keypair, OnBond) {
+async fn admin_on_bond(metros: usize) -> (BanksClient, solana_sdk::signature::Keypair, OnBond) {
     let (mut banks_client, program_id, payer, globalstate, builder, bond_ref) =
         init_bonded(BondTier::UpTo5Gbps).await;
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
+    let exchanges = create_exchanges(&mut banks_client, program_id, &payer, metros).await;
     let bond = OnBond {
         program_id,
         globalstate,
         builder,
         bond_ref,
         group: groups[0],
+        exchanges,
     };
     (banks_client, payer, bond)
 }
 
 /// A bond on the builder's own path: the builder signs, and lists its own group.
 async fn builder_on_bond_with(
+    metros: usize,
     mirror: impl FnOnce(Pubkey, u8) -> Vec<u8>,
 ) -> (BanksClient, solana_sdk::signature::Keypair, OnBond) {
     let builder = test_payer();
-    let (banks_client, program_id, _foundation, globalstate, bond_ref) =
+    let (mut banks_client, program_id, foundation, globalstate, bond_ref) =
         init_bonded_with(builder.pubkey(), mirror).await;
+    let exchanges = create_exchanges(&mut banks_client, program_id, &foundation, metros).await;
     let bond = OnBond {
         program_id,
         globalstate,
         builder: builder.pubkey(),
         bond_ref,
         group: builder_group(&program_id),
+        exchanges,
     };
     (banks_client, builder, bond)
 }
@@ -1174,14 +1174,14 @@ fn claimed_mirror(
 /// `feed_key` keeps pointing at the first feed.
 #[tokio::test]
 async fn test_a_bond_backs_its_stream_in_a_second_metro() {
-    let (mut banks_client, payer, bond) = admin_on_bond().await;
+    let (mut banks_client, payer, bond) = admin_on_bond(2).await;
 
     let (first, result) = bond
-        .create(&mut banks_client, &payer, "perps", metro(0))
+        .create(&mut banks_client, &payer, "perps", bond.exchanges[0])
         .await;
     result.expect("the first metro should claim the bond");
     let (_, result) = bond
-        .create(&mut banks_client, &payer, "perps", metro(1))
+        .create(&mut banks_client, &payer, "perps", bond.exchanges[1])
         .await;
     result.expect("a second metro on the same stream should share the bond");
 
@@ -1196,18 +1196,18 @@ async fn test_a_bond_backs_its_stream_in_a_second_metro() {
 #[tokio::test]
 async fn test_a_bond_refuses_a_second_stream() {
     let builder = test_payer().pubkey();
-    let (mut banks_client, payer, bond) = builder_on_bond_with(|bond_ref, bump| {
+    let (mut banks_client, payer, bond) = builder_on_bond_with(2, |bond_ref, bump| {
         bond_mirror(bond_ref, builder, BondTier::UpTo5Gbps, bump)
     })
     .await;
-    let exchange = metro(0);
+    let exchange = bond.exchanges[0];
 
     let (_, result) = bond
         .create(&mut banks_client, &payer, "perps", exchange)
         .await;
     result.expect("the first feed should claim the bond");
 
-    for exchange in [exchange, metro(1)] {
+    for exchange in [exchange, bond.exchanges[1]] {
         let (_, result) = bond
             .create(&mut banks_client, &payer, "options", exchange)
             .await;
@@ -1219,11 +1219,16 @@ async fn test_a_bond_refuses_a_second_stream() {
 /// A bond backs at most `MAX_FEEDS_PER_BOND` feeds. The 64th fits, the 65th does not.
 #[tokio::test]
 async fn test_a_bond_refuses_its_sixty_fifth_feed() {
-    let (mut banks_client, payer, bond) = admin_on_bond().await;
+    let (mut banks_client, payer, bond) = admin_on_bond(usize::from(MAX_FEEDS_PER_BOND) + 1).await;
 
     for n in 0..MAX_FEEDS_PER_BOND - 1 {
         let (_, result) = bond
-            .create(&mut banks_client, &payer, "perps", metro(n))
+            .create(
+                &mut banks_client,
+                &payer,
+                "perps",
+                bond.exchanges[usize::from(n)],
+            )
             .await;
         result.expect("a feed below the limit should fit");
     }
@@ -1237,7 +1242,7 @@ async fn test_a_bond_refuses_its_sixty_fifth_feed() {
             &mut banks_client,
             &payer,
             "perps",
-            metro(MAX_FEEDS_PER_BOND - 1),
+            bond.exchanges[usize::from(MAX_FEEDS_PER_BOND) - 1],
         )
         .await;
     result.expect("the 64th feed should fit");
@@ -1251,7 +1256,7 @@ async fn test_a_bond_refuses_its_sixty_fifth_feed() {
             &mut banks_client,
             &payer,
             "perps",
-            metro(MAX_FEEDS_PER_BOND),
+            bond.exchanges[usize::from(MAX_FEEDS_PER_BOND)],
         )
         .await;
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::BondFeedLimitReached));
@@ -1261,8 +1266,8 @@ async fn test_a_bond_refuses_its_sixty_fifth_feed() {
 /// create does not use up one of the bond's feeds.
 #[tokio::test]
 async fn test_a_repeat_metro_fails_without_moving_the_counter() {
-    let (mut banks_client, payer, bond) = admin_on_bond().await;
-    let exchange = metro(0);
+    let (mut banks_client, payer, bond) = admin_on_bond(1).await;
+    let exchange = bond.exchanges[0];
 
     let (_, result) = bond
         .create(&mut banks_client, &payer, "perps", exchange)
@@ -1286,14 +1291,14 @@ async fn test_a_repeat_metro_fails_without_moving_the_counter() {
 /// lets the admin act for the builder. It does not let the bond back a second stream.
 #[tokio::test]
 async fn test_an_admin_bonded_feed_obeys_the_stream() {
-    let (mut banks_client, payer, bond) = admin_on_bond().await;
+    let (mut banks_client, payer, bond) = admin_on_bond(2).await;
 
     let (_, result) = bond
-        .create(&mut banks_client, &payer, "perps", metro(0))
+        .create(&mut banks_client, &payer, "perps", bond.exchanges[0])
         .await;
     result.expect("the first feed should claim the bond");
     let (_, result) = bond
-        .create(&mut banks_client, &payer, "options", metro(1))
+        .create(&mut banks_client, &payer, "options", bond.exchanges[1])
         .await;
 
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::FeedNotOnBondStream));
@@ -1304,7 +1309,7 @@ async fn test_an_admin_bonded_feed_obeys_the_stream() {
 #[tokio::test]
 async fn test_an_old_mirror_takes_the_next_code() {
     let builder = test_payer().pubkey();
-    let (mut banks_client, payer, bond) = builder_on_bond_with(move |bond_ref, bump| {
+    let (mut banks_client, payer, bond) = builder_on_bond_with(1, move |bond_ref, bump| {
         let mut data = claimed_mirror(builder, "unused", 0)(bond_ref, bump);
         // The old layout ends before `feeds_created` and `stream_code_hash`.
         data.truncate(data.len() - 33);
@@ -1313,7 +1318,7 @@ async fn test_an_old_mirror_takes_the_next_code() {
     .await;
 
     let (_, result) = bond
-        .create(&mut banks_client, &payer, "perps", metro(0))
+        .create(&mut banks_client, &payer, "perps", bond.exchanges[0])
         .await;
     result.expect("an old mirror should take the next code");
 
@@ -1332,7 +1337,7 @@ async fn test_bonded_feed_cannot_be_deleted() {
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
 
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &payer).await;
     let (feed_pubkey, _) = get_feed_pda(&program_id, "nodelete", &exchange);
 
     let mut args = bonded_args("nodelete", exchange);
@@ -1351,7 +1356,7 @@ async fn test_bonded_feed_cannot_be_deleted() {
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
             feed_name_meta(&program_id, &args.name),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;
@@ -1431,10 +1436,7 @@ async fn test_builder_grants_its_own_publish_rights() {
         &[(
             mirror_pubkey,
             bond_mirror(bond_ref, builder.pubkey(), BondTier::UpTo1Gbps, bump),
-        )]
-        .into_iter()
-        .chain(metros(1))
-        .collect::<Vec<_>>(),
+        )],
     )
     .await;
 
@@ -1479,7 +1481,7 @@ async fn test_builder_grants_its_own_publish_rights() {
     }
 
     // The admin creates the bonded feed over those groups.
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &admin).await;
     let (feed_pubkey, _) = get_feed_pda(&program_id, "rights", &exchange);
     let mut args = bonded_args("rights", exchange);
     args.builder = builder.pubkey();
@@ -1498,7 +1500,7 @@ async fn test_builder_grants_its_own_publish_rights() {
             group_metas(&groups),
             vec![AccountMeta::new(mirror_pubkey, false)],
             vec![feed_name_meta(&program_id, &args.name)],
-            vec![exchange_meta(exchange)],
+            vec![AccountMeta::new_readonly(exchange, false)],
         ]
         .concat(),
     )
@@ -1565,7 +1567,7 @@ async fn test_a_mirror_update_keeps_the_claiming_feed() {
     let bond_ref = Pubkey::new_unique();
 
     let (mut banks_client, payer, recent_blockhash) =
-        init_test_with_accounts(program_id, &metros(1)).await;
+        init_test_with_accounts(program_id, &[]).await;
     let globalstate_pubkey =
         init_globalstate(&mut banks_client, program_id, &payer, recent_blockhash).await;
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
@@ -1613,7 +1615,7 @@ async fn test_a_mirror_update_keeps_the_claiming_feed() {
     )
     .await;
 
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &payer).await;
     let (feed_pubkey, _) = get_feed_pda(&program_id, "claimed", &exchange);
 
     let mut args = bonded_args("claimed", exchange);
@@ -1631,7 +1633,7 @@ async fn test_a_mirror_update_keeps_the_claiming_feed() {
         &[
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
             feed_name_meta(&program_id, &args.name),
         ],
     )
@@ -1689,7 +1691,7 @@ async fn test_a_mirror_update_keeps_the_stream() {
     let bond_ref = Pubkey::new_unique();
 
     let (mut banks_client, payer, recent_blockhash) =
-        init_test_with_accounts(program_id, &metros(1)).await;
+        init_test_with_accounts(program_id, &[]).await;
     let globalstate_pubkey =
         init_globalstate(&mut banks_client, program_id, &payer, recent_blockhash).await;
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
@@ -1737,7 +1739,7 @@ async fn test_a_mirror_update_keeps_the_stream() {
     )
     .await;
 
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &payer).await;
     let (feed_pubkey, _) = get_feed_pda(&program_id, "perps", &exchange);
 
     let mut args = bonded_args("perps", exchange);
@@ -1755,7 +1757,7 @@ async fn test_a_mirror_update_keeps_the_stream() {
         &[
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror_pubkey, false),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;
@@ -1804,10 +1806,10 @@ async fn test_a_mirror_update_keeps_the_stream() {
 #[tokio::test]
 async fn test_a_builder_with_no_permission_deploys_against_its_own_bond() {
     let builder = test_payer();
-    let (mut banks_client, program_id, _foundation, globalstate_pubkey, bond_ref) =
+    let (mut banks_client, program_id, foundation, globalstate_pubkey, bond_ref) =
         init_bonded_for(builder.pubkey(), BondTier::UpTo5Gbps).await;
 
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &foundation).await;
     let (feed_pubkey, _) = get_feed_pda(&program_id, "ownbond", &exchange);
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
 
@@ -1828,7 +1830,7 @@ async fn test_a_builder_with_no_permission_deploys_against_its_own_bond() {
             AccountMeta::new(builder_group(&program_id), false),
             AccountMeta::new(mirror_pubkey, false),
             feed_name_meta(&program_id, &args.name),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;
@@ -2072,12 +2074,12 @@ async fn test_a_builder_may_list_only_its_own_groups() {
 #[tokio::test]
 async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
     let builder = test_payer();
-    let (mut banks_client, program_id, _foundation, globalstate_pubkey, bond_ref) =
+    let (mut banks_client, program_id, foundation, globalstate_pubkey, bond_ref) =
         init_bonded_for(builder.pubkey(), BondTier::UpTo5Gbps).await;
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
 
     // The builder creates the feed with a group it created on its bond.
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &foundation).await;
     let (feed_pubkey, _) = get_feed_pda(&program_id, "mine", &exchange);
     let mut args = bonded_args("mine", exchange);
     args.builder = builder.pubkey();
@@ -2094,7 +2096,7 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
             AccountMeta::new(builder_group(&program_id), false),
             AccountMeta::new(mirror_pubkey, false),
             feed_name_meta(&program_id, &args.name),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;
@@ -2202,7 +2204,7 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
     let stranger = solana_sdk::signature::Keypair::new();
     transfer(
         &mut banks_client,
-        &_foundation,
+        &foundation,
         &stranger.pubkey(),
         100_000_000,
     )
@@ -2232,7 +2234,7 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
         program_id,
         DoubleZeroInstruction::SetFeatureFlags(SetFeatureFlagsArgs { feature_flags: 0 }),
         vec![AccountMeta::new(globalstate_pubkey, false)],
-        &_foundation,
+        &foundation,
     )
     .await;
     let result = try_execute_and_get_error(
@@ -2255,7 +2257,7 @@ async fn test_a_builder_changes_its_feeds_groups_within_its_own() {
         &mut banks_client,
         program_id,
         globalstate_pubkey,
-        &_foundation,
+        &foundation,
     )
     .await;
 
@@ -2878,10 +2880,10 @@ async fn test_a_feed_count_write_fails_when_the_count_changed_after_the_read() {
 #[tokio::test]
 async fn test_a_builder_must_pass_the_name_accounts() {
     let builder = test_payer();
-    let (mut banks_client, program_id, _foundation, globalstate_pubkey, bond_ref) =
+    let (mut banks_client, program_id, foundation, globalstate_pubkey, bond_ref) =
         init_bonded_for(builder.pubkey(), BondTier::UpTo5Gbps).await;
 
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &foundation).await;
     let (feed_pubkey, _) = get_feed_pda(&program_id, "named", &exchange);
     let (mirror_pubkey, _) = get_bond_mirror_pda(&program_id, &bond_ref);
 
@@ -2913,7 +2915,7 @@ async fn test_a_builder_must_pass_the_name_accounts() {
             group,
             mirror,
             feed_name_meta(&program_id, &args.name),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;

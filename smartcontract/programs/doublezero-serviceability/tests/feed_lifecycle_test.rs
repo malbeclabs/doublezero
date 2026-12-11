@@ -137,11 +137,8 @@ async fn bonded_feed_owned_by(
     })
     .unwrap();
 
-    let (mut banks_client, payer, recent_blockhash) = init_test_with_accounts(
-        program_id,
-        &[vec![(mirror, mirror_data)], metros(2)].concat(),
-    )
-    .await;
+    let (mut banks_client, payer, recent_blockhash) =
+        init_test_with_accounts(program_id, &[(mirror, mirror_data)]).await;
     init_globalstate_and_config(&mut banks_client, program_id, &payer, recent_blockhash).await;
     let (globalstate, _) = get_globalstate_pda(&program_id);
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
@@ -159,7 +156,7 @@ async fn bonded_feed_owned_by(
     )
     .await;
 
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &payer).await;
     let (feed, _) = get_feed_pda(&program_id, code, &exchange);
     let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
     execute_transaction_with_extra_accounts(
@@ -184,7 +181,7 @@ async fn bonded_feed_owned_by(
             AccountMeta::new(groups[0], false),
             AccountMeta::new(mirror, false),
             feed_name_meta(&program_id, "Bonded"),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;
@@ -623,7 +620,7 @@ async fn test_the_second_metro_feed_halts_and_resumes() {
     let group = feed_groups(&mut banks_client, first).await[0];
     let bond_ref = feed_of(&mut banks_client, first).await.bond_ref;
 
-    let exchange = metro(1);
+    let exchange = create_exchange(&mut banks_client, program_id, &payer).await;
     let (second, _) = get_feed_pda(&program_id, "perps", &exchange);
     let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
     execute_transaction_with_extra_accounts(
@@ -647,7 +644,7 @@ async fn test_the_second_metro_feed_halts_and_resumes() {
         &[
             AccountMeta::new(group, false),
             AccountMeta::new(mirror, false),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;
@@ -741,11 +738,8 @@ async fn test_an_old_mirrors_first_feed_resumes_after_another_code_joins() {
         Pubkey::default(),
         bond_ref,
     );
-    let (mut banks_client, payer, recent_blockhash) = init_test_with_accounts(
-        program_id,
-        &[vec![(first, feed_data), (mirror, mirror_data)], metros(2)].concat(),
-    )
-    .await;
+    let (mut banks_client, payer, recent_blockhash) =
+        init_test_with_accounts(program_id, &[(first, feed_data), (mirror, mirror_data)]).await;
     init_globalstate_and_config(&mut banks_client, program_id, &payer, recent_blockhash).await;
     let (globalstate, _) = get_globalstate_pda(&program_id);
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
@@ -782,7 +776,7 @@ async fn test_an_old_mirrors_first_feed_resumes_after_another_code_joins() {
         AccountMeta::new(mirror, false),
     ];
 
-    let exchange_b = metro(0);
+    let exchange_b = create_exchange(&mut banks_client, program_id, &payer).await;
     let (second, _) = get_feed_pda(&program_id, "b", &exchange_b);
     let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
     execute_transaction_with_extra_accounts(
@@ -792,11 +786,11 @@ async fn test_an_old_mirrors_first_feed_resumes_after_another_code_joins() {
         create_args("b", exchange_b),
         feed_accounts(second, globalstate),
         &payer,
-        &[&extra[..], &[exchange_meta(exchange_b)]].concat(),
+        &[&extra[..], &[AccountMeta::new_readonly(exchange_b, false)]].concat(),
     )
     .await;
 
-    let exchange_c = metro(1);
+    let exchange_c = create_exchange(&mut banks_client, program_id, &payer).await;
     let (third, _) = get_feed_pda(&program_id, "c", &exchange_c);
     let result = try_execute_and_get_error(
         &mut banks_client,
@@ -804,7 +798,7 @@ async fn test_an_old_mirrors_first_feed_resumes_after_another_code_joins() {
         create_args("c", exchange_c),
         feed_accounts(third, globalstate),
         &payer,
-        &[&extra[..], &[exchange_meta(exchange_c)]].concat(),
+        &[&extra[..], &[AccountMeta::new_readonly(exchange_c, false)]].concat(),
     )
     .await;
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::FeedNotOnBondStream));
@@ -1751,11 +1745,8 @@ async fn test_a_seeded_feed_matches_what_create_feed_writes() {
     })
     .unwrap();
 
-    let (mut banks_client, payer, recent_blockhash) = init_test_with_accounts(
-        program_id,
-        &[vec![(mirror, mirror_data)], metros(1)].concat(),
-    )
-    .await;
+    let (mut banks_client, payer, recent_blockhash) =
+        init_test_with_accounts(program_id, &[(mirror, mirror_data)]).await;
     init_globalstate_and_config(&mut banks_client, program_id, &payer, recent_blockhash).await;
     let (globalstate, _) = get_globalstate_pda(&program_id);
     let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
@@ -1775,7 +1766,7 @@ async fn test_a_seeded_feed_matches_what_create_feed_writes() {
 
     // Every input named here rather than generated, so the expected account below is written out
     // in full and a reader can see exactly what is being claimed.
-    let exchange = metro(0);
+    let exchange = create_exchange(&mut banks_client, program_id, &payer).await;
     let group = groups[0];
     let (feed_key, feed_bump) = get_feed_pda(&program_id, "shapechk", &exchange);
 
@@ -1802,7 +1793,7 @@ async fn test_a_seeded_feed_matches_what_create_feed_writes() {
             AccountMeta::new(group, false),
             AccountMeta::new(mirror, false),
             feed_name_meta(&program_id, "Shape check"),
-            exchange_meta(exchange),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;

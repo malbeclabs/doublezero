@@ -21,8 +21,9 @@ use doublezero_serviceability::{
         permission::create::PermissionCreateArgs,
     },
     state::{
+        accounttype::AccountType,
         bond_mirror::BondTier,
-        exchange::ExchangeStatus,
+        exchange::{Exchange, ExchangeStatus},
         feature_flags::FeatureFlag,
         feed::{FeedChain, FeedStatus},
         permission::permission_flags,
@@ -31,9 +32,10 @@ use doublezero_serviceability::{
 use doublezero_serviceability_instruction as dzi;
 use solana_program_test::*;
 use solana_sdk::{
-    instruction::{AccountMeta, Instruction},
+    instruction::{AccountMeta, Instruction, InstructionError},
     pubkey::Pubkey,
     signature::{Keypair, Signer},
+    transaction::TransactionError,
 };
 
 mod test_helpers;
@@ -77,6 +79,7 @@ async fn test_the_error_number_is_pinned() {
 #[tokio::test]
 async fn test_a_bonded_feed_on_a_made_up_exchange_fails() {
     let mut setup = Setup::new(&[]).await;
+    setup.exchange = Pubkey::new_unique();
     let ix = setup.bonded_create([9u8; 32]);
     assert_eq!(setup.run(ix).await, Some(FEED_EXCHANGE_INVALID));
 }
@@ -84,67 +87,56 @@ async fn test_a_bonded_feed_on_a_made_up_exchange_fails() {
 /// A client that does not send the Exchange account fails the same way.
 #[tokio::test]
 async fn test_a_bonded_feed_without_the_exchange_account_fails() {
-    let mut setup = Setup::new(&[activated_exchange()]).await;
+    let mut setup = Setup::new(&[]).await;
     let mut ix = setup.bonded_create([9u8; 32]);
     let exchange = setup.exchange;
     ix.accounts.retain(|meta| meta.pubkey != exchange);
     assert_eq!(setup.run(ix).await, Some(FEED_EXCHANGE_INVALID));
 }
 
-/// A program account of another type at the exchange address is not an exchange.
+/// A program account of another type at the exchange address is not an exchange. The globalstate
+/// account stands in for it.
 #[tokio::test]
 async fn test_a_bonded_feed_on_an_account_that_is_not_an_exchange_fails() {
-    let not_an_exchange = (
-        EXCHANGE,
-        multicast_group(Pubkey::new_unique(), Pubkey::new_unique()),
-        PROGRAM_OWNER,
-    );
-    let mut setup = Setup::new(&[not_an_exchange]).await;
+    let mut setup = Setup::new(&[]).await;
+    setup.exchange = get_globalstate_pda(&setup.program_id).0;
     let ix = setup.bonded_create([9u8; 32]);
     assert_eq!(setup.run(ix).await, Some(FEED_EXCHANGE_INVALID));
 }
 
-/// Exchange data in an account that another program owns is not an exchange.
+/// Exchange data in an account that another program owns is not an exchange. No instruction of
+/// this program can make such an account, so the test writes it the way an attacker would.
 #[tokio::test]
 async fn test_a_bonded_feed_on_an_exchange_of_another_program_fails() {
-    let foreign = (
-        EXCHANGE,
-        exchange(ExchangeStatus::Activated),
-        Pubkey::new_unique(),
-    );
-    let mut setup = Setup::new(&[foreign]).await;
+    let forged = Pubkey::new_unique();
+    let mut setup = Setup::new(&[(forged, forged_exchange(), Pubkey::new_unique())]).await;
+    setup.exchange = forged;
     let ix = setup.bonded_create([9u8; 32]);
     assert_eq!(setup.run(ix).await, Some(FEED_EXCHANGE_INVALID));
 }
 
+/// The check takes only an activated exchange, so this test also covers the deprecated pending
+/// status, which no instruction produces.
 #[tokio::test]
 async fn test_a_bonded_feed_on_a_suspended_exchange_fails() {
-    let suspended = (EXCHANGE, exchange(ExchangeStatus::Suspended), PROGRAM_OWNER);
-    let mut setup = Setup::new(&[suspended]).await;
-    let ix = setup.bonded_create([9u8; 32]);
-    assert_eq!(setup.run(ix).await, Some(FEED_EXCHANGE_INVALID));
-}
-
-#[tokio::test]
-async fn test_a_bonded_feed_on_a_pending_deprecated_exchange_fails() {
-    let pending = (
-        EXCHANGE,
-        exchange(ExchangeStatus::PendingDeprecated),
-        PROGRAM_OWNER,
-    );
-    let mut setup = Setup::new(&[pending]).await;
+    let mut setup = Setup::new(&[]).await;
+    suspend_exchange(
+        &mut setup.banks_client,
+        setup.program_id,
+        &setup.foundation,
+        setup.exchange,
+    )
+    .await;
     let ix = setup.bonded_create([9u8; 32]);
     assert_eq!(setup.run(ix).await, Some(FEED_EXCHANGE_INVALID));
 }
 
 #[tokio::test]
 async fn test_a_bonded_feed_that_passes_the_exchange_twice_fails() {
-    let mut setup = Setup::new(&[activated_exchange()]).await;
+    let mut setup = Setup::new(&[]).await;
     let mut ix = setup.bonded_create([9u8; 32]);
-    let permission = ix.accounts.pop().unwrap();
     ix.accounts
         .push(AccountMeta::new_readonly(setup.exchange, false));
-    ix.accounts.push(permission);
     assert_eq!(setup.run(ix).await, Some(INVALID_ARGUMENT));
 }
 
@@ -152,6 +144,7 @@ async fn test_a_bonded_feed_that_passes_the_exchange_twice_fails() {
 #[tokio::test]
 async fn test_a_stranger_sees_not_allowed_before_the_exchange_check() {
     let mut setup = Setup::new(&[]).await;
+    setup.exchange = Pubkey::new_unique();
     let stranger = Keypair::new();
     transfer(
         &mut setup.banks_client,
@@ -173,6 +166,7 @@ async fn test_a_stranger_sees_not_allowed_before_the_exchange_check() {
 #[tokio::test]
 async fn test_a_catalog_feed_on_a_made_up_exchange_works() {
     let mut setup = Setup::new(&[]).await;
+    setup.exchange = Pubkey::new_unique();
     let ix = setup.catalog_create();
     assert_eq!(
         ix.accounts
@@ -185,21 +179,41 @@ async fn test_a_catalog_feed_on_a_made_up_exchange_works() {
     assert_eq!(setup.run_as_foundation(ix).await, None);
 }
 
-/// A catalog create that also sends the Exchange account still works. The program takes the
-/// account out before it reads the Permission account.
+/// The builder never sends the Exchange account for a catalog create, and the program reads a
+/// catalog create's accounts as before the exchange check. An extra account before the
+/// Permission account is what `authorize` reads, so it fails with `InvalidArgument` as it did.
+/// An extra account after the Permission account, where a bonded create puts the exchange, is
+/// not read.
 #[tokio::test]
-async fn test_a_catalog_feed_that_passes_the_exchange_works() {
-    let mut setup = Setup::new(&[activated_exchange()]).await;
-    let mut ix = setup.catalog_create();
-    let permission = ix.accounts.pop().unwrap();
-    ix.accounts
-        .push(AccountMeta::new_readonly(setup.exchange, false));
-    ix.accounts.push(permission);
-    assert_eq!(setup.run_as_foundation(ix).await, None);
+async fn test_a_catalog_create_reads_its_accounts_as_before() {
+    let mut setup = Setup::new(&[]).await;
+    let exchange = AccountMeta::new_readonly(setup.exchange, false);
+
+    let mut before = setup.catalog_create();
+    let permission = before.accounts.pop().unwrap();
+    before.accounts.push(exchange.clone());
+    before.accounts.push(permission);
+    let err = process_instructions(&mut setup.banks_client, &[before], &setup.foundation)
+        .await
+        .expect_err("authorize should read the extra account as the Permission account");
+    assert!(
+        matches!(
+            err,
+            BanksClientError::TransactionError(TransactionError::InstructionError(
+                0,
+                InstructionError::InvalidArgument
+            ))
+        ),
+        "{err:?}"
+    );
+
+    let mut after = setup.catalog_create();
+    after.accounts.push(exchange);
+    assert_eq!(setup.run_as_foundation(after).await, None);
 }
 
 async fn deploy_bonded_feed(sla_hash: [u8; 32]) {
-    let mut setup = Setup::new(&[activated_exchange()]).await;
+    let mut setup = Setup::new(&[]).await;
     let ix = setup.bonded_create(sla_hash);
     process_instructions(&mut setup.banks_client, &[ix], &setup.builder)
         .await
@@ -242,17 +256,29 @@ async fn deploy_bonded_feed(sla_hash: [u8; 32]) {
     assert_eq!(claimed.feed_key, feed, "the feed spent the bond");
 }
 
-/// The address of the feed's exchange. Fixed, so a test can seed an account there.
-const EXCHANGE: Pubkey = Pubkey::new_from_array([7u8; 32]);
-/// Stands for the program under test as the owner of a seeded account. `Setup::new` replaces it.
-const PROGRAM_OWNER: Pubkey = Pubkey::new_from_array([0u8; 32]);
-
-fn activated_exchange() -> (Pubkey, Vec<u8>, Pubkey) {
-    (EXCHANGE, exchange(ExchangeStatus::Activated), PROGRAM_OWNER)
+/// The data of an activated exchange, for an account that another program owns.
+fn forged_exchange() -> Vec<u8> {
+    borsh::to_vec(&Exchange {
+        account_type: AccountType::Exchange,
+        owner: Pubkey::new_unique(),
+        index: 1,
+        bump_seed: 255,
+        lat: 35.68,
+        lng: 139.69,
+        bgp_community: 10_000,
+        unused: 0,
+        status: ExchangeStatus::Activated,
+        code: "xtyo".to_string(),
+        name: "Tokyo".to_string(),
+        reference_count: 0,
+        device1_pk: Pubkey::default(),
+        device2_pk: Pubkey::default(),
+    })
+    .unwrap()
 }
 
-/// A cluster with bonded feeds on, a builder with a bond mirror and a group on its bond, and the
-/// accounts in `seeded`.
+/// A cluster with bonded feeds on, a builder with a bond mirror and a group on its bond, an
+/// activated exchange that `CreateExchange` made, and the accounts in `seeded`.
 struct Setup {
     banks_client: BanksClient,
     program_id: Pubkey,
@@ -279,14 +305,7 @@ impl Setup {
             multicast_group(builder.pubkey(), bond_ref),
             program_id,
         )];
-        accounts.extend(seeded.iter().map(|(key, data, owner)| {
-            let owner = if *owner == PROGRAM_OWNER {
-                program_id
-            } else {
-                *owner
-            };
-            (*key, data.clone(), owner)
-        }));
+        accounts.extend_from_slice(seeded);
         let (mut banks_client, foundation, recent_blockhash) =
             init_test_with_owned_accounts(program_id, &accounts).await;
         init_globalstate_and_config(&mut banks_client, program_id, &foundation, recent_blockhash)
@@ -353,6 +372,7 @@ impl Setup {
         )
         .await;
 
+        let exchange = create_exchange(&mut banks_client, program_id, &foundation).await;
         Setup {
             banks_client,
             program_id,
@@ -361,7 +381,7 @@ impl Setup {
             bond_ref,
             mirror,
             group,
-            exchange: EXCHANGE,
+            exchange,
         }
     }
 

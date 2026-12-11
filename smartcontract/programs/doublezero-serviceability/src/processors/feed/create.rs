@@ -94,8 +94,14 @@ pub fn process_create_feed(
     );
     // The Index account of the feed's name, which the feed claims. Optional for older clients.
     let (name_index_account, rest) = split_feed_name_index(program_id, &value.name, rest)?;
-    // The Exchange account of the feed. A bonded create must pass it, and a catalog create may.
-    let (exchange_account, authorize_candidates) = split_feed_exchange(&value.exchange, rest)?;
+    // The Exchange account of a bonded feed, which the create checks. A catalog create keeps its
+    // whole tail for `authorize`, as before: its exchange is not checked, and an account at the
+    // exchange address may be the payer's Permission account.
+    let (exchange_account, authorize_candidates) = if value.builder == Pubkey::default() {
+        (None, rest)
+    } else {
+        split_feed_exchange(&value.exchange, rest)?
+    };
 
     assert!(payer_account.is_signer, "Payer must be a signer");
     assert_eq!(
@@ -249,8 +255,10 @@ pub fn process_create_feed(
 
 /// Find the account at `exchange` in `tail`, and return it with the rest of `tail`.
 ///
-/// The account is found by its address, and is taken out of the rest so the Permission account is
-/// still what `authorize` reads next. A second copy is refused.
+/// The account is found by its address rather than its place. A client sends it after the
+/// Permission account, where a program from before this check ignores it. It is taken out of the
+/// rest so an admin's bonded create still gives `authorize` the Permission account. A second copy
+/// is refused.
 fn split_feed_exchange<'a, 'b: 'a>(
     exchange: &Pubkey,
     tail: Vec<&'a AccountInfo<'b>>,
@@ -279,7 +287,13 @@ fn check_feed_exchange(
         msg!("A bonded feed must pass its Exchange account {}", exchange);
         return Err(DoubleZeroError::FeedExchangeInvalid);
     };
-    let exchange_state = if account.owner == program_id {
+    // Read the account type first. A full decode of another account type can read a length from
+    // its bytes and stop the program before it finds the wrong type.
+    let is_exchange = account.owner == program_id
+        && account.try_borrow_data().is_ok_and(|data| {
+            data.first().copied().map(AccountType::from) == Some(AccountType::Exchange)
+        });
+    let exchange_state = if is_exchange {
         Exchange::try_from(account).ok()
     } else {
         None

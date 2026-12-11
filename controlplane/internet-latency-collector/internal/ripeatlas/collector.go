@@ -1003,6 +1003,11 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 	}
 
 	// Step 3: Build map of existing measurements by target location
+	//
+	// A target can have more than one: a replacement is created before RIPE has applied
+	// the stop of the one it replaces, and both stay listed until it does. Keep the one
+	// we hold metadata for, and the newest of those. Taking whichever was listed last
+	// could pick the replaced one, whose metadata is gone, and recreate the target again.
 	existingByTarget := make(map[string]Measurement)
 	for _, m := range doubleZeroMeasurements {
 		// Format: "DoubleZero [env] to TARGET probe Y"
@@ -1012,6 +1017,9 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 			// Extract location code (before " probe")
 			if idx := strings.Index(targetPart, " probe"); idx != -1 {
 				targetLocation := targetPart[:idx]
+				if prev, ok := existingByTarget[targetLocation]; ok && preferExisting(prev, m, measurementState) {
+					continue
+				}
 				existingByTarget[targetLocation] = m
 			}
 		}
@@ -1039,6 +1047,18 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 	targetFailedThisCycle := make(map[int]bool)
 	for _, measurement := range doubleZeroMeasurements {
 		if meta, hasMeta := measurementState.GetMetadata(measurement.ID); hasMeta {
+			// RIPE has not started it, so no probe has had a chance to answer. Judging it
+			// would mark a healthy target unresponsive and recreate the measurement, which
+			// restarts the wait.
+			if measurementNotStarted(measurement) {
+				c.log.Info("Measurement not started by RIPE yet, skipping staleness check",
+					slog.Int("measurement_id", measurement.ID),
+					slog.String("target_location", meta.TargetLocation),
+					slog.String("status", measurement.Status.Name),
+					slog.Time("created_at", time.Unix(meta.CreatedAt, 0)))
+				continue
+			}
+
 			// Check if measurement is stale - either never exported, or last export was too long ago
 			isStale := false
 			var reason string
@@ -1621,6 +1641,17 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 // This finds a location a working target when its anchor probe stops responding while
 // RIPE Atlas still reports it as "Connected" — a lag that means fetchProbesWithErrorHandling
 // always sees the anchor and never triggers its own fallback.
+// preferExisting reports whether prev should stay the measurement of record for its
+// target over m: one with metadata beats one without, then the higher, newer ID wins.
+func preferExisting(prev, m Measurement, state *MeasurementState) bool {
+	_, prevHasMeta := state.GetMetadata(prev.ID)
+	_, mHasMeta := state.GetMetadata(m.ID)
+	if prevHasMeta != mHasMeta {
+		return prevHasMeta
+	}
+	return prev.ID > m.ID
+}
+
 func (c *Collector) fetchFallbackProbesForUnresponsiveLocations(ctx context.Context, locationMatches []LocationProbeMatch, measurementState *MeasurementState) []LocationProbeMatch {
 	result := make([]LocationProbeMatch, len(locationMatches))
 	copy(result, locationMatches)

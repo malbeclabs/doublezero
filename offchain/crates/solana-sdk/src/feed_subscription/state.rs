@@ -189,7 +189,7 @@ impl PrecomputedDiscriminator for FeedDistributionJournal {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
-#[repr(C)]
+#[repr(C, align(8))]
 pub struct FeedPublisherRewards {
     pub node_id: Pubkey,
     pub rewards_token_owner_key: Pubkey,
@@ -197,8 +197,7 @@ pub struct FeedPublisherRewards {
     _bump_seed: u8,
     _padding_0: [u8; 7],
     _flags: u64,
-    // Kept for a field of another program change.
-    _reserved_0: [u8; 8],
+    pub last_accepted_deadline_slot: u64,
     pub accepted_terms_slot: u64,
     // Kept for a field of another program change.
     _reserved_1: [u8; 16],
@@ -208,6 +207,8 @@ pub struct FeedPublisherRewards {
 }
 
 // Mirrors the onchain offsets and size.
+const _: () =
+    assert!(std::mem::offset_of!(FeedPublisherRewards, last_accepted_deadline_slot) == 112);
 const _: () = assert!(std::mem::offset_of!(FeedPublisherRewards, accepted_terms_slot) == 120);
 const _: () = assert!(std::mem::offset_of!(FeedPublisherRewards, accepted_terms_sha256) == 144);
 const _: () = assert!(std::mem::size_of::<FeedPublisherRewards>() == 176);

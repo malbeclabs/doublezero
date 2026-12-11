@@ -29,7 +29,7 @@ pub struct CreateUserCoreAccounts<'a, 'b> {
     pub user_account: &'a AccountInfo<'b>,
     pub device_account: &'a AccountInfo<'b>,
     pub accesspass_account: &'a AccountInfo<'b>,
-    pub globalstate_account: &'a AccountInfo<'b>,
+    pub globalstate: &'a GlobalState,
     pub tenant_account: Option<&'a AccountInfo<'b>>,
     pub payer_account: &'a AccountInfo<'b>,
     // Optional trailing Permission PDA for the payer, which both processors peel by address.
@@ -50,7 +50,7 @@ pub struct CreateUserCoreResult {
     pub bump_seed: u8,
 }
 
-/// Shared validation and state setup for CreateUser and CreateSubscribeUser.
+/// Shared validation and state setup for CreateIbrlUser and CreateSubscribeUser.
 ///
 /// Performs all common checks (payer signer, access pass validation, PDA derivation,
 /// device validation, max users checks, epoch check) and sets up the initial User struct.
@@ -110,7 +110,7 @@ pub fn create_user_core(
         }
     }
 
-    let globalstate = GlobalState::load(program_id, core.globalstate_account)?;
+    let globalstate = core.globalstate;
 
     // Whether the payer holds one of `flags`, through its Permission account or, while strict
     // mode is off, through the legacy GlobalState key that authorize() maps the flag to. Called
@@ -120,7 +120,7 @@ pub fn create_user_core(
             program_id,
             &mut core.permission_account.into_iter(),
             core.payer_account.key,
-            &globalstate,
+            globalstate,
             flags,
         )
         .is_ok()
@@ -225,7 +225,7 @@ pub fn create_user_core(
     // restores it.
     //
     // The seed is what an issuing authority chose, so the PDA is the attestation; the stored
-    // `client_ip` field is not, on its own. Between #1608 and #3859 `create_user` wrote the first
+    // `client_ip` field is not, on its own. Between #1608 and #3859 `create_ibrl_user` wrote the first
     // address a dynamic pass connected from into that field and serialized it back, and #3859
     // removed the lock-in without migrating those accounts. Such a pass still sits at the
     // UNSPECIFIED PDA while its field names an address the *user* picked, which no authority ever
@@ -245,7 +245,7 @@ pub fn create_user_core(
     validate_ip_ownership_proof(
         core.instructions_sysvar_account,
         ip_proof,
-        &globalstate,
+        globalstate,
         &effective_owner,
         &client_ip,
         user_type as u8,

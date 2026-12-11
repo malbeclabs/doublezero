@@ -33,7 +33,7 @@ use doublezero_serviceability::{
         },
         permission::create::PermissionCreateArgs,
         user::{
-            create::UserCreateArgs, create_subscribe::UserCreateSubscribeArgs,
+            create::UserCreateIbrlArgs, create_subscribe::UserCreateSubscribeArgs,
             delete::UserDeleteArgs,
         },
     },
@@ -564,7 +564,7 @@ async fn create_ibrl_user(fixture: &mut Fixture, ip: Ipv4Addr) {
         &mut fixture.banks_client,
         recent_blockhash,
         fixture.program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: ip,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -835,7 +835,7 @@ async fn test_seat_cap_rejects_a_second_machine() {
     let mut fixture = setup([100, 0, 0, 29]).await;
     let (exchange, groups) = (fixture.exchange_pubkey, fixture.groups.clone());
     // `entry` has room for both machines and only exists so each user account can be created; until
-    // CreateUser goes naked (#4110) creating a user under an EdgeSeat pass always takes a seat.
+    // CreateIbrlUser goes naked (#4110) creating a user under an EdgeSeat pass always takes a seat.
     // `scarce` is the feed under test, sold for a single user.
     let entry = create_feed(&mut fixture, "entry", exchange, vec![groups[0]]).await;
     let scarce = create_feed(&mut fixture, "scarce", exchange, vec![groups[2]]).await;
@@ -1293,7 +1293,7 @@ async fn test_join_past_the_user_feed_cap_rejected() {
     assert_custom_error(&err, 103);
 }
 
-// A naked CreateUser makes a bare multicast user (no feed, no group) that takes the multicast
+// A naked CreateIbrlUser makes a bare multicast user (no feed, no group) that takes the multicast
 // slot of the pass. One SubscribeFeed then joins a whole feed and charges its seat, and it does
 // not take a second slot.
 #[tokio::test]
@@ -1308,7 +1308,7 @@ async fn test_naked_create_then_subscribe_feed() {
         &mut fixture.banks_client,
         recent_blockhash,
         fixture.program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: fixture.user_ip,
             user_type: UserType::Multicast,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1353,7 +1353,7 @@ async fn test_naked_create_then_subscribe_feed() {
     assert_eq!(pass.public_multicast_user_count, 1);
 }
 
-// Only CreateUser is idempotent: a duplicate CreateSubscribeUser is still rejected, and neither
+// Only CreateIbrlUser is idempotent: a duplicate CreateSubscribeUser is still rejected, and neither
 // ticks a seat nor changes the user.
 #[tokio::test]
 async fn test_duplicate_create_subscribe_user_rejected() {

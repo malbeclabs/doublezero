@@ -30,7 +30,7 @@ type Config struct {
 	// ClientIPBase is the starting /16 block from which sequential per-user
 	// IPs are drawn. For idx i, the assigned IP is ClientIPBase + i.
 	ClientIPBase [4]byte
-	// TunnelEndpoint is passed through to UserCreateArgs verbatim; pass
+	// TunnelEndpoint is passed through to UserCreateIbrlArgs verbatim; pass
 	// 0.0.0.0 to use the device's public IP.
 	TunnelEndpoint [4]byte
 	// UserType / CyoaType pin the user kind for the entire sweep.
@@ -77,7 +77,7 @@ func (l *Live) ListUsers(ctx context.Context) ([]serviceability.User, error) {
 // CreateUser issues a CreateUser instruction for the idx-th stress user and
 // records timestamps the sweep loop turns into runlog rows.
 func (l *Live) CreateUser(ctx context.Context, idx int) (sweep.CreateResult, error) {
-	args := serviceability.UserCreateArgs{
+	args := serviceability.UserCreateIbrlArgs{
 		UserType:       l.cfg.UserType,
 		CyoaType:       l.cfg.CyoaType,
 		ClientIP:       ipForIndex(l.cfg.ClientIPBase, idx),
@@ -86,13 +86,13 @@ func (l *Live) CreateUser(ctx context.Context, idx int) (sweep.CreateResult, err
 		DevicePubkey:   l.cfg.DevicePubkey,
 		TenantPubkey:   l.cfg.TenantPubkey,
 	}
-	_, userPDA, err := l.cfg.Executor.CreateUser(ctx, args)
+	_, userPDA, err := l.cfg.Executor.CreateIbrlUser(ctx, args)
 	if err != nil {
 		return sweep.CreateResult{}, err
 	}
 	now := time.Now()
 
-	// The SDK's CreateUser blocks on signature finalization and post-confirm
+	// The SDK's CreateIbrlUser blocks on signature finalization and post-confirm
 	// account visibility; we don't get distinct stage timestamps today, so
 	// confirm and activate both anchor at the post-call wallclock. A future
 	// SDK refactor can split these.

@@ -51,7 +51,7 @@ const ACCOUNT_META_LEN: usize = 33;
 /// The sysvar is appended **last**, after every other account both user-creation instructions
 /// carry. Peeling it from the tail by its fixed key is a slice split with no allocation, and no
 /// other account in either layout can ever hold that key — so it cannot be confused with
-/// `CreateUser`'s length-detected `tenant` slot or `CreateSubscribeUser`'s PDA-matched trailing
+/// `CreateIbrlUser`'s length-detected `tenant` slot or `CreateSubscribeUser`'s PDA-matched trailing
 /// `Permission`. Callers run their existing parsing over the shortened slice, unchanged.
 pub fn split_trailing_instructions_sysvar<'a, 'info>(
     accounts: &'a [AccountInfo<'info>],
@@ -499,7 +499,7 @@ mod tests {
             ),
             0,
         );
-        // A program instruction with the account count a real CreateUser carries, so the
+        // A program instruction with the account count a real CreateIbrlUser carries, so the
         // account-meta stride is genuinely exercised rather than skipped over an empty list.
         let other = |accounts: usize| (Pubkey::new_unique(), vec![7u8; 40], accounts);
 

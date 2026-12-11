@@ -1,7 +1,7 @@
 use clap::{Args, Subcommand};
 
 use crate::user::{
-    create::CreateUserCliCommand, create_subscribe::CreateSubscribeUserCliCommand,
+    create::CreateIbrlUserCliCommand, create_subscribe::CreateSubscribeUserCliCommand,
     delete::DeleteUserCliCommand, get::GetUserCliCommand, list::ListUserCliCommand,
     request_ban::RequestBanUserCliCommand, subscribe::SubscribeUserCliCommand,
     update::UpdateUserCliCommand,
@@ -15,9 +15,9 @@ pub struct UserCliCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum UserCommands {
-    /// Create a new user
-    #[command(hide = true)]
-    Create(CreateUserCliCommand),
+    /// Create a new IBRL user
+    #[command(hide = true, alias = "create")]
+    CreateIbrl(CreateIbrlUserCliCommand),
     /// Create and subscribe a new user
     #[command(hide = true)]
     CreateSubscribe(CreateSubscribeUserCliCommand),

@@ -11,7 +11,7 @@ use doublezero_serviceability::{
         device::update::DeviceUpdateArgs,
         globalstate::setauthority::SetAuthorityArgs,
         tenant::create::TenantCreateArgs,
-        user::create::UserCreateArgs,
+        user::create::UserCreateIbrlArgs,
         *,
     },
     resource::ResourceType,
@@ -1081,7 +1081,7 @@ async fn test_user_create_with_matching_tenant_in_allowlist() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1168,7 +1168,7 @@ async fn test_user_create_with_wrong_tenant_in_allowlist() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1193,7 +1193,7 @@ async fn test_user_create_with_wrong_tenant_in_allowlist() {
 
     assert!(
         res.is_err(),
-        "CreateUser should fail when tenant is not in access-pass allowlist"
+        "CreateIbrlUser should fail when tenant is not in access-pass allowlist"
     );
     println!("✅ User creation rejected with wrong tenant (error 79)");
 }
@@ -1245,7 +1245,7 @@ async fn test_user_create_with_empty_tenant_allowlist_rejects_tenant() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,

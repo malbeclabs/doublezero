@@ -1,6 +1,6 @@
 //! User-creation privileges under `RequirePermissionAccounts`.
 //!
-//! `CreateUser` and `CreateSubscribeUser` let some payers skip a check: the sentinel sets a custom
+//! `CreateIbrlUser` and `CreateSubscribeUser` let some payers skip a check: the sentinel sets a custom
 //! owner, a FOUNDATION or QA holder adds a user to a device that is not activated, and a QA holder
 //! skips the seat caps. `UpdateMulticastGroupRoles` lets a FOUNDATION holder act on another
 //! owner's pass. These tests check that each privilege goes through `authorize()`: strict mode
@@ -29,7 +29,7 @@ use doublezero_serviceability::{
             create::MulticastGroupCreateArgs, subscribe::UpdateMulticastGroupRolesArgs,
         },
         permission::{create::PermissionCreateArgs, suspend::PermissionSuspendArgs},
-        user::{create::UserCreateArgs, create_subscribe::UserCreateSubscribeArgs},
+        user::{create::UserCreateIbrlArgs, create_subscribe::UserCreateSubscribeArgs},
     },
     resource::ResourceType,
     state::{
@@ -434,9 +434,9 @@ impl Fixture {
         )]
     }
 
-    /// `CreateUser` for an IBRL user at `client_ip`, paid and owned by `signer`, with `extra`
+    /// `CreateIbrlUser` for an IBRL user at `client_ip`, paid and owned by `signer`, with `extra`
     /// after `[payer, system]`.
-    async fn create_user(
+    async fn create_ibrl_user(
         &mut self,
         signer: &Keypair,
         client_ip: Ipv4Addr,
@@ -447,7 +447,7 @@ impl Fixture {
         try_execute_and_get_error(
             &mut self.banks_client,
             self.program_id,
-            DoubleZeroInstruction::CreateUser(UserCreateArgs {
+            DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
                 client_ip,
                 user_type: UserType::IBRL,
                 cyoa_type: UserCYOA::GREOverDIA,
@@ -535,7 +535,7 @@ fn program_error(err: DoubleZeroError) -> Result<(), TransactionError> {
     ))
 }
 
-/// A client that appends the payer's still-uninitialized Permission PDA to `CreateUser` keeps the
+/// A client that appends the payer's still-uninitialized Permission PDA to `CreateIbrlUser` keeps the
 /// user it always got: the program peels the PDA by address before it counts the accounts that
 /// mark an optional tenant.
 #[tokio::test]
@@ -547,7 +547,8 @@ async fn test_create_user_accepts_trailing_uninitialized_permission_pda() {
 
     let extra = fx.permission_meta(&payer.pubkey());
     assert_eq!(
-        fx.create_user(&payer, client_ip, accesspass, &extra).await,
+        fx.create_ibrl_user(&payer, client_ip, accesspass, &extra)
+            .await,
         Ok(())
     );
     assert_eq!(
@@ -580,7 +581,7 @@ async fn test_create_user_drained_device_qa_needs_permission_in_strict_mode() {
     // Strict mode off: the legacy QA key still adds a user to the drained device.
     let extra = fx.permission_meta(&legacy_qa.pubkey());
     assert_eq!(
-        fx.create_user(&legacy_qa, legacy_ip_off, pass_off, &extra)
+        fx.create_ibrl_user(&legacy_qa, legacy_ip_off, pass_off, &extra)
             .await,
         Ok(())
     );
@@ -589,20 +590,20 @@ async fn test_create_user_drained_device_qa_needs_permission_in_strict_mode() {
 
     // Strict mode on: the legacy QA key no longer may.
     assert_eq!(
-        fx.create_user(&legacy_qa, legacy_ip_on, pass_on, &extra)
+        fx.create_ibrl_user(&legacy_qa, legacy_ip_on, pass_on, &extra)
             .await,
         program_error(DoubleZeroError::InvalidStatus)
     );
 
     // A QA Permission account may, and only when the client sends it.
     assert_eq!(
-        fx.create_user(&permission_qa, permission_ip, permission_pass, &[])
+        fx.create_ibrl_user(&permission_qa, permission_ip, permission_pass, &[])
             .await,
         program_error(DoubleZeroError::InvalidStatus)
     );
     let extra = fx.permission_meta(&permission_qa.pubkey());
     assert_eq!(
-        fx.create_user(&permission_qa, permission_ip, permission_pass, &extra)
+        fx.create_ibrl_user(&permission_qa, permission_ip, permission_pass, &extra)
             .await,
         Ok(())
     );
@@ -759,7 +760,7 @@ async fn test_sentinel_proof_waiver_needs_permission_in_strict_mode() {
 
     // The legacy sentinel key without a Permission account: the proof is required.
     assert_eq!(
-        fx.create_user(&sentinel, ips[0], passes[0], &sentinel_permission)
+        fx.create_ibrl_user(&sentinel, ips[0], passes[0], &sentinel_permission)
             .await,
         program_error(DoubleZeroError::IpOwnershipProofRequired)
     );
@@ -768,11 +769,11 @@ async fn test_sentinel_proof_waiver_needs_permission_in_strict_mode() {
     fx.grant(sentinel.pubkey(), permission_flags::SENTINEL)
         .await;
     assert_eq!(
-        fx.create_user(&sentinel, ips[0], passes[0], &[]).await,
+        fx.create_ibrl_user(&sentinel, ips[0], passes[0], &[]).await,
         program_error(DoubleZeroError::IpOwnershipProofRequired)
     );
     assert_eq!(
-        fx.create_user(&sentinel, ips[0], passes[0], &sentinel_permission)
+        fx.create_ibrl_user(&sentinel, ips[0], passes[0], &sentinel_permission)
             .await,
         Ok(())
     );
@@ -784,7 +785,7 @@ async fn test_sentinel_proof_waiver_needs_permission_in_strict_mode() {
     // A suspended SENTINEL grant does not.
     fx.suspend_permission(sentinel.pubkey()).await;
     assert_eq!(
-        fx.create_user(&sentinel, ips[1], passes[1], &sentinel_permission)
+        fx.create_ibrl_user(&sentinel, ips[1], passes[1], &sentinel_permission)
             .await,
         program_error(DoubleZeroError::IpOwnershipProofRequired)
     );
@@ -792,7 +793,7 @@ async fn test_sentinel_proof_waiver_needs_permission_in_strict_mode() {
     // USER_ADMIN alone does not.
     let admin_permission = fx.permission_meta(&user_admin.pubkey());
     assert_eq!(
-        fx.create_user(&user_admin, admin_ip, admin_pass, &admin_permission)
+        fx.create_ibrl_user(&user_admin, admin_ip, admin_pass, &admin_permission)
             .await,
         program_error(DoubleZeroError::IpOwnershipProofRequired)
     );
@@ -823,7 +824,8 @@ async fn test_seat_caps_qa_bypass_needs_permission_in_strict_mode() {
         .set_access_pass(permission_qa.pubkey(), permission_ip)
         .await;
     assert_eq!(
-        fx.create_user(&payer, filler_ip, filler_pass, &[]).await,
+        fx.create_ibrl_user(&payer, filler_ip, filler_pass, &[])
+            .await,
         Ok(())
     );
     fx.set_device_caps(DeviceUpdateArgs {
@@ -834,17 +836,17 @@ async fn test_seat_caps_qa_bypass_needs_permission_in_strict_mode() {
     fx.enable_strict_mode().await;
 
     assert_eq!(
-        fx.create_user(&legacy_qa, legacy_ip, legacy_pass, &legacy_extra)
+        fx.create_ibrl_user(&legacy_qa, legacy_ip, legacy_pass, &legacy_extra)
             .await,
         program_error(DoubleZeroError::MaxUsersExceeded)
     );
     assert_eq!(
-        fx.create_user(&permission_qa, permission_ip, permission_pass, &[])
+        fx.create_ibrl_user(&permission_qa, permission_ip, permission_pass, &[])
             .await,
         program_error(DoubleZeroError::MaxUsersExceeded)
     );
     assert_eq!(
-        fx.create_user(
+        fx.create_ibrl_user(
             &permission_qa,
             permission_ip,
             permission_pass,

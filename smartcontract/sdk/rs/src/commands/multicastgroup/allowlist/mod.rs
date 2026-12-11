@@ -11,7 +11,7 @@ use crate::DoubleZeroClient;
 /// Resolves which AccessPass PDA to use for allowlist operations.
 ///
 /// Prefers the dynamic PDA (`0.0.0.0`, `user_payer`): a pass stored at the `UNSPECIFIED` PDA is
-/// valid for any client IP by construction (see the onchain `create_user` lookup in
+/// valid for any client IP by construction (see the onchain `create_ibrl_user` lookup in
 /// `create_core.rs`), so it takes precedence over an exact-IP pass independent of
 /// `allow_multiple_ip`. Falls back to the static PDA (`client_ip`, `user_payer`) when no dynamic
 /// pass exists — either to use an existing exact-IP pass or as the creation target when neither

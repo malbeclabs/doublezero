@@ -13,7 +13,7 @@ use doublezero_serviceability::{
         exchange::create::ExchangeCreateArgs,
         globalconfig::set::SetGlobalConfigArgs,
         location::create::LocationCreateArgs,
-        user::{create::UserCreateArgs, set_bgp_status::SetUserBGPStatusArgs},
+        user::{create::UserCreateIbrlArgs, set_bgp_status::SetUserBGPStatusArgs},
     },
     resource::ResourceType,
     state::{
@@ -273,7 +273,7 @@ async fn setup() -> BgpStatusTestEnv {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: client_ip.into(),
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,

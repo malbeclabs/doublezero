@@ -1,6 +1,6 @@
 //! RFC-27 IP ownership proof: the Ed25519 side of a user-creation transaction.
 //!
-//! A proof carried in `UserCreateArgs::ip_proof` / `UserCreateSubscribeArgs::ip_proof` is not
+//! A proof carried in `UserCreateIbrlArgs::ip_proof` / `UserCreateSubscribeArgs::ip_proof` is not
 //! self-validating. BPF cannot verify Ed25519 cheaply, so the program checks the signature by
 //! introspecting the Instructions sysvar for a native `Ed25519SigVerify` instruction that covers
 //! the message the creation implies, signed by `globalstate.ip_verifier_authority_pk`
@@ -8,7 +8,7 @@
 //! instruction is rejected with `IpProofEd25519InstructionMissing`.
 //!
 //! The two builders here are the whole client-side contract: put the proof in the args (the
-//! `create_user` / `create_subscribe_user` builders then append the Instructions sysvar account
+//! `create_ibrl_user` / `create_subscribe_user` builders then append the Instructions sysvar account
 //! themselves), and put [`ed25519_verification_instruction`] in the same transaction.
 //! [`with_ed25519_verification`] does both halves for a caller that just wants a working
 //! transaction.
@@ -47,7 +47,7 @@ pub fn ed25519_verification_instruction(
 /// Ordering is therefore a convention, not a requirement — this helper pins it so a caller never
 /// has to reason about it, and so the verification is visibly a precondition of the creation.
 ///
-/// `create_instruction` must be a `create_user` / `create_subscribe_user` instruction whose args
+/// `create_instruction` must be a `create_ibrl_user` / `create_subscribe_user` instruction whose args
 /// carry the *same* proof: the args are what the program reconstructs the signed message from, and
 /// those builders derive the Instructions sysvar account from `args.ip_proof.is_some()`.
 pub fn with_ed25519_verification(

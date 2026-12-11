@@ -174,11 +174,11 @@ impl<C: CliCommand + Sync> doublezero_daemon_cli::LedgerClient for LedgerAdapter
         )
     }
 
-    fn create_user(
+    fn create_ibrl_user(
         &self,
-        cmd: doublezero_sdk::commands::user::create::CreateUserCommand,
+        cmd: doublezero_sdk::commands::user::create::CreateIbrlUserCommand,
     ) -> eyre::Result<solana_sdk::pubkey::Pubkey> {
-        let (_, pubkey) = self.client.create_user(cmd)?;
+        let (_, pubkey) = self.client.create_ibrl_user(cmd)?;
         Ok(pubkey)
     }
 

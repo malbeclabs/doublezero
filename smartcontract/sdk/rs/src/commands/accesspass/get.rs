@@ -25,7 +25,7 @@ impl ResolveAccessPassCommand {
         let program_id = client.get_program_id();
 
         // Prefer a shared dynamic seat pass stored at the UNSPECIFIED (0.0.0.0) PDA,
-        // aligning the read path with the onchain create_user path (which accepts either
+        // aligning the read path with the onchain create_ibrl_user path (which accepts either
         // the exact-IP PDA or the UNSPECIFIED PDA). Fall back to the exact-IP pass only
         // when the dynamic pass is absent.
         if self.client_ip != Ipv4Addr::UNSPECIFIED {

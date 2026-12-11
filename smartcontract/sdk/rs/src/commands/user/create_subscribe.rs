@@ -216,7 +216,7 @@ impl CreateSubscribeUserCommand {
         let accesspass_pk = match self.accesspass_pk {
             Some(accesspass_pk) => accesspass_pk,
             // ResolveAccessPassCommand prefers a shared dynamic (UNSPECIFIED) pass and falls
-            // back to the exact client-IP pass, matching the onchain create_user path.
+            // back to the exact client-IP pass, matching the onchain create_ibrl_user path.
             None => {
                 ResolveAccessPassCommand {
                     client_ip: self.client_ip,

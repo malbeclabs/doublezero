@@ -33,7 +33,7 @@ use crate::{
         },
         validation::validate_program_account,
     },
-    state::{accesspass::AccessPassType, multicastgroup::MulticastGroup},
+    state::{accesspass::AccessPassType, globalstate::GlobalState, multicastgroup::MulticastGroup},
 };
 
 #[derive(BorshSerialize, BorshDeserializeIncremental, PartialEq, Clone)]
@@ -196,11 +196,12 @@ pub fn process_create_subscribe_user(
         && mgroup_is_private
         && extra_groups_are_private.iter().all(|private| *private);
 
+    let globalstate = GlobalState::load(program_id, globalstate_account)?;
     let core_accounts = CreateUserCoreAccounts {
         user_account,
         device_account,
         accesspass_account,
-        globalstate_account,
+        globalstate: &globalstate,
         tenant_account: None, // No tenant support for multicast group users
         payer_account,
         permission_account,

@@ -20,7 +20,7 @@ use doublezero_serviceability::{
             update::MulticastGroupUpdateArgs,
         },
         permission::create::PermissionCreateArgs,
-        user::create::UserCreateArgs,
+        user::create::UserCreateIbrlArgs,
     },
     resource::ResourceType,
     state::{
@@ -331,7 +331,7 @@ async fn setup_fixture() -> TestFixture {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: user_ip,
             user_type: UserType::Multicast,
             cyoa_type: UserCYOA::GREOverDIA,

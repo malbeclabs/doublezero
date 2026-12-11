@@ -16,7 +16,7 @@ pub mod update;
 /// Pairs an RFC-27 user creation with the native `Ed25519SigVerify` instruction that proves its
 /// `IpOwnershipProof`, resolving the verifier key from GlobalState.
 ///
-/// Shared by `CreateUserCommand` and `CreateSubscribeUserCommand` for the same reason the program
+/// Shared by `CreateIbrlUserCommand` and `CreateSubscribeUserCommand` for the same reason the program
 /// validates both through one helper: the two must not drift.
 ///
 /// `proof_owner` is the key the proof has to name. The program binds the proof to the *effective

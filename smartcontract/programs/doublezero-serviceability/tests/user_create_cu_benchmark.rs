@@ -1,7 +1,7 @@
 //! CU cost of RFC-27 proof validation on the user-creation path.
 //!
 //! Sysvar introspection plus message reconstruction lands on top of the allocation work
-//! `CreateUser` already does, and user creation is the busiest instruction in the program. This
+//! `CreateIbrlUser` already does, and user creation is the busiest instruction in the program. This
 //! measures the delta rather than guessing at it.
 //!
 //! Run under SBF — CU under the native processor is not meaningful:
@@ -27,7 +27,7 @@ use doublezero_serviceability::{
         exchange::create::ExchangeCreateArgs,
         globalstate::{setauthority::SetAuthorityArgs, setfeatureflags::SetFeatureFlagsArgs},
         location::create::LocationCreateArgs,
-        user::create::UserCreateArgs,
+        user::create::UserCreateIbrlArgs,
     },
     resource::ResourceType,
     state::{
@@ -63,7 +63,7 @@ const PROGRAM_ID: Pubkey = Pubkey::new_from_array([
 const PAYER_SEED: [u8; 32] = [7u8; 32];
 const VERIFIER_SEED: [u8; 32] = [9u8; 32];
 
-/// Measures `CreateUser` with and without a proof and prints both, so the PR can quote a delta
+/// Measures `CreateIbrlUser` with and without a proof and prints both, so the PR can quote a delta
 /// rather than an absolute nobody can calibrate.
 #[tokio::test]
 #[ignore = "CU numbers are only meaningful under SBF; see the module docs"]
@@ -71,7 +71,7 @@ async fn benchmark_create_user_with_and_without_proof() {
     let without = measure(false).await;
     let with = measure(true).await;
 
-    println!("CreateUser CU");
+    println!("CreateIbrlUser CU");
     println!("  without proof: {without}");
     println!("  with proof:    {with}");
     println!("  delta:         {}", with as i64 - without as i64);
@@ -81,7 +81,7 @@ async fn benchmark_create_user_with_and_without_proof() {
     assert!(with < 1_400_000, "proof validation must fit the CU budget");
 }
 
-/// One measured `CreateUser`, optionally carrying a proof and its Ed25519 instruction.
+/// One measured `CreateIbrlUser`, optionally carrying a proof and its Ed25519 instruction.
 ///
 /// `set_compute_max_units` is deliberately not used: it pins the runtime ComputeBudget to defaults
 /// and silently overrides the per-transaction limit requested below.
@@ -317,7 +317,7 @@ async fn measure(with_proof: bool) -> u64 {
     }
     instructions.push(Instruction::new_with_bytes(
         program_id,
-        &borsh::to_vec(&DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        &borsh::to_vec(&DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
             client_ip: CLIENT_IP,
@@ -337,6 +337,6 @@ async fn measure(with_proof: bool) -> u64 {
         .process_transaction_with_metadata(transaction)
         .await
         .expect("banks client failure");
-    outcome.result.expect("CreateUser must succeed");
+    outcome.result.expect("CreateIbrlUser must succeed");
     outcome.metadata.expect("metadata").compute_units_consumed
 }

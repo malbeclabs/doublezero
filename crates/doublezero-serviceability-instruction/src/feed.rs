@@ -40,8 +40,9 @@ use solana_program::{
 /// The program finds the Exchange account by its address and checks that the exchange is
 /// activated. It goes after the Permission account because a program from before that check reads
 /// the first account after the name's Index account as the Permission account, and ignores any
-/// account after it. Clients and the program can then upgrade in either order. A catalog create
-/// does not send the Exchange account.
+/// account after it. So upgrade clients before the program: the new program refuses a bonded
+/// create from an old client that does not send the account. A catalog create does not send the
+/// Exchange account.
 ///
 /// The feed PDA is derived from `args.code` and `args.exchange`. The program reads the feed's
 /// groups from their accounts and adds one to the feed count of each, so `args.group_count` is

@@ -27,6 +27,9 @@ pub trait DoubleZeroClient {
     fn get_account(&self, pubkey: Pubkey) -> eyre::Result<Account>;
     fn get_minimum_balance_for_rent_exemption(&self, data_len: usize) -> eyre::Result<u64>;
     fn get_multiple_accounts(&self, pubkeys: Vec<Pubkey>) -> eyre::Result<Vec<Option<Account>>>;
+    /// Reads one account from the RPC on every call, without the client's Permission account
+    /// cache. `None` when the account does not exist.
+    fn get_account_uncached(&self, pubkey: Pubkey) -> eyre::Result<Option<Account>>;
     fn transfer_sol(&self, to: Pubkey, lamports: u64) -> eyre::Result<Signature>;
     fn get_program_accounts(
         &self,

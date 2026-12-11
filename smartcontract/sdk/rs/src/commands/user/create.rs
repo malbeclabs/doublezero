@@ -30,6 +30,10 @@ use std::net::Ipv4Addr;
 ///
 /// The account goes after `[payer, system]` and before the Instructions sysvar that an RFC-27
 /// proof adds, because the program peels the sysvar first and then the Permission account.
+///
+/// The lookup skips the client's Permission account cache. That cache resets only when the same
+/// client creates or deletes a Permission account, so a long-lived client would miss a grant that
+/// another key made, and strict mode would then refuse the user.
 fn with_payer_permission(
     client: &dyn DoubleZeroClient,
     mut ix: Instruction,
@@ -38,10 +42,7 @@ fn with_payer_permission(
     let program_id = client.get_program_id();
     let (permission_pk, _) = get_permission_pda(&program_id, &client.get_payer());
     let holds_permission = client
-        .get_multiple_accounts(vec![permission_pk])?
-        .into_iter()
-        .next()
-        .flatten()
+        .get_account_uncached(permission_pk)?
         .is_some_and(|account| account.owner == program_id);
     if holds_permission {
         let at = ix.accounts.len() - usize::from(has_ip_proof);
@@ -437,16 +438,16 @@ mod tests {
         let program_id = client.get_program_id();
         let (permission_pk, _) = get_permission_pda(&program_id, &client.get_payer());
         client
-            .expect_get_multiple_accounts()
-            .with(predicate::eq(vec![permission_pk]))
+            .expect_get_account_uncached()
+            .with(predicate::eq(permission_pk))
             .returning(move |_| {
-                Ok(vec![present.then(|| Account {
+                Ok(present.then(|| Account {
                     lamports: 1,
                     data: vec![0; 8],
                     owner: program_id,
                     executable: false,
                     rent_epoch: 0,
-                })])
+                }))
             });
     }
 

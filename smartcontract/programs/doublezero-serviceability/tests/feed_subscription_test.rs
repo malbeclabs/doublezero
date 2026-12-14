@@ -2292,6 +2292,47 @@ async fn test_private_group_user_gives_back_its_pass_seat_when_it_leaves_its_las
     assert_eq!(seat_users(&pass, &feed), 0);
 }
 
+// The same leave through the instruction crate: the builder places the private group, read-only,
+// after the departing groups and before the payer, where the processor reads kept groups.
+#[tokio::test]
+async fn test_kept_groups_builder_gives_back_the_pass_seat() {
+    let mut fixture = setup([100, 0, 0, 80]).await;
+    let exchange = fixture.exchange_pubkey;
+    let private_group = fixture.groups[0];
+    let feed_group = fixture.groups[1];
+    make_group_private(&mut fixture, private_group).await;
+    add_group_to_subscriber_allowlist(&mut fixture, private_group).await;
+    let feed = create_feed(&mut fixture, "feed1", exchange, vec![feed_group]).await;
+    set_accesspass_feeds(&mut fixture, vec![seat(feed, 1)]).await;
+    create_private_group_user(&mut fixture, private_group).await;
+    join(&mut fixture, &[feed], &[feed_group]).await.unwrap();
+    assert_eq!(read_pass(&mut fixture).await.public_multicast_user_count, 1);
+
+    let mut instructions = dzi::compute_budget_prelude().to_vec();
+    instructions.push(dzi::multicastgroup::unsubscribe_feed_with_kept_groups(
+        &fixture.program_id,
+        &fixture.payer.pubkey(),
+        &fixture.accesspass_pubkey,
+        &fixture.user_pubkey,
+        &fixture.device_pubkey,
+        &[feed],
+        &[],
+        &[feed_group],
+        &[private_group],
+    ));
+    process_instructions(&mut fixture.banks_client, &instructions, &fixture.payer)
+        .await
+        .unwrap();
+
+    let user = read_user(&mut fixture).await;
+    assert_eq!(user.subscribers, vec![private_group]);
+    assert!(user.feed_pks.is_empty());
+    assert!(!user.holds_pass_seat);
+    let pass = read_pass(&mut fixture).await;
+    assert_eq!(pass.public_multicast_user_count, 0);
+    assert_eq!(seat_users(&pass, &feed), 0);
+}
+
 #[tokio::test]
 async fn test_user_on_a_public_group_keeps_its_pass_seat_when_it_leaves_its_last_feed() {
     let mut fixture = setup([100, 0, 0, 60]).await;

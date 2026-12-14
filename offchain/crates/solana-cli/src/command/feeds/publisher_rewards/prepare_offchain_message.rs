@@ -3,11 +3,15 @@ use std::{io::Write, time::Duration};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
 use doublezero_cli_core::CliContext;
-use doublezero_solana_client_tools::rpc::SolanaConnectionOptions;
-use doublezero_solana_sdk::feed_subscription::{
-    ID, types::ConfigureFeedPublisherRewardsAuthMessage,
+use doublezero_solana_client_tools::{
+    account::zero_copy::ZeroCopyAccountOwnedData, rpc::SolanaConnectionOptions,
 };
-use solana_sdk::pubkey::Pubkey;
+use doublezero_solana_sdk::feed_subscription::{
+    ID,
+    state::{FeedPublisherRewards, find_feed_publisher_rewards_address},
+    types::ConfigureFeedPublisherRewardsAuthMessage,
+};
+use solana_sdk::{account::Account, pubkey::Pubkey};
 
 use super::rewards_mint_arg::RewardsMintArg;
 
@@ -105,7 +109,26 @@ impl PrepareOffchainMessageCommand {
             .get_slot()
             .await
             .context("reading the current slot")?;
-        let deadline_slot = try_deadline_slot(current_slot, self.deadline_slot, self.valid_for)?;
+
+        let feed_publisher_rewards_key = find_feed_publisher_rewards_address(&self.node_id).0;
+        let feed_publisher_rewards_account = connection
+            .get_account_with_commitment(&feed_publisher_rewards_key, connection.commitment())
+            .await
+            .with_context(|| {
+                format!("reading the feed publisher rewards at {feed_publisher_rewards_key}")
+            })?
+            .value;
+        let last_accepted_deadline_slot = try_last_accepted_deadline_slot(
+            &feed_publisher_rewards_key,
+            feed_publisher_rewards_account,
+        )?;
+
+        let deadline_slot = try_deadline_slot(
+            current_slot,
+            last_accepted_deadline_slot,
+            self.deadline_slot,
+            self.valid_for,
+        )?;
 
         let hex = ConfigureFeedPublisherRewardsAuthMessage {
             program_id: *ID,
@@ -163,10 +186,32 @@ impl PrepareOffchainMessageCommand {
     }
 }
 
-/// The deadline slot to sign, refused when the program would refuse it: already passed, or more
-/// than `MAX_DEADLINE_SLOTS_AHEAD` past the current slot.
+fn try_last_accepted_deadline_slot(
+    feed_publisher_rewards_key: &Pubkey,
+    feed_publisher_rewards_account: Option<Account>,
+) -> Result<u64> {
+    feed_publisher_rewards_account
+        // Anyone can send SOL to the address before the program creates the account there.
+        .filter(|account| account.owner == *ID)
+        .map(|account| {
+            ZeroCopyAccountOwnedData::<FeedPublisherRewards>::from_account(&account)
+                .map(|feed_publisher_rewards| feed_publisher_rewards.last_accepted_deadline_slot)
+                .with_context(|| {
+                    format!(
+                        "the feed publisher rewards at {feed_publisher_rewards_key} is malformed"
+                    )
+                })
+        })
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+/// The deadline slot to sign, refused when the program would refuse it: already passed, more
+/// than `MAX_DEADLINE_SLOTS_AHEAD` past the current slot, or not above the deadline of the
+/// signature the program accepted last for this validator.
 fn try_deadline_slot(
     current_slot: u64,
+    last_accepted_deadline_slot: u64,
     deadline_slot: Option<u64>,
     valid_for: Option<Duration>,
 ) -> Result<u64> {
@@ -186,30 +231,41 @@ fn try_deadline_slot(
         accepted_deadline_slots.start(),
         accepted_deadline_slots.end()
     );
+    ensure!(
+        deadline_slot > last_accepted_deadline_slot,
+        "deadline slot {deadline_slot} is not above {last_accepted_deadline_slot}, the deadline \
+         of the signature the feed program accepted last for this validator. Pass a \
+         `--deadline-slot` above {last_accepted_deadline_slot}"
+    );
     Ok(deadline_slot)
 }
 
 #[cfg(test)]
 mod tests {
+    use doublezero_solana_sdk::{DISCRIMINATOR_LEN, PrecomputedDiscriminator};
+
     use super::*;
 
     #[test]
     fn test_deadline_slot_defaults_to_an_hour_of_nominal_slots() {
         // 3,600,000 ms / 350 ms = 10,285 slots, truncated.
-        assert_eq!(try_deadline_slot(100, None, None).unwrap(), 100 + 10_285);
+        assert_eq!(try_deadline_slot(100, 0, None, None).unwrap(), 100 + 10_285);
         // 1,800,000 ms / 350 ms = 5,142 slots, truncated.
         assert_eq!(
-            try_deadline_slot(100, None, Some(Duration::from_secs(30 * 60))).unwrap(),
+            try_deadline_slot(100, 0, None, Some(Duration::from_secs(30 * 60))).unwrap(),
             100 + 5_142
         );
-        assert_eq!(try_deadline_slot(100, Some(500), None).unwrap(), 500);
+        assert_eq!(try_deadline_slot(100, 0, Some(500), None).unwrap(), 500);
     }
 
     #[test]
     fn test_deadline_slot_refuses_what_the_program_refuses() {
-        assert_eq!(try_deadline_slot(1_000, Some(1_000), None).unwrap(), 1_000);
         assert_eq!(
-            try_deadline_slot(1_000, Some(1_000 + 216_000), None).unwrap(),
+            try_deadline_slot(1_000, 0, Some(1_000), None).unwrap(),
+            1_000
+        );
+        assert_eq!(
+            try_deadline_slot(1_000, 0, Some(1_000 + 216_000), None).unwrap(),
             217_000
         );
 
@@ -224,7 +280,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                try_deadline_slot(1_000, deadline_slot, valid_for)
+                try_deadline_slot(1_000, 0, deadline_slot, valid_for)
                     .unwrap_err()
                     .to_string(),
                 format!(
@@ -233,5 +289,69 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn test_deadline_slot_refuses_what_a_later_signature_superseded() {
+        // A signature with deadline 103,000 landed, so the one-hour default at slot 90,000 gives
+        // 100,285, which the program refuses.
+        assert_eq!(
+            try_deadline_slot(90_000, 103_000, None, None)
+                .unwrap_err()
+                .to_string(),
+            "deadline slot 100285 is not above 103000, the deadline of the signature the feed \
+             program accepted last for this validator. Pass a `--deadline-slot` above 103000"
+        );
+        assert_eq!(
+            try_deadline_slot(90_000, 103_000, Some(103_000), None)
+                .unwrap_err()
+                .to_string(),
+            "deadline slot 103000 is not above 103000, the deadline of the signature the feed \
+             program accepted last for this validator. Pass a `--deadline-slot` above 103000"
+        );
+        assert_eq!(
+            try_deadline_slot(90_000, 103_000, Some(103_001), None).unwrap(),
+            103_001
+        );
+    }
+
+    #[test]
+    fn test_last_accepted_deadline_slot_skips_an_account_the_program_does_not_own() {
+        let feed_publisher_rewards_key = Pubkey::new_unique();
+
+        assert_eq!(
+            try_last_accepted_deadline_slot(&feed_publisher_rewards_key, None).unwrap(),
+            0
+        );
+
+        // Someone sent 0.001 SOL to the address before the program created the account.
+        let funded_account = Account {
+            lamports: 1_000_000,
+            owner: solana_sdk_ids::system_program::ID,
+            ..Default::default()
+        };
+        assert_eq!(
+            try_last_accepted_deadline_slot(&feed_publisher_rewards_key, Some(funded_account))
+                .unwrap(),
+            0
+        );
+
+        let mut data = FeedPublisherRewards::discriminator_slice().to_vec();
+        // The program's 176-byte account, with the last accepted deadline slot at byte 112.
+        data.resize(DISCRIMINATOR_LEN + 176, 0);
+        data[DISCRIMINATOR_LEN + 112..][..8].copy_from_slice(&103_000_u64.to_le_bytes());
+        let feed_publisher_rewards_account = Account {
+            data,
+            owner: *ID,
+            ..Default::default()
+        };
+        assert_eq!(
+            try_last_accepted_deadline_slot(
+                &feed_publisher_rewards_key,
+                Some(feed_publisher_rewards_account)
+            )
+            .unwrap(),
+            103_000
+        );
     }
 }

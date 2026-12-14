@@ -321,6 +321,48 @@ pub fn unsubscribe_feed(
     retained: &[Pubkey],
     groups: &[Pubkey],
 ) -> Instruction {
+    unsubscribe_feed_with_kept_groups(
+        program_id,
+        payer,
+        accesspass,
+        user,
+        device,
+        targets,
+        retained,
+        groups,
+        &[],
+    )
+}
+
+/// `UnsubscribeFeed` (variant 118) for a leave that ends the user's last feed.
+///
+/// Accounts: `[accesspass, user, globalstate, device, targets.., retained.., groups.., kept_groups..]`.
+///
+/// `kept_groups` is every multicast group the user still holds as a publisher or subscriber once
+/// the departing feeds' groups are gone, read-only. The processor reads them only when the user
+/// leaves its last feed: if every kept group is private, it releases the user's pass seat. Passing
+/// none in that case keeps the seat whenever the user still holds a group. Pass none when the
+/// user keeps a feed: the processor rejects kept groups then. Otherwise this is
+/// [`unsubscribe_feed`].
+///
+/// `groups` must be exactly the groups this leave drops. The processor works out that list
+/// itself and reads every account after it as a kept group, so an extra departing group becomes a
+/// kept group and the call fails with `InvalidArgument`.
+///
+/// A last-feed leave of one feed fits one transaction with at most 23 departing and kept groups
+/// together: with a feed's 20 groups departing, 3 kept groups fit.
+#[allow(clippy::too_many_arguments)]
+pub fn unsubscribe_feed_with_kept_groups(
+    program_id: &Pubkey,
+    payer: &Pubkey,
+    accesspass: &Pubkey,
+    user: &Pubkey,
+    device: &Pubkey,
+    targets: &[Pubkey],
+    retained: &[Pubkey],
+    groups: &[Pubkey],
+    kept_groups: &[Pubkey],
+) -> Instruction {
     let (globalstate, _) = get_globalstate_pda(program_id);
     let mut accounts = vec![
         AccountMeta::new(*accesspass, false),
@@ -335,6 +377,11 @@ pub fn unsubscribe_feed(
             .map(|feed| AccountMeta::new_readonly(*feed, false)),
     );
     accounts.extend(groups.iter().map(|group| AccountMeta::new(*group, false)));
+    accounts.extend(
+        kept_groups
+            .iter()
+            .map(|group| AccountMeta::new_readonly(*group, false)),
+    );
 
     common::build_with_permission(
         program_id,
@@ -501,6 +548,77 @@ mod tests {
         );
         let tx_size = size(&ix);
         assert!(tx_size <= 1232, "worst-case leave is {tx_size} bytes");
+    }
+
+    #[test]
+    fn test_unsubscribe_feed_with_kept_groups() {
+        let pid = Pubkey::new_unique();
+        let payer = Pubkey::new_unique();
+        let [accesspass, user, device] = [(); 3].map(|_| Pubkey::new_unique());
+        let targets = [Pubkey::new_unique()];
+        let groups = [Pubkey::new_unique(), Pubkey::new_unique()];
+        let kept_groups = [Pubkey::new_unique()];
+        let (globalstate, _) = get_globalstate_pda(&pid);
+
+        let ix = unsubscribe_feed_with_kept_groups(
+            &pid,
+            &payer,
+            &accesspass,
+            &user,
+            &device,
+            &targets,
+            &[],
+            &groups,
+            &kept_groups,
+        );
+
+        assert_eq!(
+            ix.accounts,
+            vec![
+                AccountMeta::new(accesspass, false),
+                AccountMeta::new(user, false),
+                AccountMeta::new(globalstate, false),
+                AccountMeta::new_readonly(device, false),
+                AccountMeta::new_readonly(targets[0], false),
+                AccountMeta::new(groups[0], false),
+                AccountMeta::new(groups[1], false),
+                AccountMeta::new_readonly(kept_groups[0], false),
+                AccountMeta::new(payer, true),
+                AccountMeta::new(system_program::ID, false),
+                common::permission_meta(&pid, &payer),
+            ]
+        );
+        assert_eq!(
+            DoubleZeroInstruction::unpack(&ix.data).unwrap(),
+            DoubleZeroInstruction::UnsubscribeFeed(UnsubscribeFeedArgs {
+                feed_count: 1,
+                retained_feed_count: 0,
+            })
+        );
+        // With no kept groups it is the plain builder.
+        assert_eq!(
+            unsubscribe_feed_with_kept_groups(
+                &pid,
+                &payer,
+                &accesspass,
+                &user,
+                &device,
+                &targets,
+                &[],
+                &groups,
+                &[],
+            ),
+            unsubscribe_feed(
+                &pid,
+                &payer,
+                &accesspass,
+                &user,
+                &device,
+                &targets,
+                &[],
+                &groups
+            )
+        );
     }
 
     #[test]
@@ -850,5 +968,38 @@ mod tests {
         );
         assert_eq!(remove_sub.data[0], 57);
         assert_eq!(remove_sub.accounts, remove_expected);
+    }
+    #[test]
+    fn test_last_feed_leave_fits_23_departing_and_kept_groups() {
+        use doublezero_serviceability::processors::feed::create::MAX_FEED_GROUPS;
+
+        let pid = Pubkey::new_unique();
+        let payer = Pubkey::new_unique();
+        let size = |kept: usize| {
+            let groups: Vec<Pubkey> = (0..MAX_FEED_GROUPS).map(|_| Pubkey::new_unique()).collect();
+            let kept_groups: Vec<Pubkey> = (0..kept).map(|_| Pubkey::new_unique()).collect();
+            let ix = unsubscribe_feed_with_kept_groups(
+                &pid,
+                &payer,
+                &Pubkey::new_unique(),
+                &Pubkey::new_unique(),
+                &Pubkey::new_unique(),
+                &[Pubkey::new_unique()],
+                &[],
+                &groups,
+                &kept_groups,
+            );
+            assert_eq!(
+                ix.accounts.last(),
+                Some(&common::permission_meta(&pid, &payer))
+            );
+            let mut instructions = common::compute_budget_prelude().to_vec();
+            instructions.push(ix);
+            let message = solana_sdk::message::Message::new(&instructions, Some(&payer));
+            // One byte of signature count plus one 64-byte signature plus the message.
+            1 + 64 + message.serialize().len()
+        };
+        assert!(size(23 - MAX_FEED_GROUPS) <= 1232);
+        assert!(size(24 - MAX_FEED_GROUPS) > 1232);
     }
 }

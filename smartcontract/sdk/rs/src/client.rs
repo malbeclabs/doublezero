@@ -755,6 +755,15 @@ impl DoubleZeroClient for DZClient {
         self.get_multiple_accounts(&pubkeys)
     }
 
+    fn get_account_uncached(&self, pubkey: Pubkey) -> eyre::Result<Option<Account>> {
+        let accounts = (|| self.client.get_multiple_accounts(&[pubkey]))
+            .retry(Self::rpc_retry_builder())
+            .when(Self::is_retryable_rpc_error)
+            .call()
+            .map_err(|e| eyre!(e))?;
+        Ok(accounts.into_iter().next().flatten())
+    }
+
     fn transfer_sol(&self, to: Pubkey, lamports: u64) -> eyre::Result<Signature> {
         self.transfer_sol(to, lamports)
     }

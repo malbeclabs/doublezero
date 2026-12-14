@@ -14,6 +14,7 @@ use crate::{
     state::{
         accounttype::AccountType,
         bond_mirror::{stream_code_hash, BondMirror},
+        exchange::{Exchange, ExchangeStatus},
         feature_flags::{is_feature_enabled, FeatureFlag},
         feed::{Feed, FeedChain, FeedStatus},
         globalstate::GlobalState,
@@ -92,8 +93,15 @@ pub fn process_create_feed(
         accounts_iter,
     );
     // The Index account of the feed's name, which the feed claims. Optional for older clients.
-    let (name_index_account, authorize_candidates) =
-        split_feed_name_index(program_id, &value.name, rest)?;
+    let (name_index_account, rest) = split_feed_name_index(program_id, &value.name, rest)?;
+    // The Exchange account of a bonded feed, which the create checks. A catalog create keeps its
+    // whole tail for `authorize`, as before: its exchange is not checked, and an account at the
+    // exchange address may be the payer's Permission account.
+    let (exchange_account, authorize_candidates) = if value.builder == Pubkey::default() {
+        (None, rest)
+    } else {
+        split_feed_exchange(&value.exchange, rest)?
+    };
 
     assert!(payer_account.is_signer, "Payer must be a signer");
     assert_eq!(
@@ -161,6 +169,10 @@ pub fn process_create_feed(
     if value.exchange == Pubkey::default() {
         msg!("Feed exchange must be a real metro, not the default pubkey");
         return Err(DoubleZeroError::InvalidArgument.into());
+    }
+    // A bonded feed takes one of its bond's feed slots for good, so its exchange must be real.
+    if value.builder != Pubkey::default() {
+        check_feed_exchange(program_id, &value.exchange, exchange_account)?;
     }
 
     let code =
@@ -238,6 +250,66 @@ pub fn process_create_feed(
 
     msg!("Created feed: {} @ {}", code, value.exchange);
 
+    Ok(())
+}
+
+/// Find the account at `exchange` in `tail`, and return it with the rest of `tail`.
+///
+/// The account is found by its address rather than its place. A client sends it after the
+/// Permission account, where a program from before this check ignores it. It is taken out of the
+/// rest so an admin's bonded create still gives `authorize` the Permission account. A second copy
+/// is refused.
+fn split_feed_exchange<'a, 'b: 'a>(
+    exchange: &Pubkey,
+    tail: Vec<&'a AccountInfo<'b>>,
+) -> Result<(Option<&'a AccountInfo<'b>>, Vec<&'a AccountInfo<'b>>), ProgramError> {
+    let (found, rest): (Vec<_>, Vec<_>) = tail
+        .into_iter()
+        .partition(|account| account.key == exchange);
+    if found.len() > 1 {
+        msg!(
+            "Pass the Exchange account {} once, not {} times",
+            exchange,
+            found.len()
+        );
+        return Err(DoubleZeroError::InvalidArgument.into());
+    }
+    Ok((found.into_iter().next(), rest))
+}
+
+/// Refuse a bonded feed whose exchange is not an activated Exchange account of this program.
+fn check_feed_exchange(
+    program_id: &Pubkey,
+    exchange: &Pubkey,
+    exchange_account: Option<&AccountInfo>,
+) -> Result<(), DoubleZeroError> {
+    let Some(account) = exchange_account else {
+        msg!("A bonded feed must pass its Exchange account {}", exchange);
+        return Err(DoubleZeroError::FeedExchangeInvalid);
+    };
+    // Read the account type first. A full decode of another account type can read a length from
+    // its bytes and stop the program before it finds the wrong type.
+    let is_exchange = account.owner == program_id
+        && account.try_borrow_data().is_ok_and(|data| {
+            data.first().copied().map(AccountType::from) == Some(AccountType::Exchange)
+        });
+    let exchange_state = if is_exchange {
+        Exchange::try_from(account).ok()
+    } else {
+        None
+    };
+    let Some(exchange_state) = exchange_state else {
+        msg!("Account {} is not an Exchange", exchange);
+        return Err(DoubleZeroError::FeedExchangeInvalid);
+    };
+    if exchange_state.status != ExchangeStatus::Activated {
+        msg!(
+            "Exchange {} is {}; a bonded feed needs an activated exchange",
+            exchange,
+            exchange_state.status
+        );
+        return Err(DoubleZeroError::FeedExchangeInvalid);
+    }
     Ok(())
 }
 

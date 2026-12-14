@@ -401,6 +401,7 @@ async fn create_bonded_feed(
             group_metas(&groups),
             vec![AccountMeta::new(mirror_pubkey, false)],
             vec![feed_name_meta(&fixture.program_id, code)],
+            vec![AccountMeta::new_readonly(exchange, false)],
         ]
         .concat(),
     )

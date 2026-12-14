@@ -210,6 +210,7 @@ async fn test_update_multicastgroup_with_onchain_reallocation() {
             feed_count: None,
             expected_private_caps_hash: None,
             autosubscribe: None,
+            expected_code: None,
         }),
         vec![
             AccountMeta::new(mgroup_pubkey, false),

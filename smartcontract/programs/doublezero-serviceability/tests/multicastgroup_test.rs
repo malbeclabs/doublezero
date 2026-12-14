@@ -82,6 +82,7 @@ async fn test_multicastgroup_deactivate_fails_when_counts_nonzero() {
             feed_count: None,
             expected_private_caps_hash: None,
             autosubscribe: None,
+            expected_code: None,
         }),
         vec![
             AccountMeta::new(multicastgroup_pubkey, false),
@@ -423,6 +424,7 @@ async fn test_delete_multicastgroup_fails_with_active_publishers_or_subscribers(
             feed_count: None,
             expected_private_caps_hash: None,
             autosubscribe: None,
+            expected_code: None,
         }),
         vec![
             AccountMeta::new(multicastgroup_pubkey, false),
@@ -477,6 +479,7 @@ async fn test_delete_multicastgroup_fails_with_active_publishers_or_subscribers(
             feed_count: None,
             expected_private_caps_hash: None,
             autosubscribe: None,
+            expected_code: None,
         }),
         vec![
             AccountMeta::new(multicastgroup_pubkey, false),
@@ -531,6 +534,7 @@ async fn test_delete_multicastgroup_fails_with_active_publishers_or_subscribers(
             feed_count: None,
             expected_private_caps_hash: None,
             autosubscribe: None,
+            expected_code: None,
         }),
         vec![
             AccountMeta::new(multicastgroup_pubkey, false),

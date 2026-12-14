@@ -3,12 +3,17 @@ use crate::{
     error::DoubleZeroError,
     pda::get_resource_extension_pda,
     processors::{
+        index::{create::create_index_account, release_index},
+        multicastgroup::split_code_index,
         resource::{allocate_specific_ip, deallocate_ip},
         validation::validate_program_account,
     },
     resource::ResourceType,
+    seeds::SEED_MULTICAST_GROUP,
     serializer::try_acc_write,
-    state::{globalstate::GlobalState, multicastgroup::*, permission::permission_flags},
+    state::{
+        globalstate::GlobalState, index::Index, multicastgroup::*, permission::permission_flags,
+    },
 };
 use borsh::{BorshDeserialize, BorshSerialize};
 use borsh_incremental::BorshDeserializeIncremental;
@@ -56,14 +61,18 @@ pub struct MulticastGroupUpdateArgs {
     /// `None` keeps the stored value.
     #[incremental(default = None)]
     pub autosubscribe: Option<u8>,
+    /// The group's code as the caller read it. When set, the update fails if the code changed
+    /// since then, so a stale caller cannot undo a newer rename.
+    #[incremental(default = None)]
+    pub expected_code: Option<String>,
 }
 
 impl fmt::Debug for MulticastGroupUpdateArgs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "code: {:?}, multicast_ip: {:?}, max_bandwidth: {:?}, publisher_count: {:?}, subscriber_count: {:?}, use_onchain_allocation: {}, owner: {:?}, private: {:?}, max_publishers: {:?}, max_subscribers: {:?}, feed_count: {:?}, expected_private_caps_hash: {:?}, autosubscribe: {:?}",
-            self.code, self.multicast_ip, self.max_bandwidth, self.publisher_count, self.subscriber_count, self.use_onchain_allocation, self.owner, self.private, self.max_publishers, self.max_subscribers, self.feed_count, self.expected_private_caps_hash, self.autosubscribe
+            "code: {:?}, multicast_ip: {:?}, max_bandwidth: {:?}, publisher_count: {:?}, subscriber_count: {:?}, use_onchain_allocation: {}, owner: {:?}, private: {:?}, max_publishers: {:?}, max_subscribers: {:?}, feed_count: {:?}, expected_private_caps_hash: {:?}, autosubscribe: {:?}, expected_code: {:?}",
+            self.code, self.multicast_ip, self.max_bandwidth, self.publisher_count, self.subscriber_count, self.use_onchain_allocation, self.owner, self.private, self.max_publishers, self.max_subscribers, self.feed_count, self.expected_private_caps_hash, self.autosubscribe, self.expected_code
         )
     }
 }
@@ -121,19 +130,58 @@ pub fn process_update_multicastgroup(
         multicastgroup_account.is_writable,
         "PDA Account is not writable"
     );
-    // Parse the global state account & check if the payer is in the allowlist
     let globalstate = GlobalState::load(program_id, globalstate_account)?;
+    let mut multicastgroup: MulticastGroup = MulticastGroup::try_from(multicastgroup_account)?;
+
+    // A code change takes the Index accounts of the current and the new code, after the payer's
+    // Permission account, where a program from before codes were claimed ignores them. The group
+    // claims the new code and gives back the current one. Two codes that differ only in ASCII case
+    // share one account, and the group then claims the code if it has no claim yet. The accounts
+    // are optional, so an older client still renames a group, but without them the group neither
+    // claims nor gives back a code.
+    let tail: Vec<&AccountInfo> = accounts_iter.collect();
+    let (current_index, new_index, rest) = match &value.code {
+        Some(code) if !multicastgroup.code.eq_ignore_ascii_case(code) => {
+            let (current, rest) = split_code_index(program_id, &multicastgroup.code, tail)?;
+            let (new, rest) = split_code_index(program_id, code, rest)?;
+            (current, new, rest)
+        }
+        Some(code) => {
+            let (same, rest) = split_code_index(program_id, code, tail)?;
+            (None, same, rest)
+        }
+        None => (None, None, tail),
+    };
     // Authorization: MULTICAST_ADMIN (Permission account) or foundation/sentinel (legacy).
     authorize(
         program_id,
-        accounts_iter,
+        &mut rest.into_iter(),
         payer_account.key,
         &globalstate,
         permission_flags::MULTICAST_ADMIN,
     )?;
 
-    // Parse the multicastgroup account
-    let mut multicastgroup: MulticastGroup = MulticastGroup::try_from(multicastgroup_account)?;
+    // One account alone would claim the new code and keep the old claim, or give back the old
+    // code and claim nothing.
+    let renames = value
+        .code
+        .as_ref()
+        .is_some_and(|code| !multicastgroup.code.eq_ignore_ascii_case(code));
+    if renames && current_index.is_some() != new_index.is_some() {
+        msg!("A code change takes the Index accounts of both the current and the new code, or neither");
+        return Err(DoubleZeroError::InvalidArgument.into());
+    }
+    if let Some(expected_code) = &value.expected_code {
+        if &multicastgroup.code != expected_code {
+            msg!(
+                "Multicast group {} has the code {}, not {}. Read the group again",
+                multicastgroup_account.key,
+                multicastgroup.code,
+                expected_code
+            );
+            return Err(DoubleZeroError::InvalidArgument.into());
+        }
+    }
 
     if let Some(expected) = value.expected_private_caps_hash {
         if expected
@@ -152,8 +200,18 @@ pub fn process_update_multicastgroup(
     }
 
     if let Some(ref code) = value.code {
-        multicastgroup.code =
-            validate_account_code(code).map_err(|_| DoubleZeroError::InvalidAccountCode)?;
+        let code = validate_account_code(code).map_err(|_| DoubleZeroError::InvalidAccountCode)?;
+        if let Some(new_index) = new_index {
+            claim_code(
+                program_id,
+                new_index,
+                multicastgroup_account,
+                payer_account,
+                system_program,
+                &code,
+            )?;
+        }
+        multicastgroup.code = code;
     }
     if let Some(ref multicast_ip) = value.multicast_ip {
         // Handle onchain allocation for IP changes
@@ -242,9 +300,46 @@ pub fn process_update_multicastgroup(
         payer_account,
         accounts,
     )?;
+    // Give back the old code last. The release moves lamports by hand, and the runtime refuses a
+    // later call to the system program, such as the one that grows an account, after that.
+    if let Some(current_index) = current_index {
+        release_index(
+            program_id,
+            current_index,
+            multicastgroup_account.key,
+            payer_account,
+        )?;
+    }
 
     #[cfg(test)]
     msg!("Updated: {:?}", multicastgroup);
 
     Ok(())
+}
+
+/// Claim `code` for the group, unless the group already holds the claim. A code another group
+/// holds is refused with `AccountAlreadyInitialized`, as at create.
+fn claim_code<'a>(
+    program_id: &Pubkey,
+    index_account: &AccountInfo<'a>,
+    group_account: &AccountInfo<'a>,
+    payer_account: &AccountInfo<'a>,
+    system_program: &AccountInfo<'a>,
+    code: &str,
+) -> ProgramResult {
+    if !index_account.data_is_empty()
+        && index_account.owner == program_id
+        && Index::try_from(index_account)?.pk == *group_account.key
+    {
+        return Ok(());
+    }
+    create_index_account(
+        program_id,
+        index_account,
+        group_account,
+        payer_account,
+        system_program,
+        SEED_MULTICAST_GROUP,
+        code,
+    )
 }

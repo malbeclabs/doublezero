@@ -1,0 +1,408 @@
+use crate::{
+    doublezerocommand::CliCommand,
+    requirements::{CHECK_BALANCE, CHECK_ID_JSON},
+};
+use clap::Args;
+use doublezero_cli_core::CliContext;
+use doublezero_sdk::commands::{
+    index::create::CreateIndexCommand, multicastgroup::list::ListMulticastGroupCommand,
+};
+use doublezero_serviceability::{
+    pda::get_index_pda,
+    seeds::SEED_MULTICAST_GROUP,
+    state::{accounttype::AccountType, index::Index},
+};
+use solana_client::{
+    rpc_config::RpcProgramAccountsConfig,
+    rpc_filter::{Memcmp, MemcmpEncodedBytes, RpcFilterType},
+};
+use solana_sdk::pubkey::Pubkey;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{BufRead, Write},
+};
+use tabled::{settings::Style, Table, Tabled};
+
+/// Where an Index account stores the type of the account it names: after its own type and `pk`.
+const INDEX_ENTITY_TYPE_OFFSET: usize = 1 + 32;
+
+#[derive(Args, Debug)]
+pub struct GroupCodeMigrateCliCommand {
+    /// Claim without asking for confirmation
+    #[arg(short, long, default_value_t = false)]
+    pub yes: bool,
+    /// Print the codes to claim and the codes that cannot be claimed, and change nothing
+    #[arg(long, default_value_t = false)]
+    pub dry_run: bool,
+}
+
+#[derive(Tabled)]
+struct CodeClaim {
+    code: String,
+    group: Pubkey,
+}
+
+#[derive(Tabled)]
+struct CodeProblem {
+    code: String,
+    groups: String,
+    problem: String,
+}
+
+impl GroupCodeMigrateCliCommand {
+    pub async fn execute<C: CliCommand, W: Write, R: BufRead>(
+        self,
+        _ctx: &CliContext,
+        client: &C,
+        out: &mut W,
+        input: &mut R,
+    ) -> eyre::Result<()> {
+        client.check_requirements(CHECK_ID_JSON | CHECK_BALANCE)?;
+
+        let program_id = client.get_program_id();
+        let claims = scan_claims(client, &program_id)?;
+        // Group codes are unique without ASCII case, so one Index account serves every spelling.
+        let mut by_code: BTreeMap<String, Vec<(Pubkey, String)>> = BTreeMap::new();
+        for (pubkey, group) in client.list_multicastgroup(ListMulticastGroupCommand)? {
+            by_code
+                .entry(group.code.to_ascii_lowercase())
+                .or_default()
+                .push((pubkey, group.code));
+        }
+        // A claim can outlive every group with its code: an older client deletes or renames a
+        // group without giving the code back. Walk the claimed codes as well as the used ones.
+        let keys: BTreeSet<&String> = by_code.keys().chain(claims.keys()).collect();
+
+        let mut to_claim = Vec::new();
+        let mut problems = Vec::new();
+        for key in keys {
+            let mut groups = by_code.get(key).cloned().unwrap_or_default();
+            groups.sort();
+            let code = groups
+                .first()
+                .map_or_else(|| key.clone(), |(_, code)| code.clone());
+            let pubkeys: Vec<Pubkey> = groups.iter().map(|(pubkey, _)| *pubkey).collect();
+            let problem = match (claims.get(key), pubkeys.as_slice()) {
+                (Some(holder), [group]) if holder == group => continue,
+                (None, [group]) => {
+                    to_claim.push(CodeClaim {
+                        code,
+                        group: *group,
+                    });
+                    continue;
+                }
+                (Some(holder), _) if pubkeys.contains(holder) => format!(
+                    "{} groups use the code, and {holder} holds the claim",
+                    pubkeys.len()
+                ),
+                (Some(holder), _) => {
+                    format!("the claim names {holder}, which does not use the code")
+                }
+                (None, _) => format!(
+                    "{} groups use the code, so no group can claim it",
+                    pubkeys.len()
+                ),
+            };
+            problems.push(CodeProblem {
+                code,
+                groups: pubkeys
+                    .iter()
+                    .map(Pubkey::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                problem,
+            });
+        }
+
+        if !problems.is_empty() {
+            writeln!(
+                out,
+                "{} group code(s) need an admin. Rename the groups or delete the Index account, then run this command again:",
+                problems.len()
+            )?;
+            writeln!(
+                out,
+                "{}",
+                Table::new(&problems).with(Style::psql().remove_horizontals())
+            )?;
+        }
+        if to_claim.is_empty() {
+            writeln!(out, "No group code is left to claim.")?;
+            return Ok(());
+        }
+        writeln!(out, "{} group code(s) to claim:", to_claim.len())?;
+        writeln!(
+            out,
+            "{}",
+            Table::new(&to_claim).with(Style::psql().remove_horizontals())
+        )?;
+        if self.dry_run {
+            return Ok(());
+        }
+        if !self.yes {
+            write!(out, "Claim {} group code(s)? [y/N]: ", to_claim.len())?;
+            out.flush()?;
+            let mut answer = String::new();
+            input.read_line(&mut answer)?;
+            if !answer.trim().eq_ignore_ascii_case("y") {
+                writeln!(out)?;
+                eyre::bail!("the answer was not y, so nothing was changed");
+            }
+        }
+
+        let entity_seed = String::from_utf8(SEED_MULTICAST_GROUP.to_vec())?;
+        let mut failed = Vec::new();
+        for claim in &to_claim {
+            match client.create_index(CreateIndexCommand {
+                entity_seed: entity_seed.clone(),
+                key: claim.code.clone(),
+                entity_pubkey: claim.group,
+            }) {
+                Ok((signature, _)) => writeln!(out, "{}: Signature: {signature}", claim.code)?,
+                Err(err) => {
+                    writeln!(out, "{}: {err}", claim.code)?;
+                    failed.push(claim.code.clone());
+                }
+            }
+        }
+        if !failed.is_empty() {
+            eyre::bail!(
+                "{} group code(s) were not claimed: {}",
+                failed.len(),
+                failed.join(", ")
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Read every group code claim, keyed by the code in ASCII lowercase. The value is the group the
+/// claim names.
+fn scan_claims<C: CliCommand>(
+    client: &C,
+    program_id: &Pubkey,
+) -> eyre::Result<BTreeMap<String, Pubkey>> {
+    let config = RpcProgramAccountsConfig {
+        filters: Some(vec![
+            RpcFilterType::Memcmp(Memcmp::new(
+                0,
+                MemcmpEncodedBytes::Bytes(vec![AccountType::Index as u8]),
+            )),
+            RpcFilterType::Memcmp(Memcmp::new(
+                INDEX_ENTITY_TYPE_OFFSET,
+                MemcmpEncodedBytes::Bytes(vec![AccountType::MulticastGroup as u8]),
+            )),
+        ]),
+        ..Default::default()
+    };
+    let mut claims = BTreeMap::new();
+    for (pubkey, account) in client.get_program_accounts(program_id, config)? {
+        let index = Index::try_from(&account.data[..])?;
+        // Only the account at the address of its code is a code claim. An admin can create other
+        // Index accounts that name a group.
+        if get_index_pda(program_id, SEED_MULTICAST_GROUP, &index.key).0 == pubkey {
+            claims.insert(index.key.to_ascii_lowercase(), index.pk);
+        }
+    }
+    Ok(claims)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GroupCodeMigrateCliCommand;
+    use crate::{doublezerocommand::CliCommand, tests::utils::create_test_client};
+    use doublezero_cli_core::testing::{block_on, cli_context_default_for_tests};
+    use doublezero_sdk::{
+        commands::index::create::CreateIndexCommand, AccountType, MulticastGroup,
+    };
+    use doublezero_serviceability::{
+        pda::get_index_pda, seeds::SEED_MULTICAST_GROUP, state::index::Index,
+    };
+    use mockall::predicate;
+    use solana_sdk::{account::Account, pubkey::Pubkey, signature::Signature};
+    use std::collections::HashMap;
+
+    type MockClient = crate::doublezerocommand::MockCliCommand;
+
+    fn group(code: &str) -> MulticastGroup {
+        MulticastGroup {
+            account_type: AccountType::MulticastGroup,
+            code: code.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn claim(program_id: Pubkey, holder: Pubkey, code: &str) -> Account {
+        Account {
+            lamports: 1,
+            data: borsh::to_vec(&Index {
+                account_type: AccountType::Index,
+                pk: holder,
+                entity_account_type: AccountType::MulticastGroup,
+                key: code.to_ascii_lowercase(),
+                bump_seed: 255,
+            })
+            .unwrap(),
+            owner: program_id,
+            ..Account::default()
+        }
+    }
+
+    fn claim_entry(program_id: Pubkey, holder: Pubkey, code: &str) -> (Pubkey, Account) {
+        (
+            get_index_pda(&program_id, SEED_MULTICAST_GROUP, code).0,
+            claim(program_id, holder, code),
+        )
+    }
+
+    fn create_index(group: Pubkey, code: &str) -> CreateIndexCommand {
+        CreateIndexCommand {
+            entity_seed: "multicast".to_string(),
+            key: code.to_string(),
+            entity_pubkey: group,
+        }
+    }
+
+    /// Five groups and three claims:
+    /// - `mg-ams` has no claim, so the migration claims it.
+    /// - `mg-fra` holds its claim, so the migration skips it.
+    /// - `Dup` and `dup` share a code with no claim.
+    /// - `mg-lon` is claimed for a group that does not exist.
+    /// - `alpha` is claimed for `mg-fra`, and no group uses that code: an older client renamed
+    ///   the group without giving the code back.
+    fn fixture() -> (MockClient, Pubkey) {
+        let mut client = create_test_client();
+        let program_id = client.get_program_id();
+        let [ams, fra, dup_a, dup_b, lon] = [(); 5].map(|_| Pubkey::new_unique());
+        client.expect_check_requirements().returning(|_| Ok(()));
+        client.expect_list_multicastgroup().returning(move |_| {
+            Ok(HashMap::from([
+                (ams, group("mg-ams")),
+                (fra, group("mg-fra")),
+                (dup_a, group("Dup")),
+                (dup_b, group("dup")),
+                (lon, group("mg-lon")),
+            ]))
+        });
+        client.expect_get_program_accounts().returning(move |_, _| {
+            Ok(vec![
+                claim_entry(program_id, fra, "mg-fra"),
+                claim_entry(program_id, Pubkey::new_unique(), "mg-lon"),
+                claim_entry(program_id, fra, "alpha"),
+                // An Index account that names a group at another address is not a code claim.
+                (Pubkey::new_unique(), claim(program_id, ams, "mg-ams")),
+            ])
+        });
+        (client, ams)
+    }
+
+    fn run(
+        client: &MockClient,
+        cmd: GroupCodeMigrateCliCommand,
+        input: &str,
+    ) -> (eyre::Result<()>, String) {
+        let mut output = Vec::new();
+        let res = block_on(cmd.execute(
+            &cli_context_default_for_tests(),
+            client,
+            &mut output,
+            &mut input.as_bytes(),
+        ));
+        (res, String::from_utf8(output).unwrap())
+    }
+
+    #[test]
+    fn test_cli_migrate_group_code_claims_and_reports() {
+        let (mut client, ams) = fixture();
+        client
+            .expect_create_index()
+            .with(predicate::eq(create_index(ams, "mg-ams")))
+            .times(1)
+            .returning(|_| Ok((Signature::new_unique(), Pubkey::new_unique())));
+
+        let (res, output) = run(
+            &client,
+            GroupCodeMigrateCliCommand {
+                yes: true,
+                dry_run: false,
+            },
+            "",
+        );
+
+        assert!(res.is_ok(), "{res:?}\n{output}");
+        assert!(output.contains("3 group code(s) need an admin"), "{output}");
+        assert!(
+            output.contains("2 groups use the code, so no group can claim it"),
+            "{output}"
+        );
+        assert!(output.contains("mg-lon"), "{output}");
+        assert!(output.contains(" alpha "), "{output}");
+        assert_eq!(output.matches("which does not use the code").count(), 2);
+        assert!(output.contains("1 group code(s) to claim"), "{output}");
+        assert!(!output.contains("mg-fra"), "{output}");
+    }
+
+    #[test]
+    fn test_cli_migrate_group_code_dry_run_changes_nothing() {
+        let (mut client, _) = fixture();
+        client.expect_create_index().times(0);
+
+        let (res, output) = run(
+            &client,
+            GroupCodeMigrateCliCommand {
+                yes: false,
+                dry_run: true,
+            },
+            "",
+        );
+
+        assert!(res.is_ok(), "{res:?}");
+        assert!(output.contains("mg-ams"), "{output}");
+    }
+
+    #[test]
+    fn test_cli_migrate_group_code_refuses_an_answer_other_than_y() {
+        let (mut client, _) = fixture();
+        client.expect_create_index().times(0);
+
+        let (res, _) = run(
+            &client,
+            GroupCodeMigrateCliCommand {
+                yes: false,
+                dry_run: false,
+            },
+            "n\n",
+        );
+
+        assert_eq!(
+            res.unwrap_err().to_string(),
+            "the answer was not y, so nothing was changed"
+        );
+    }
+
+    #[test]
+    fn test_cli_migrate_group_code_reports_a_failed_claim_and_goes_on() {
+        let (mut client, _) = fixture();
+        client
+            .expect_create_index()
+            .returning(|_| Err(eyre::eyre!("account already in use")));
+
+        let (res, output) = run(
+            &client,
+            GroupCodeMigrateCliCommand {
+                yes: true,
+                dry_run: false,
+            },
+            "",
+        );
+
+        assert_eq!(
+            res.unwrap_err().to_string(),
+            "1 group code(s) were not claimed: mg-ams"
+        );
+        assert!(
+            output.contains("mg-ams: account already in use"),
+            "{output}"
+        );
+    }
+}

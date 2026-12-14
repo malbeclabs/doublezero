@@ -1,4 +1,4 @@
-use crate::DoubleZeroClient;
+use crate::{commands::multicastgroup::get::GetMulticastGroupCommand, DoubleZeroClient};
 use doublezero_program_common::validate_account_code;
 use doublezero_serviceability::processors::multicastgroup::update::{
     FeedCountUpdate, MulticastGroupUpdateArgs,
@@ -33,6 +33,20 @@ impl UpdateMulticastGroupCommand {
             .transpose()
             .map_err(|err| eyre::eyre!("invalid code: {err}"))?;
 
+        // A code change moves the group's code claim, so the program needs the current code. The
+        // update pins the code read here, so a rename in between fails rather than being undone.
+        let expected_code = match code {
+            Some(_) => Some(
+                GetMulticastGroupCommand {
+                    pubkey_or_code: self.pubkey.to_string(),
+                }
+                .execute(client)?
+                .1
+                .code,
+            ),
+            None => None,
+        };
+
         // The builder decides whether the multicast_group_block resource extension is needed and
         // sets `use_onchain_allocation` from `multicast_ip.is_some()`.
         client.send_transaction(update_multicast_group(
@@ -53,6 +67,7 @@ impl UpdateMulticastGroupCommand {
                 feed_count: self.feed_count,
                 expected_private_caps_hash: self.expected_private_caps_hash,
                 autosubscribe: self.autosubscribe,
+                expected_code,
             },
         ))
     }
@@ -65,7 +80,9 @@ mod tests {
         tests::utils::create_test_client, DoubleZeroClient,
     };
     use doublezero_serviceability::{
-        pda::get_location_pda, processors::multicastgroup::update::MulticastGroupUpdateArgs,
+        pda::get_location_pda,
+        processors::multicastgroup::update::MulticastGroupUpdateArgs,
+        state::{accountdata::AccountData, multicastgroup::MulticastGroup},
     };
     use doublezero_serviceability_instruction::multicastgroup::update_multicast_group;
     use mockall::predicate;
@@ -78,6 +95,16 @@ mod tests {
         let program_id = client.get_program_id();
         let payer = client.get_payer();
         let (pda_pubkey, _) = get_location_pda(&program_id, 1);
+        // A code change reads the group's current code, so the program can move its claim.
+        client
+            .expect_get()
+            .with(predicate::eq(pda_pubkey))
+            .returning(|_| {
+                Ok(AccountData::MulticastGroup(MulticastGroup {
+                    code: "old_group".to_string(),
+                    ..Default::default()
+                }))
+            });
 
         let expected = update_multicast_group(
             &program_id,
@@ -97,6 +124,7 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: None,
+                expected_code: Some("old_group".to_string()),
             },
         );
         client
@@ -158,6 +186,7 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: None,
+                expected_code: None,
             },
         );
         client

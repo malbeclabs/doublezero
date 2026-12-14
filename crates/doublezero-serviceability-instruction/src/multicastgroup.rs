@@ -39,7 +39,9 @@ use solana_program::{
 
 /// `CreateMulticastGroup` (variant 46).
 /// Accounts: `[mgroup, globalstate, multicast_group_block]`, plus the bond mirror and the Index
-/// account for `args.code` when `args.bond_ref` is set.
+/// account for `args.code` when `args.bond_ref` is set. On the admin path the Index account comes
+/// after the Permission account, where a program from before admin groups claimed their codes
+/// ignores it.
 ///
 /// `account_index` is the new group's index (`globalstate.account_index + 1`). A non-zero
 /// `bond_ref` asks the payer's own bond to admit the create in place of `MULTICAST_ADMIN`, and
@@ -61,18 +63,17 @@ pub fn create_multicast_group(
     args.use_onchain_allocation = true;
     // Derived from the args, as `create_feed` does, so a caller cannot pass the wrong accounts.
     // Both writable: the processor counts the group against the bond and claims its code.
-    let bonded_accounts = if args.bond_ref != Pubkey::default() {
+    let bonded = args.bond_ref != Pubkey::default();
+    let code_index = code_index_account(program_id, &args.code);
+    let bonded_accounts = if bonded {
         vec![
             AccountMeta::new(get_bond_mirror_pda(program_id, &args.bond_ref).0, false),
-            AccountMeta::new(
-                get_index_pda(program_id, SEED_MULTICAST_GROUP, &args.code).0,
-                false,
-            ),
+            code_index.clone(),
         ]
     } else {
         Vec::new()
     };
-    common::build_with_permission_after_system(
+    let mut ix = common::build_with_permission_after_system(
         program_id,
         DoubleZeroInstruction::CreateMulticastGroup(args),
         vec![
@@ -82,6 +83,18 @@ pub fn create_multicast_group(
         ],
         bonded_accounts,
         payer,
+    );
+    if !bonded {
+        ix.accounts.push(code_index);
+    }
+    ix
+}
+
+// Writable: the program creates or closes the Index account that claims a group code.
+fn code_index_account(program_id: &Pubkey, code: &str) -> AccountMeta {
+    AccountMeta::new(
+        get_index_pda(program_id, SEED_MULTICAST_GROUP, code).0,
+        false,
     )
 }
 
@@ -92,6 +105,10 @@ pub fn create_multicast_group(
 /// `args.use_onchain_allocation` is DERIVED from `args.multicast_ip.is_some()`;
 /// any caller-supplied value is ignored (the flag must stay in lockstep with
 /// whether the block account is emitted).
+///
+/// When `args.code` and `args.expected_code` are both set, the Index accounts of the read code
+/// and of the new code come after the Permission account, or one account when the two codes
+/// differ only in ASCII case. The program gives back the read code and claims the new one.
 pub fn update_multicast_group(
     program_id: &Pubkey,
     payer: &Pubkey,
@@ -113,12 +130,24 @@ pub fn update_multicast_group(
     // emission. A stray `true` with no block emitted would make the processor
     // consume the trailing payer as the resource-extension account.
     args.use_onchain_allocation = updating_multicast_ip;
-    common::build_with_permission(
+    let code_indexes = match (&args.code, &args.expected_code) {
+        (Some(code), Some(read)) if code.eq_ignore_ascii_case(read) => {
+            vec![code_index_account(program_id, code)]
+        }
+        (Some(code), Some(read)) => vec![
+            code_index_account(program_id, read),
+            code_index_account(program_id, code),
+        ],
+        _ => Vec::new(),
+    };
+    let mut ix = common::build_with_permission(
         program_id,
         DoubleZeroInstruction::UpdateMulticastGroup(args),
         accounts,
         payer,
-    )
+    );
+    ix.accounts.extend(code_indexes);
+    ix
 }
 
 /// `SuspendMulticastGroup` (variant 50). Accounts: `[mgroup, globalstate]`.
@@ -160,12 +189,14 @@ pub fn reactivate_multicast_group(
 }
 
 /// `DeleteMulticastGroup` (variant 52).
-/// Accounts: `[mgroup, globalstate, multicast_group_block, owner]`.
+/// Accounts: `[mgroup, globalstate, multicast_group_block, owner]`, then the Index account of
+/// `code` after the Permission account. `code` is the group's code, which the program gives back.
 pub fn delete_multicast_group(
     program_id: &Pubkey,
     payer: &Pubkey,
     mgroup: &Pubkey,
     owner: &Pubkey,
+    code: &str,
     mut args: MulticastGroupDeleteArgs,
 ) -> Instruction {
     let (globalstate, _) = get_globalstate_pda(program_id);
@@ -176,7 +207,7 @@ pub fn delete_multicast_group(
     // a caller-supplied value here can only ever fail. This builder always emits
     // the `multicast_group_block` account, so it forces the flag (as the SDK does).
     args.use_onchain_deallocation = true;
-    common::build_with_permission(
+    let mut ix = common::build_with_permission(
         program_id,
         DoubleZeroInstruction::DeleteMulticastGroup(args),
         vec![
@@ -186,7 +217,9 @@ pub fn delete_multicast_group(
             AccountMeta::new(*owner, false),
         ],
         payer,
-    )
+    );
+    ix.accounts.push(code_index_account(program_id, code));
+    ix
 }
 
 /// `UpdateMulticastGroupRoles` (variant 58) — publisher/subscriber role change,
@@ -639,6 +672,8 @@ mod tests {
                 AccountMeta::new(payer, true),
                 AccountMeta::new(system_program::ID, false),
                 common::permission_meta(&pid, &payer),
+                // After the Permission account, where an older program ignores it.
+                AccountMeta::new(get_index_pda(&pid, SEED_MULTICAST_GROUP, "").0, false),
             ]
         );
         // The builder forces the flag on even though `::default()` leaves it off.
@@ -733,6 +768,43 @@ mod tests {
     }
 
     #[test]
+    fn test_update_multicast_group_code_sends_the_index_accounts() {
+        let pid = Pubkey::new_unique();
+        let payer = Pubkey::new_unique();
+        let mgroup = Pubkey::new_unique();
+        let index =
+            |code: &str| AccountMeta::new(get_index_pda(&pid, SEED_MULTICAST_GROUP, code).0, false);
+        let rename = |code: &str, expected_code: Option<&str>| {
+            update_multicast_group(
+                &pid,
+                &payer,
+                &mgroup,
+                MulticastGroupUpdateArgs {
+                    code: Some(code.to_string()),
+                    expected_code: expected_code.map(str::to_string),
+                    ..Default::default()
+                },
+            )
+            .accounts
+        };
+        let permission = common::permission_meta(&pid, &payer);
+
+        let accounts = rename("beta", Some("alpha"));
+        assert_eq!(
+            accounts[accounts.len() - 3..],
+            [permission.clone(), index("alpha"), index("beta")]
+        );
+        // A change of case only shares one Index account.
+        let accounts = rename("ALPHA", Some("alpha"));
+        assert_eq!(
+            accounts[accounts.len() - 2..],
+            [permission.clone(), index("alpha")]
+        );
+        // Without the read code, the builder sends no Index account.
+        assert_eq!(rename("beta", None).last(), Some(&permission));
+    }
+
+    #[test]
     fn test_mgroup_lifecycle_verbs() {
         let pid = Pubkey::new_unique();
         let payer = Pubkey::new_unique();
@@ -771,6 +843,7 @@ mod tests {
             &payer,
             &mgroup,
             &owner,
+            "mg01",
             MulticastGroupDeleteArgs::default(),
         );
         assert_eq!(ix.data[0], 52);
@@ -786,6 +859,7 @@ mod tests {
                 AccountMeta::new(payer, true),
                 AccountMeta::new(system_program::ID, false),
                 common::permission_meta(&pid, &payer),
+                AccountMeta::new(get_index_pda(&pid, SEED_MULTICAST_GROUP, "mg01").0, false),
             ]
         );
         // The builder forces the flag on even though `::default()` leaves it off.

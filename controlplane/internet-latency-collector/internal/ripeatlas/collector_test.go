@@ -3736,4 +3736,98 @@ func TestInternetLatency_RIPEAtlas_ConfigureMeasurements_NotStartedReplacementIs
 	require.True(t, kept, "the replacement's metadata must not be reaped as orphaned")
 	require.False(t, c.measurementState.IsTargetUnresponsive(amsProbe),
 		"a target RIPE has not started measuring cannot be judged unresponsive")
+	replacement, _ := c.measurementState.GetMetadata(2002)
+	require.True(t, replacement.WaitedToStart, "the wait is recorded so the hour restarts at the start")
+}
+
+// A measurement that waited in Specified past the hour must get its own hour once RIPE
+// starts it. Counting from creation judged it never_exported on its first started cycle
+// and recreated it, and the new one waited in Specified again.
+func TestInternetLatency_RIPEAtlas_ConfigureMeasurements_StalenessCountsFromStart(t *testing.T) {
+	t.Parallel()
+
+	const amsProbe = 7704
+	const fraProbe = 7437
+
+	log := logger.With("test", t.Name())
+
+	ongoing := Measurement{
+		ID:          2002,
+		Description: fmt.Sprintf("DoubleZero [testnet] to ams probe %d", amsProbe),
+		Target:      "1.1.1.1",
+		Type:        "ping",
+	}
+	ongoing.Status.Name = "Ongoing"
+
+	var created []int
+	var mu sync.Mutex
+	mockClient := &MockClient{
+		GetAllMeasurementsFunc: func(_ context.Context, _ string) ([]Measurement, error) {
+			return []Measurement{ongoing}, nil
+		},
+		CreateMeasurementFunc: func(_ context.Context, _ MeasurementRequest) (*MeasurementResponse, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			id := 3000 + len(created)
+			created = append(created, id)
+			return &MeasurementResponse{Measurements: []int{id}}, nil
+		},
+		StopMeasurementFunc: func(_ context.Context, _ int) error { return nil },
+		GetMeasurementResultsIncrementalFunc: func(_ context.Context, _ int, _ int64) ([]any, error) {
+			return []any{}, nil
+		},
+	}
+
+	stateDir := filepath.Join(t.TempDir(), "state")
+	require.NoError(t, os.MkdirAll(stateDir, 0o755))
+	stateFile := filepath.Join(stateDir, TimestampFileName)
+
+	c := &Collector{client: mockClient, log: log, env: "testnet", getLocationsFunc: func(_ context.Context) []collector.LocationMatch {
+		return []collector.LocationMatch{}
+	}}
+	c.measurementState = NewMeasurementState(stateFile)
+	// Created two hours ago, seen waiting in Specified, never exported, and seen started
+	// for the first time now.
+	c.measurementState.SetMetadata(2002, MeasurementMeta{
+		TargetLocation: "ams",
+		TargetProbeID:  amsProbe,
+		Sources:        []SourceProbeMeta{{LocationCode: "fra", ProbeID: fraProbe}},
+		CreatedAt:      time.Now().Unix() - 2*3600,
+		WaitedToStart:  true,
+	})
+
+	locationMatches := []LocationProbeMatch{
+		{
+			LocationMatch: collector.LocationMatch{LocationCode: "ams", Latitude: 52.37, Longitude: 4.90},
+			NearbyProbes:  []Probe{{ID: amsProbe, Address: "1.1.1.1", Latitude: 52.37, Longitude: 4.90}},
+			ProbeCount:    1,
+		},
+		{
+			LocationMatch: collector.LocationMatch{LocationCode: "fra", Latitude: 50.11, Longitude: 8.68},
+			NearbyProbes:  []Probe{{ID: fraProbe, Address: "2.2.2.2", Latitude: 50.11, Longitude: 8.68}},
+			ProbeCount:    1,
+		},
+	}
+
+	before := time.Now().Unix()
+	require.NoError(t, c.configureMeasurements(t.Context(), locationMatches, false, 1, stateDir, 10*time.Minute))
+
+	require.False(t, c.measurementState.IsTargetUnresponsive(amsProbe),
+		"a target is not judged in the first hour after its measurement starts")
+	meta, ok := c.measurementState.GetMetadata(2002)
+	require.True(t, ok)
+	require.GreaterOrEqual(t, meta.StartedAt, before, "the first started cycle records the start")
+
+	reloaded := NewMeasurementState(stateFile)
+	require.NoError(t, reloaded.Load())
+	persisted, ok := reloaded.GetMetadata(2002)
+	require.True(t, ok)
+	require.Equal(t, meta.StartedAt, persisted.StartedAt, "the start survives a restart")
+
+	// An hour after the start with still no export, the target is judged.
+	meta.StartedAt = time.Now().Unix() - 3601
+	c.measurementState.SetMetadata(2002, meta)
+	require.NoError(t, c.configureMeasurements(t.Context(), locationMatches, false, 1, stateDir, 10*time.Minute))
+	require.True(t, c.measurementState.IsTargetUnresponsive(amsProbe),
+		"a target that exported nothing in the hour after its start is judged")
 }

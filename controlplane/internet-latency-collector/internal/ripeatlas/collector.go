@@ -1039,6 +1039,7 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 	currentTime := time.Now().Unix()
 	probeTimeout := currentTime - 3600 // 1 hour
 	newUnresponsiveProbes := 0
+	stateChanged := 0
 
 	// Measurements whose target was judged stale or lossy in this cycle. Step 4b uses
 	// this rather than a standing probe-level mark: under rank-last a marked target
@@ -1051,6 +1052,9 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 			// would mark a healthy target unresponsive and recreate the measurement, which
 			// restarts the wait.
 			if measurementNotStarted(measurement) {
+				if measurementState.MarkWaiting(measurement.ID) {
+					stateChanged++
+				}
 				c.log.Info("Measurement not started by RIPE yet, skipping staleness check",
 					slog.Int("measurement_id", measurement.ID),
 					slog.String("target_location", meta.TargetLocation),
@@ -1059,12 +1063,21 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 				continue
 			}
 
+			// The hour to export counts from when a measurement that waited is first seen
+			// started, not from its creation: one that waited in Specified past the hour
+			// would otherwise be judged never_exported on its first started cycle.
+			if measurementState.MarkStarted(measurement.ID, currentTime) {
+				stateChanged++
+				meta, _ = measurementState.GetMetadata(measurement.ID)
+			}
+			startedAt := meta.clockStart()
+
 			// Check if measurement is stale - either never exported, or last export was too long ago
 			isStale := false
 			var reason string
 
-			if meta.LastExportAt == 0 && meta.CreatedAt > 0 && meta.CreatedAt < probeTimeout {
-				// Case 1: Created > 1 hour ago but never exported
+			if meta.LastExportAt == 0 && startedAt > 0 && startedAt < probeTimeout {
+				// Case 1: Started > 1 hour ago but never exported
 				isStale = true
 				reason = "never_exported"
 			} else if meta.LastExportAt > 0 && meta.LastExportAt < probeTimeout {
@@ -1157,8 +1170,8 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 					continue // Already marked
 				}
 				// Only check probes that have had enough time to respond
-				// (measurement must have been created > 1 hour ago)
-				if meta.CreatedAt == 0 || meta.CreatedAt >= probeTimeout {
+				// (measurement must have been started > 1 hour ago)
+				if meta.clockStart() == 0 || meta.clockStart() >= probeTimeout {
 					continue
 				}
 				// A source that has uploaded nothing at all is Step 4c's population,
@@ -1217,24 +1230,28 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 			slog.Any("sample", silentSample))
 	}
 
-	// Save state if we detected any new unresponsive probes.
+	// Save state if we detected any new unresponsive probes or marked a wait or a start.
 	//
 	// Not under --dry-run. The flag promises to log what would be created without
 	// changing anything, and create-measurements builds the collector with a nil state,
 	// so configureMeasurements loads the running daemon's own file from --state-dir.
 	// Persisting here would let an operator inspecting intent blacklist probes and write
 	// the windows EvaluateTargetLoss just zeroed back over the file the daemon shares.
-	if newUnresponsiveProbes > 0 {
+	if newUnresponsiveProbes > 0 || stateChanged > 0 {
 		if dryRun {
 			c.log.Info("Would save unresponsive probe state (dry run), marks not persisted",
-				slog.Int("new_unresponsive_probes", newUnresponsiveProbes))
+				slog.Int("new_unresponsive_probes", newUnresponsiveProbes),
+				slog.Int("start_marks", stateChanged))
 		} else if err := measurementState.Save(); err != nil {
 			c.log.Warn("Failed to save measurement state after detecting unresponsive probes", slog.String("error", err.Error()))
 		} else {
 			c.log.Info("Saved unresponsive probe state",
-				slog.Int("new_unresponsive_probes", newUnresponsiveProbes))
+				slog.Int("new_unresponsive_probes", newUnresponsiveProbes),
+				slog.Int("start_marks", stateChanged))
 		}
 
+	}
+	if newUnresponsiveProbes > 0 {
 		// Regenerate wanted measurements now that new probes are marked unresponsive,
 		// so the reconciliation below uses updated probe selections
 		wantedMeasurements = c.generateWantedMeasurements(locationMatches, probesPerLocation, measurementState)
@@ -1633,14 +1650,6 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 	return nil
 }
 
-// fetchFallbackProbesForUnresponsiveLocations returns a copy of locationMatches where
-// locations whose every known probe is marked unresponsive as a target in
-// measurementState carry non-anchor Connected probes fetched from the RIPE Atlas API
-// in FallbackTargetProbes. NearbyProbes is left alone so source selection is unaffected.
-//
-// This finds a location a working target when its anchor probe stops responding while
-// RIPE Atlas still reports it as "Connected" — a lag that means fetchProbesWithErrorHandling
-// always sees the anchor and never triggers its own fallback.
 // preferExisting reports whether prev should stay the measurement of record for its
 // target over m: one with metadata beats one without, then the higher, newer ID wins.
 func preferExisting(prev, m Measurement, state *MeasurementState) bool {
@@ -1652,6 +1661,14 @@ func preferExisting(prev, m Measurement, state *MeasurementState) bool {
 	return prev.ID > m.ID
 }
 
+// fetchFallbackProbesForUnresponsiveLocations returns a copy of locationMatches where
+// locations whose every known probe is marked unresponsive as a target in
+// measurementState carry non-anchor Connected probes fetched from the RIPE Atlas API
+// in FallbackTargetProbes. NearbyProbes is left alone so source selection is unaffected.
+//
+// This finds a location a working target when its anchor probe stops responding while
+// RIPE Atlas still reports it as "Connected" — a lag that means fetchProbesWithErrorHandling
+// always sees the anchor and never triggers its own fallback.
 func (c *Collector) fetchFallbackProbesForUnresponsiveLocations(ctx context.Context, locationMatches []LocationProbeMatch, measurementState *MeasurementState) []LocationProbeMatch {
 	result := make([]LocationProbeMatch, len(locationMatches))
 	copy(result, locationMatches)

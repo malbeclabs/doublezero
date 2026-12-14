@@ -2201,7 +2201,7 @@ func TestInternetLatency_RIPEAtlas_SourcesWithoutSamples(t *testing.T) {
 	now := int64(1785953098)
 	// Anchored on the production constant so the fixtures below straddle the real
 	// boundary rather than an arbitrary one.
-	createdBefore := now - int64(sourceSampleGracePeriod.Seconds())
+	startedBefore := now - int64(sourceSampleGracePeriod.Seconds())
 
 	// A source with no successful sample since creation carries LastResponseAt == 0.
 	never := SourceProbeMeta{LocationCode: "hkg", ProbeID: 7030}
@@ -2211,9 +2211,40 @@ func TestInternetLatency_RIPEAtlas_SourcesWithoutSamples(t *testing.T) {
 		name           string
 		metadata       map[int]MeasurementMeta
 		measurementIDs []int
+		status         string
 		wantByLocation map[string]int
 		wantTotal      int
 	}{
+		{
+			name: "measurement RIPE has not started is skipped however old",
+			metadata: map[int]MeasurementMeta{
+				1: {TargetLocation: "ams", CreatedAt: now - 3*hour, WaitedToStart: true, Sources: []SourceProbeMeta{never}},
+			},
+			measurementIDs: []int{1},
+			status:         "Specified",
+			wantByLocation: map[string]int{},
+			wantTotal:      0,
+		},
+		{
+			name: "measurement that waited counts its age from its start",
+			metadata: map[int]MeasurementMeta{
+				1: {TargetLocation: "ams", CreatedAt: now - 3*hour, WaitedToStart: true, StartedAt: now - 60, Sources: []SourceProbeMeta{never}},
+			},
+			measurementIDs: []int{1},
+			status:         "Ongoing",
+			wantByLocation: map[string]int{},
+			wantTotal:      0,
+		},
+		{
+			name: "measurement that waited reports its silent sources once past the window from its start",
+			metadata: map[int]MeasurementMeta{
+				1: {TargetLocation: "ams", CreatedAt: now - 6*hour, WaitedToStart: true, StartedAt: now - 3*hour, Sources: []SourceProbeMeta{never}},
+			},
+			measurementIDs: []int{1},
+			status:         "Ongoing",
+			wantByLocation: map[string]int{"hkg": 1},
+			wantTotal:      1,
+		},
 		{
 			name: "measurement older than the window reports its silent sources",
 			metadata: map[int]MeasurementMeta{
@@ -2297,10 +2328,12 @@ func TestInternetLatency_RIPEAtlas_SourcesWithoutSamples(t *testing.T) {
 
 			measurements := make([]Measurement, 0, len(tt.measurementIDs))
 			for _, id := range tt.measurementIDs {
-				measurements = append(measurements, Measurement{ID: id})
+				m := Measurement{ID: id}
+				m.Status.Name = tt.status
+				measurements = append(measurements, m)
 			}
 
-			byLocation, total, sample := sourcesWithoutSamples(measurements, state, createdBefore, 20)
+			byLocation, total, sample := sourcesWithoutSamples(measurements, state, startedBefore, 20)
 
 			require.Equal(t, tt.wantByLocation, byLocation)
 			require.Equal(t, tt.wantTotal, total)
@@ -3456,7 +3489,7 @@ func TestInternetLatency_RIPEAtlas_ConfigureMeasurements_GetAllMeasurementsError
 
 	var created, stopped int
 	var mu sync.Mutex
-	apiErr := errors.New("failed to get measurements (endpoint: /measurements/my/?status=Ongoing,Scheduled&tags=mainnet-beta): 401")
+	apiErr := errors.New("failed to get measurements (endpoint: /measurements/my/?status=Specified,Scheduled,Ongoing&tags=mainnet-beta): 401")
 	mockClient := &MockClient{
 		GetAllMeasurementsFunc: func(ctx context.Context, env string) ([]Measurement, error) {
 			return nil, apiErr
@@ -3645,4 +3678,189 @@ func TestInternetLatency_RIPEAtlas_ExportMeasurementResults_GatedOnStateLoad(t *
 	onDisk, err := os.ReadFile(stateFile)
 	require.NoError(t, err)
 	require.Equal(t, corrupt, onDisk, "export must not overwrite the unreadable state file")
+}
+
+// RIPE can leave a new measurement Specified for over an hour, and apply the stop of the
+// one it replaces just as late, so for a while both are listed for the same target. The
+// cycle must keep the replacement it holds metadata for, stop only the replaced one, and
+// not judge the replacement's probes before RIPE has started it. Getting any of these
+// wrong recreated every target each cycle without stopping the replacements.
+func TestInternetLatency_RIPEAtlas_ConfigureMeasurements_NotStartedReplacementIsKept(t *testing.T) {
+	t.Parallel()
+
+	const amsProbe = 7704
+	const fraProbe = 7437
+
+	log := logger.With("test", t.Name())
+
+	listed := func(id int, status string) Measurement {
+		m := Measurement{
+			ID:          id,
+			Description: fmt.Sprintf("DoubleZero [testnet] to ams probe %d", amsProbe),
+			Target:      "1.1.1.1",
+			Type:        "ping",
+		}
+		m.Status.Name = status
+		return m
+	}
+
+	var created, stopped []int
+	var mu sync.Mutex
+	mockClient := &MockClient{
+		GetAllMeasurementsFunc: func(_ context.Context, _ string) ([]Measurement, error) {
+			// The replacement (2002) is listed before the replaced one (1001), so a
+			// last-listed-wins map would pick 1001.
+			return []Measurement{listed(2002, "Specified"), listed(1001, "Ongoing")}, nil
+		},
+		CreateMeasurementFunc: func(_ context.Context, _ MeasurementRequest) (*MeasurementResponse, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			id := 3000 + len(created)
+			created = append(created, id)
+			return &MeasurementResponse{Measurements: []int{id}}, nil
+		},
+		StopMeasurementFunc: func(_ context.Context, id int) error {
+			mu.Lock()
+			defer mu.Unlock()
+			stopped = append(stopped, id)
+			return nil
+		},
+		GetMeasurementResultsIncrementalFunc: func(_ context.Context, _ int, _ int64) ([]any, error) {
+			return []any{}, nil
+		},
+	}
+
+	stateDir := filepath.Join(t.TempDir(), "state")
+	require.NoError(t, os.MkdirAll(stateDir, 0o755))
+
+	c := &Collector{client: mockClient, log: log, env: "testnet", getLocationsFunc: func(_ context.Context) []collector.LocationMatch {
+		return []collector.LocationMatch{}
+	}}
+	c.measurementState = NewMeasurementState(filepath.Join(stateDir, TimestampFileName))
+	// Created over an hour ago and never exported: past the staleness timeout, which
+	// must not apply while RIPE has not started it.
+	c.measurementState.SetMetadata(2002, MeasurementMeta{
+		TargetLocation: "ams",
+		TargetProbeID:  amsProbe,
+		Sources:        []SourceProbeMeta{{LocationCode: "fra", ProbeID: fraProbe}},
+		CreatedAt:      time.Now().Unix() - 2*3600,
+	})
+
+	locationMatches := []LocationProbeMatch{
+		{
+			LocationMatch: collector.LocationMatch{LocationCode: "ams", Latitude: 52.37, Longitude: 4.90},
+			NearbyProbes:  []Probe{{ID: amsProbe, Address: "1.1.1.1", Latitude: 52.37, Longitude: 4.90}},
+			ProbeCount:    1,
+		},
+		{
+			LocationMatch: collector.LocationMatch{LocationCode: "fra", Latitude: 50.11, Longitude: 8.68},
+			NearbyProbes:  []Probe{{ID: fraProbe, Address: "2.2.2.2", Latitude: 50.11, Longitude: 8.68}},
+			ProbeCount:    1,
+		},
+	}
+
+	require.NoError(t, c.configureMeasurements(t.Context(), locationMatches, false, 1, stateDir, 10*time.Minute))
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Empty(t, created, "the not-started replacement already covers the target")
+	require.Equal(t, []int{1001}, stopped, "only the replaced measurement is stopped")
+	_, kept := c.measurementState.GetMetadata(2002)
+	require.True(t, kept, "the replacement's metadata must not be reaped as orphaned")
+	require.False(t, c.measurementState.IsTargetUnresponsive(amsProbe),
+		"a target RIPE has not started measuring cannot be judged unresponsive")
+	replacement, _ := c.measurementState.GetMetadata(2002)
+	require.True(t, replacement.WaitedToStart, "the wait is recorded so the hour restarts at the start")
+}
+
+// A measurement that waited in Specified past the hour must get its own hour once RIPE
+// starts it. Counting from creation judged it never_exported on its first started cycle
+// and recreated it, and the new one waited in Specified again.
+func TestInternetLatency_RIPEAtlas_ConfigureMeasurements_StalenessCountsFromStart(t *testing.T) {
+	t.Parallel()
+
+	const amsProbe = 7704
+	const fraProbe = 7437
+
+	log := logger.With("test", t.Name())
+
+	ongoing := Measurement{
+		ID:          2002,
+		Description: fmt.Sprintf("DoubleZero [testnet] to ams probe %d", amsProbe),
+		Target:      "1.1.1.1",
+		Type:        "ping",
+	}
+	ongoing.Status.Name = "Ongoing"
+
+	var created []int
+	var mu sync.Mutex
+	mockClient := &MockClient{
+		GetAllMeasurementsFunc: func(_ context.Context, _ string) ([]Measurement, error) {
+			return []Measurement{ongoing}, nil
+		},
+		CreateMeasurementFunc: func(_ context.Context, _ MeasurementRequest) (*MeasurementResponse, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			id := 3000 + len(created)
+			created = append(created, id)
+			return &MeasurementResponse{Measurements: []int{id}}, nil
+		},
+		StopMeasurementFunc: func(_ context.Context, _ int) error { return nil },
+		GetMeasurementResultsIncrementalFunc: func(_ context.Context, _ int, _ int64) ([]any, error) {
+			return []any{}, nil
+		},
+	}
+
+	stateDir := filepath.Join(t.TempDir(), "state")
+	require.NoError(t, os.MkdirAll(stateDir, 0o755))
+	stateFile := filepath.Join(stateDir, TimestampFileName)
+
+	c := &Collector{client: mockClient, log: log, env: "testnet", getLocationsFunc: func(_ context.Context) []collector.LocationMatch {
+		return []collector.LocationMatch{}
+	}}
+	c.measurementState = NewMeasurementState(stateFile)
+	// Created two hours ago, seen waiting in Specified, never exported, and seen started
+	// for the first time now.
+	c.measurementState.SetMetadata(2002, MeasurementMeta{
+		TargetLocation: "ams",
+		TargetProbeID:  amsProbe,
+		Sources:        []SourceProbeMeta{{LocationCode: "fra", ProbeID: fraProbe}},
+		CreatedAt:      time.Now().Unix() - 2*3600,
+		WaitedToStart:  true,
+	})
+
+	locationMatches := []LocationProbeMatch{
+		{
+			LocationMatch: collector.LocationMatch{LocationCode: "ams", Latitude: 52.37, Longitude: 4.90},
+			NearbyProbes:  []Probe{{ID: amsProbe, Address: "1.1.1.1", Latitude: 52.37, Longitude: 4.90}},
+			ProbeCount:    1,
+		},
+		{
+			LocationMatch: collector.LocationMatch{LocationCode: "fra", Latitude: 50.11, Longitude: 8.68},
+			NearbyProbes:  []Probe{{ID: fraProbe, Address: "2.2.2.2", Latitude: 50.11, Longitude: 8.68}},
+			ProbeCount:    1,
+		},
+	}
+
+	before := time.Now().Unix()
+	require.NoError(t, c.configureMeasurements(t.Context(), locationMatches, false, 1, stateDir, 10*time.Minute))
+
+	require.False(t, c.measurementState.IsTargetUnresponsive(amsProbe),
+		"a target is not judged in the first hour after its measurement starts")
+	meta, ok := c.measurementState.GetMetadata(2002)
+	require.True(t, ok)
+	require.GreaterOrEqual(t, meta.StartedAt, before, "the first started cycle records the start")
+
+	reloaded := NewMeasurementState(stateFile)
+	require.NoError(t, reloaded.Load())
+	persisted, ok := reloaded.GetMetadata(2002)
+	require.True(t, ok)
+	require.Equal(t, meta.StartedAt, persisted.StartedAt, "the start survives a restart")
+
+	// An hour after the start with still no export, the target is judged.
+	meta.StartedAt = time.Now().Unix() - 3601
+	c.measurementState.SetMetadata(2002, meta)
+	require.NoError(t, c.configureMeasurements(t.Context(), locationMatches, false, 1, stateDir, 10*time.Minute))
+	require.True(t, c.measurementState.IsTargetUnresponsive(amsProbe),
+		"a target that exported nothing in the hour after its start is judged")
 }

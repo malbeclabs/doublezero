@@ -418,6 +418,9 @@ func TestInternetLatency_RIPEAtlas_GetAllMeasurements(t *testing.T) {
 			mockFunc: func(req *http.Request) (*http.Response, error) {
 				// Verify that the request includes the env tag
 				require.Contains(t, req.URL.String(), "tags=testnet", "URL should contain tags=testnet")
+				// A new measurement waits in Specified until RIPE schedules it; leaving
+				// that status out hides it and reconciliation recreates it every cycle.
+				require.Equal(t, "Specified,Scheduled,Ongoing", req.URL.Query().Get("status"))
 
 				response := MeasurementListResponse{
 					Count: 1,

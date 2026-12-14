@@ -812,27 +812,32 @@ func (c *Collector) warnStalled(measurementID int, targetLocation string, lastTi
 }
 
 // sourcesWithoutSamples tallies source probes that have produced no successful sample
-// since their measurement was created, keyed by source location, along with the total
+// since their measurement started, keyed by source location, along with the total
 // and a sample of at most sampleLimit human-readable identifiers.
 //
 // A source's LastResponseAt is zeroed whenever its measurement is created and is only
 // ever advanced by a sample with a latency above zero, so a zero on a measurement
-// created before createdBefore (a unix timestamp) means that probe has contributed
-// nothing to it. Measurements with an unknown creation time are skipped, since their
-// age cannot be judged.
+// started before startedBefore (a unix timestamp) means that probe has contributed
+// nothing to it. A measurement's start is its clockStart: when it was first seen started
+// after waiting, or else its creation. Measurements RIPE has not started yet, and those
+// with an unknown creation time, are skipped, since their sources cannot have answered
+// or their age cannot be judged.
 //
 // This deliberately does not claim a cause, because the state cannot distinguish one.
 // A zero means RIPE never dispatched the enlistment, or the path is at total packet
 // loss and every result parsed to zero latency (parseLatencyFromResult returns 0 for a
 // ping array carrying no rtt). Both dark the circuit; only the first is RIPE's fault.
-func sourcesWithoutSamples(measurements []Measurement, state *MeasurementState, createdBefore int64, sampleLimit int) (map[string]int, int, []string) {
+func sourcesWithoutSamples(measurements []Measurement, state *MeasurementState, startedBefore int64, sampleLimit int) (map[string]int, int, []string) {
 	byLocation := map[string]int{}
 	total := 0
 	var sample []string
 
 	for _, measurement := range measurements {
+		if measurementNotStarted(measurement) {
+			continue
+		}
 		meta, hasMeta := state.GetMetadata(measurement.ID)
-		if !hasMeta || meta.CreatedAt == 0 || meta.CreatedAt >= createdBefore {
+		if !hasMeta || meta.CreatedAt == 0 || meta.clockStart() >= startedBefore {
 			continue
 		}
 		for _, source := range meta.Sources {
@@ -1003,6 +1008,11 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 	}
 
 	// Step 3: Build map of existing measurements by target location
+	//
+	// A target can have more than one: a replacement is created before RIPE has applied
+	// the stop of the one it replaces, and both stay listed until it does. Keep the one
+	// we hold metadata for, and the newest of those. Taking whichever was listed last
+	// could pick the replaced one, whose metadata is gone, and recreate the target again.
 	existingByTarget := make(map[string]Measurement)
 	for _, m := range doubleZeroMeasurements {
 		// Format: "DoubleZero [env] to TARGET probe Y"
@@ -1012,6 +1022,9 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 			// Extract location code (before " probe")
 			if idx := strings.Index(targetPart, " probe"); idx != -1 {
 				targetLocation := targetPart[:idx]
+				if prev, ok := existingByTarget[targetLocation]; ok && preferExisting(prev, m, measurementState) {
+					continue
+				}
 				existingByTarget[targetLocation] = m
 			}
 		}
@@ -1031,6 +1044,7 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 	currentTime := time.Now().Unix()
 	probeTimeout := currentTime - 3600 // 1 hour
 	newUnresponsiveProbes := 0
+	stateChanged := 0
 
 	// Measurements whose target was judged stale or lossy in this cycle. Step 4b uses
 	// this rather than a standing probe-level mark: under rank-last a marked target
@@ -1039,12 +1053,36 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 	targetFailedThisCycle := make(map[int]bool)
 	for _, measurement := range doubleZeroMeasurements {
 		if meta, hasMeta := measurementState.GetMetadata(measurement.ID); hasMeta {
+			// RIPE has not started it, so no probe has had a chance to answer. Judging it
+			// would mark a healthy target unresponsive and recreate the measurement, which
+			// restarts the wait.
+			if measurementNotStarted(measurement) {
+				if measurementState.MarkWaiting(measurement.ID) {
+					stateChanged++
+				}
+				c.log.Info("Measurement not started by RIPE yet, skipping staleness check",
+					slog.Int("measurement_id", measurement.ID),
+					slog.String("target_location", meta.TargetLocation),
+					slog.String("status", measurement.Status.Name),
+					slog.Time("created_at", time.Unix(meta.CreatedAt, 0)))
+				continue
+			}
+
+			// The hour to export counts from when a measurement that waited is first seen
+			// started, not from its creation: one that waited in Specified past the hour
+			// would otherwise be judged never_exported on its first started cycle.
+			if measurementState.MarkStarted(measurement.ID, currentTime) {
+				stateChanged++
+				meta, _ = measurementState.GetMetadata(measurement.ID)
+			}
+			startedAt := meta.clockStart()
+
 			// Check if measurement is stale - either never exported, or last export was too long ago
 			isStale := false
 			var reason string
 
-			if meta.LastExportAt == 0 && meta.CreatedAt > 0 && meta.CreatedAt < probeTimeout {
-				// Case 1: Created > 1 hour ago but never exported
+			if meta.LastExportAt == 0 && startedAt > 0 && startedAt < probeTimeout {
+				// Case 1: Started > 1 hour ago but never exported
 				isStale = true
 				reason = "never_exported"
 			} else if meta.LastExportAt > 0 && meta.LastExportAt < probeTimeout {
@@ -1137,8 +1175,8 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 					continue // Already marked
 				}
 				// Only check probes that have had enough time to respond
-				// (measurement must have been created > 1 hour ago)
-				if meta.CreatedAt == 0 || meta.CreatedAt >= probeTimeout {
+				// (measurement must have been started > 1 hour ago)
+				if meta.clockStart() == 0 || meta.clockStart() >= probeTimeout {
 					continue
 				}
 				// A source that has uploaded nothing at all is Step 4c's population,
@@ -1190,31 +1228,35 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 		metrics.RipeatlasSourcesWithoutSamples.WithLabelValues(location).Set(float64(count))
 	}
 	if silentTotal > 0 {
-		c.log.Warn("Sources with no successful sample since their measurement was created, their circuits are dark",
+		c.log.Warn("Sources with no successful sample since their measurement started, their circuits are dark",
 			slog.Int("sources", silentTotal),
 			slog.Duration("grace_period", sourceSampleGracePeriod),
 			slog.Any("by_source_location", silentByLocation),
 			slog.Any("sample", silentSample))
 	}
 
-	// Save state if we detected any new unresponsive probes.
+	// Save state if we detected any new unresponsive probes or marked a wait or a start.
 	//
 	// Not under --dry-run. The flag promises to log what would be created without
 	// changing anything, and create-measurements builds the collector with a nil state,
 	// so configureMeasurements loads the running daemon's own file from --state-dir.
 	// Persisting here would let an operator inspecting intent blacklist probes and write
 	// the windows EvaluateTargetLoss just zeroed back over the file the daemon shares.
-	if newUnresponsiveProbes > 0 {
+	if newUnresponsiveProbes > 0 || stateChanged > 0 {
 		if dryRun {
 			c.log.Info("Would save unresponsive probe state (dry run), marks not persisted",
-				slog.Int("new_unresponsive_probes", newUnresponsiveProbes))
+				slog.Int("new_unresponsive_probes", newUnresponsiveProbes),
+				slog.Int("start_marks", stateChanged))
 		} else if err := measurementState.Save(); err != nil {
 			c.log.Warn("Failed to save measurement state after detecting unresponsive probes", slog.String("error", err.Error()))
 		} else {
 			c.log.Info("Saved unresponsive probe state",
-				slog.Int("new_unresponsive_probes", newUnresponsiveProbes))
+				slog.Int("new_unresponsive_probes", newUnresponsiveProbes),
+				slog.Int("start_marks", stateChanged))
 		}
 
+	}
+	if newUnresponsiveProbes > 0 {
 		// Regenerate wanted measurements now that new probes are marked unresponsive,
 		// so the reconciliation below uses updated probe selections
 		wantedMeasurements = c.generateWantedMeasurements(locationMatches, probesPerLocation, measurementState)
@@ -1611,6 +1653,17 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 		slog.String("source", "api_estimates_with_fallback"))
 
 	return nil
+}
+
+// preferExisting reports whether prev should stay the measurement of record for its
+// target over m: one with metadata beats one without, then the higher, newer ID wins.
+func preferExisting(prev, m Measurement, state *MeasurementState) bool {
+	_, prevHasMeta := state.GetMetadata(prev.ID)
+	_, mHasMeta := state.GetMetadata(m.ID)
+	if prevHasMeta != mHasMeta {
+		return prevHasMeta
+	}
+	return prev.ID > m.ID
 }
 
 // fetchFallbackProbesForUnresponsiveLocations returns a copy of locationMatches where

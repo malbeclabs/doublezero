@@ -324,6 +324,8 @@ pub enum DoubleZeroError {
         "A bonded feed must pass the account of its exchange, and the exchange must be activated"
     )]
     FeedExchangeInvalid, // variant 152
+    #[error("A user can connect only to a hybrid or edge device, not to a transit device")]
+    UserOnTransitDevice, // variant 153
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -482,6 +484,7 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::FeedListsNoGroup => ProgramError::Custom(150),
             DoubleZeroError::FeedNameClaimMissing => ProgramError::Custom(151),
             DoubleZeroError::FeedExchangeInvalid => ProgramError::Custom(152),
+            DoubleZeroError::UserOnTransitDevice => ProgramError::Custom(153),
         }
     }
 }
@@ -641,6 +644,7 @@ impl From<u32> for DoubleZeroError {
             150 => DoubleZeroError::FeedListsNoGroup,
             151 => DoubleZeroError::FeedNameClaimMissing,
             152 => DoubleZeroError::FeedExchangeInvalid,
+            153 => DoubleZeroError::UserOnTransitDevice,
             _ => DoubleZeroError::Custom(e),
         }
     }
@@ -697,7 +701,7 @@ mod tests {
         }
 
         // EnumIter generates Custom(0) by default, so we explicitly test values
-        // outside the known variant range (currently 0-148) to ensure the conversion
+        // outside the known variant range (currently 0-152) to ensure the conversion
         // logic handles arbitrary custom codes correctly.
         for code in [1000u32, 100_000, u32::MAX] {
             let err = DoubleZeroError::Custom(code);

@@ -278,6 +278,9 @@ pub fn process_update_device(
     }
 
     let mut device: Device = Device::try_from(device_account)?;
+    // The user count as stored, before a privileged caller can overwrite it below. The
+    // transit check reads it, so one update cannot zero the count and convert the device.
+    let stored_users_count = device.users_count;
 
     // The supplied contributor must be the one the device belongs to, unless the
     // caller is privileged (foundation or NETWORK_ADMIN).
@@ -314,6 +317,19 @@ pub fn process_update_device(
         device.code = code;
     }
     if let Some(device_type) = value.device_type {
+        // A transit device carries no users, so a device with users cannot become one.
+        let users_count = stored_users_count.max(device.users_count);
+        if device_type == DeviceType::Transit
+            && device.device_type != DeviceType::Transit
+            && users_count > 0
+        {
+            msg!(
+                "Device {} has {} users; it can become a transit device only without users",
+                device.code,
+                users_count
+            );
+            return Err(DoubleZeroError::UserOnTransitDevice.into());
+        }
         device.device_type = device_type;
     }
     if let Some(public_ip) = value.public_ip {

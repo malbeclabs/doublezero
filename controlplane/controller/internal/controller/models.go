@@ -227,6 +227,16 @@ func NewDevice(ip net.IP, publicKey string, tunnelSlots int) *Device {
 	}
 }
 
+// VrfRouterID returns the BGP router-id for the device's unicast VRFs. It is the
+// public IP, or the VPNv4 loopback when the device has no public IP (a transit
+// device stores 0.0.0.0, which is not a valid router-id).
+func (d *Device) VrfRouterID() net.IP {
+	if d.PublicIP == nil || d.PublicIP.IsUnspecified() {
+		return d.Vpn4vLoopbackIP
+	}
+	return d.PublicIP
+}
+
 func (d *Device) findTunnel(id int) *Tunnel {
 	for _, tunnel := range d.Tunnels {
 		if tunnel.Id == id {

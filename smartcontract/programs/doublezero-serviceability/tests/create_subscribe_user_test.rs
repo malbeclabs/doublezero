@@ -3259,3 +3259,90 @@ async fn test_create_subscribe_user_batch_duplicate_extra_rejected() {
         "user account must not be created on a rejected batch"
     );
 }
+
+/// CreateSubscribeUser refuses a transit device, and the payer's QA and foundation allowlist
+/// membership does not bypass it.
+#[tokio::test]
+async fn test_create_subscribe_user_refuses_transit_device() {
+    let CreateSubscribeFixture {
+        mut banks_client,
+        payer,
+        program_id,
+        globalstate_pubkey,
+        device_pubkey,
+        accesspass_pubkey,
+        mgroup_pubkey,
+        user_ip,
+        user_tunnel_block,
+        multicast_publisher_block,
+        tunnel_ids,
+        dz_prefix_block,
+    } = setup_create_subscribe_fixture([100, 0, 0, 9]).await;
+
+    let globalstate = get_globalstate(&mut banks_client, globalstate_pubkey).await;
+    assert!(globalstate.qa_allowlist.contains(&payer.pubkey()));
+    assert!(globalstate.foundation_allowlist.contains(&payer.pubkey()));
+
+    let device = get_device(&mut banks_client, device_pubkey)
+        .await
+        .expect("Device not found");
+    let recent_blockhash = banks_client.get_latest_blockhash().await.unwrap();
+    execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::UpdateDevice(DeviceUpdateArgs {
+            device_type: Some(DeviceType::Transit),
+            ..DeviceUpdateArgs::default()
+        }),
+        vec![
+            AccountMeta::new(device_pubkey, false),
+            AccountMeta::new(device.contributor_pk, false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &payer,
+    )
+    .await;
+
+    let (user_pubkey, _) = get_user_pda(&program_id, &user_ip, UserType::Multicast);
+    let err = try_execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::CreateSubscribeUser(UserCreateSubscribeArgs {
+            user_type: UserType::Multicast,
+            cyoa_type: UserCYOA::GREOverDIA,
+            client_ip: user_ip,
+            publisher: false,
+            subscriber: true,
+            tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
+            dz_prefix_count: 1,
+            owner: Pubkey::default(),
+            ip_proof: None,
+            extra_group_count: 0,
+        }),
+        vec![
+            AccountMeta::new(user_pubkey, false),
+            AccountMeta::new(device_pubkey, false),
+            AccountMeta::new(mgroup_pubkey, false),
+            AccountMeta::new(accesspass_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+            AccountMeta::new(user_tunnel_block, false),
+            AccountMeta::new(multicast_publisher_block, false),
+            AccountMeta::new(tunnel_ids, false),
+            AccountMeta::new(dz_prefix_block, false),
+        ],
+        &payer,
+    )
+    .await
+    .unwrap_err();
+    assert_custom_error(&err, DoubleZeroError::UserOnTransitDevice);
+    assert!(
+        banks_client
+            .get_account(user_pubkey)
+            .await
+            .unwrap()
+            .is_none(),
+        "no user may be created on a transit device"
+    );
+}

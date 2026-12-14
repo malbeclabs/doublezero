@@ -294,7 +294,7 @@ router bgp 65342
       rd 65342:{{ $vrfId }}
       route-target import vpn-ipv4 65342:{{ $vrfId }}
       route-target export vpn-ipv4 65342:{{ $vrfId }}
-      router-id {{ $.Device.PublicIP }}
+      router-id {{ $.Device.VrfRouterID }}
       {{- range $.Device.Tunnels }}
       {{- if and .Allocated (not .IsMulticast) (eq .VrfId $vrfId) }}
       no neighbor {{ .OverlayDstIP }}

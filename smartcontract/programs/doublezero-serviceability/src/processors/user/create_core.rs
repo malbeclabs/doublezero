@@ -6,7 +6,7 @@ use crate::{
     state::{
         accesspass::{AccessPass, AccessPassStatus, AccessPassType},
         accounttype::AccountType,
-        device::{Device, DeviceStatus},
+        device::{Device, DeviceStatus, DeviceType},
         feature_flags::{is_feature_enabled, FeatureFlag},
         globalstate::GlobalState,
         permission::permission_flags,
@@ -338,6 +338,16 @@ pub fn create_user_core(
     };
 
     let mut device = Device::try_from(core.device_account)?;
+
+    // A transit device carries no users, and it may have no public IP for a tunnel to end
+    // on. No payer can bypass this, QA and foundation holders included.
+    if device.device_type == DeviceType::Transit {
+        msg!(
+            "Device {} is a transit device; a user must connect to a hybrid or edge device",
+            device.code
+        );
+        return Err(DoubleZeroError::UserOnTransitDevice.into());
+    }
 
     // A QA holder skips the device and seat caps below. Each check reads it last, so it is
     // evaluated only for a request that hits a cap.

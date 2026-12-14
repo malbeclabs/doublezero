@@ -45,8 +45,12 @@ impl std::error::Error for NoAvailableEndpoint {}
 
 /// Get all tunnel endpoints for a device.
 /// Returns the device's public_ip plus any UserTunnelEndpoint interface IPs.
+/// A device without a public IP (0.0.0.0, a transit device) contributes only its interfaces.
 pub fn get_device_tunnel_endpoints(device: &Device) -> Vec<Ipv4Addr> {
-    let mut endpoints = vec![device.public_ip];
+    let mut endpoints = Vec::new();
+    if !device.public_ip.is_unspecified() {
+        endpoints.push(device.public_ip);
+    }
 
     // Add all UserTunnelEndpoint interfaces
     for iface in &device.interfaces {
@@ -907,6 +911,23 @@ mod tests {
 
         assert_eq!(endpoints.len(), 1);
         assert!(endpoints.contains(&ip));
+    }
+
+    #[test]
+    fn test_get_device_tunnel_endpoints_skips_unspecified_public_ip() {
+        let tunnel: Ipv4Addr = "10.0.0.11".parse().unwrap();
+        let (_, device) = make_device_with_ip(
+            DeviceStatus::Activated,
+            0,
+            Ipv4Addr::UNSPECIFIED,
+            vec![tunnel],
+        );
+        assert_eq!(get_device_tunnel_endpoints(&device), vec![tunnel]);
+
+        let (_, device) =
+            make_device_with_ip(DeviceStatus::Activated, 0, Ipv4Addr::UNSPECIFIED, vec![]);
+        assert!(get_device_tunnel_endpoints(&device).is_empty());
+        assert!(!device_has_available_endpoint(&device, &[]));
     }
 
     #[test]

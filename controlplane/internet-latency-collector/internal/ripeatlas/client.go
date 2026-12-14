@@ -123,6 +123,16 @@ type Measurement struct {
 	EstimatedResultsPerDay float64  `json:"estimated_results_per_day"`
 }
 
+// liveMeasurementStatuses is the status filter for listing measurements: the ones RIPE
+// has not stopped, including those it has accepted but not yet started.
+const liveMeasurementStatuses = "Specified,Scheduled,Ongoing"
+
+// measurementNotStarted reports whether RIPE has accepted a measurement but not yet
+// started it, so it cannot have produced results.
+func measurementNotStarted(m Measurement) bool {
+	return m.Status.Name == "Specified" || m.Status.Name == "Scheduled"
+}
+
 type ClientConfig struct {
 	BaseURL    string
 	APIKey     string
@@ -327,9 +337,12 @@ func (c *Client) GetAllMeasurements(ctx context.Context, env string) ([]Measurem
 	}
 
 	allMeasurements := []Measurement{}
-	// Include both Ongoing and Scheduled statuses to catch newly created measurements
-	// Status values: 1=Scheduled, 2=Ongoing
-	endpoint := fmt.Sprintf("/measurements/my/?status=Ongoing,Scheduled&tags=%s", env)
+	// Every status a live measurement can be in: 0=Specified, 1=Scheduled, 2=Ongoing.
+	// A new measurement stays Specified until RIPE schedules it, which has taken over
+	// two hours. Leaving Specified out made each new measurement invisible for that long:
+	// reconciliation saw its target as missing and its metadata as orphaned, and created
+	// another every cycle while none of them was stopped.
+	endpoint := fmt.Sprintf("/measurements/my/?status=%s&tags=%s", liveMeasurementStatuses, env)
 
 	for {
 		resp, err := c.makeRequest(ctx, endpoint)

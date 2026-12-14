@@ -121,6 +121,13 @@ type MeasurementMeta struct {
 	CreatedAt      int64             `json:"created_at"`
 	LastExportAt   int64             `json:"last_export_at,omitempty"`
 
+	// A measurement can wait in Specified for hours, and the time it waits does not count
+	// toward its hour to export. WaitedToStart records that this collector saw it not
+	// started, and StartedAt when it then first saw it started. A measurement never seen
+	// waiting counts its hour from CreatedAt.
+	WaitedToStart bool  `json:"waited_to_start,omitempty"`
+	StartedAt     int64 `json:"started_at,omitempty"`
+
 	// Rolling ping tallies against the target probe, reset each time the window is
 	// judged. Attempts counts every result a source uploaded; successes counts those
 	// that carried a latency back.
@@ -459,6 +466,45 @@ func (ms *MeasurementState) SetMetadata(measurementID int, meta MeasurementMeta)
 	defer ms.mu.Unlock()
 
 	ms.tracker.Metadata[measurementID] = meta
+}
+
+// MarkWaiting records that measurementID was seen not started, and reports whether
+// that changed its metadata.
+func (ms *MeasurementState) MarkWaiting(measurementID int) bool {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+
+	meta, exists := ms.tracker.Metadata[measurementID]
+	if !exists || meta.WaitedToStart {
+		return false
+	}
+	meta.WaitedToStart = true
+	ms.tracker.Metadata[measurementID] = meta
+	return true
+}
+
+// MarkStarted records now as the start of measurementID if it was seen waiting and has
+// no start yet, and reports whether it recorded one.
+func (ms *MeasurementState) MarkStarted(measurementID int, now int64) bool {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+
+	meta, exists := ms.tracker.Metadata[measurementID]
+	if !exists || !meta.WaitedToStart || meta.StartedAt != 0 {
+		return false
+	}
+	meta.StartedAt = now
+	ms.tracker.Metadata[measurementID] = meta
+	return true
+}
+
+// clockStart is when the measurement's hour to produce results began: when it was
+// first seen started after waiting, or else its creation.
+func (m MeasurementMeta) clockStart() int64 {
+	if m.StartedAt != 0 {
+		return m.StartedAt
+	}
+	return m.CreatedAt
 }
 
 func (ms *MeasurementState) GetMetadata(measurementID int) (MeasurementMeta, bool) {

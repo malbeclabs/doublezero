@@ -164,7 +164,7 @@ async fn test_a_builder_deploys_a_feed_that_sells_seats_at_once() {
     .await;
 
     // ---- Builder: create the feed. No admin grants it anything. ------------------------------
-    let exchange = Pubkey::new_unique();
+    let exchange = create_exchange(&mut banks_client, program_id, &foundation).await;
     let (feed, _) = get_feed_pda(&program_id, "tokyo1", &exchange);
     let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
     execute_transaction_with_extra_accounts(
@@ -188,12 +188,14 @@ async fn test_a_builder_deploys_a_feed_that_sells_seats_at_once() {
             AccountMeta::new(globalstate, false),
         ],
         &builder,
-        // The Index account of the feed name, the group's account, then the mirror. The program
-        // checks that the builder owns each group, and it counts the feed on the group.
+        // The group's account, the mirror, the Index account of the feed name, then the
+        // exchange. The program checks that the builder owns each group, and it counts the feed
+        // on the group.
         &[
             AccountMeta::new(group, false),
             AccountMeta::new(mirror, false),
             feed_name_meta(&program_id, "Tokyo top of book"),
+            AccountMeta::new_readonly(exchange, false),
         ],
     )
     .await;

@@ -812,27 +812,32 @@ func (c *Collector) warnStalled(measurementID int, targetLocation string, lastTi
 }
 
 // sourcesWithoutSamples tallies source probes that have produced no successful sample
-// since their measurement was created, keyed by source location, along with the total
+// since their measurement started, keyed by source location, along with the total
 // and a sample of at most sampleLimit human-readable identifiers.
 //
 // A source's LastResponseAt is zeroed whenever its measurement is created and is only
 // ever advanced by a sample with a latency above zero, so a zero on a measurement
-// created before createdBefore (a unix timestamp) means that probe has contributed
-// nothing to it. Measurements with an unknown creation time are skipped, since their
-// age cannot be judged.
+// started before startedBefore (a unix timestamp) means that probe has contributed
+// nothing to it. A measurement's start is its clockStart: when it was first seen started
+// after waiting, or else its creation. Measurements RIPE has not started yet, and those
+// with an unknown creation time, are skipped, since their sources cannot have answered
+// or their age cannot be judged.
 //
 // This deliberately does not claim a cause, because the state cannot distinguish one.
 // A zero means RIPE never dispatched the enlistment, or the path is at total packet
 // loss and every result parsed to zero latency (parseLatencyFromResult returns 0 for a
 // ping array carrying no rtt). Both dark the circuit; only the first is RIPE's fault.
-func sourcesWithoutSamples(measurements []Measurement, state *MeasurementState, createdBefore int64, sampleLimit int) (map[string]int, int, []string) {
+func sourcesWithoutSamples(measurements []Measurement, state *MeasurementState, startedBefore int64, sampleLimit int) (map[string]int, int, []string) {
 	byLocation := map[string]int{}
 	total := 0
 	var sample []string
 
 	for _, measurement := range measurements {
+		if measurementNotStarted(measurement) {
+			continue
+		}
 		meta, hasMeta := state.GetMetadata(measurement.ID)
-		if !hasMeta || meta.CreatedAt == 0 || meta.CreatedAt >= createdBefore {
+		if !hasMeta || meta.CreatedAt == 0 || meta.clockStart() >= startedBefore {
 			continue
 		}
 		for _, source := range meta.Sources {
@@ -1223,7 +1228,7 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 		metrics.RipeatlasSourcesWithoutSamples.WithLabelValues(location).Set(float64(count))
 	}
 	if silentTotal > 0 {
-		c.log.Warn("Sources with no successful sample since their measurement was created, their circuits are dark",
+		c.log.Warn("Sources with no successful sample since their measurement started, their circuits are dark",
 			slog.Int("sources", silentTotal),
 			slog.Duration("grace_period", sourceSampleGracePeriod),
 			slog.Any("by_source_location", silentByLocation),

@@ -2201,7 +2201,7 @@ func TestInternetLatency_RIPEAtlas_SourcesWithoutSamples(t *testing.T) {
 	now := int64(1785953098)
 	// Anchored on the production constant so the fixtures below straddle the real
 	// boundary rather than an arbitrary one.
-	createdBefore := now - int64(sourceSampleGracePeriod.Seconds())
+	startedBefore := now - int64(sourceSampleGracePeriod.Seconds())
 
 	// A source with no successful sample since creation carries LastResponseAt == 0.
 	never := SourceProbeMeta{LocationCode: "hkg", ProbeID: 7030}
@@ -2211,9 +2211,40 @@ func TestInternetLatency_RIPEAtlas_SourcesWithoutSamples(t *testing.T) {
 		name           string
 		metadata       map[int]MeasurementMeta
 		measurementIDs []int
+		status         string
 		wantByLocation map[string]int
 		wantTotal      int
 	}{
+		{
+			name: "measurement RIPE has not started is skipped however old",
+			metadata: map[int]MeasurementMeta{
+				1: {TargetLocation: "ams", CreatedAt: now - 3*hour, WaitedToStart: true, Sources: []SourceProbeMeta{never}},
+			},
+			measurementIDs: []int{1},
+			status:         "Specified",
+			wantByLocation: map[string]int{},
+			wantTotal:      0,
+		},
+		{
+			name: "measurement that waited counts its age from its start",
+			metadata: map[int]MeasurementMeta{
+				1: {TargetLocation: "ams", CreatedAt: now - 3*hour, WaitedToStart: true, StartedAt: now - 60, Sources: []SourceProbeMeta{never}},
+			},
+			measurementIDs: []int{1},
+			status:         "Ongoing",
+			wantByLocation: map[string]int{},
+			wantTotal:      0,
+		},
+		{
+			name: "measurement that waited reports its silent sources once past the window from its start",
+			metadata: map[int]MeasurementMeta{
+				1: {TargetLocation: "ams", CreatedAt: now - 6*hour, WaitedToStart: true, StartedAt: now - 3*hour, Sources: []SourceProbeMeta{never}},
+			},
+			measurementIDs: []int{1},
+			status:         "Ongoing",
+			wantByLocation: map[string]int{"hkg": 1},
+			wantTotal:      1,
+		},
 		{
 			name: "measurement older than the window reports its silent sources",
 			metadata: map[int]MeasurementMeta{
@@ -2297,10 +2328,12 @@ func TestInternetLatency_RIPEAtlas_SourcesWithoutSamples(t *testing.T) {
 
 			measurements := make([]Measurement, 0, len(tt.measurementIDs))
 			for _, id := range tt.measurementIDs {
-				measurements = append(measurements, Measurement{ID: id})
+				m := Measurement{ID: id}
+				m.Status.Name = tt.status
+				measurements = append(measurements, m)
 			}
 
-			byLocation, total, sample := sourcesWithoutSamples(measurements, state, createdBefore, 20)
+			byLocation, total, sample := sourcesWithoutSamples(measurements, state, startedBefore, 20)
 
 			require.Equal(t, tt.wantByLocation, byLocation)
 			require.Equal(t, tt.wantTotal, total)

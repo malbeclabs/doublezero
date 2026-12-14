@@ -22,15 +22,7 @@ use std::{collections::HashMap, io::Write};
 /// The set of instructions that DO route through `authorize()` is derived from
 /// `AUTHORIZE_GATED_FLAGS` (the serviceability crate owns that list); this const only
 /// records the residual GlobalState-gated privileges that no flag covers.
-const NON_MIGRATED_SUBSYSTEMS: &[&str] = &[
-    // The program checks these grants through authorize(), but the SDK does not send the payer's
-    // Permission account with CreateUser yet, so through the CLI a Permission account grants
-    // nothing here. Remove this entry when the SDK sends it.
-    "user create via CreateUser (doublezero connect): the SDK does not send the payer's Permission \
-     account yet, so QA and FOUNDATION Permission grants do not reach the device-status and \
-     seat-cap bypasses, or a SENTINEL grant the RFC-27 proof waiver; qa_allowlist and \
-     foundation_allowlist keys still need their legacy entries for these",
-];
+const NON_MIGRATED_SUBSYSTEMS: &[&str] = &[];
 
 /// A legacy key that authorizes a migrated instruction today but lacks an equivalent
 /// Permission account — i.e. it would lose access if strict mode were enabled.

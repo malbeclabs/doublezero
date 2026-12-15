@@ -146,10 +146,16 @@ pub fn process_update_multicastgroup(
     // are optional, so an older client still renames a group, but without them the group neither
     // claims nor gives back a code.
     let tail: Vec<&AccountInfo> = accounts_iter.collect();
-    // A group created on a bond records the bond. Its mirror, found by address, names the builder.
+    // A group created on a bond records the bond, and its builder owns it. The bond's mirror, found
+    // by address, names the builder. The program looks for the mirror only when the payer can be
+    // the builder, so other updates derive no address.
+    let may_be_builder =
+        is_feature_enabled(globalstate.feature_flags, FeatureFlag::AllowBondedFeeds)
+            && multicastgroup.bond_ref != Pubkey::default()
+            && multicastgroup.owner == *payer_account.key;
     let (mirror_account, tail) = split_bond_mirror(
         program_id,
-        (multicastgroup.bond_ref != Pubkey::default()).then_some(&multicastgroup.bond_ref),
+        may_be_builder.then_some(&multicastgroup.bond_ref),
         &mut tail.into_iter(),
     );
     let (current_index, new_index, rest) = match &value.code {
@@ -165,15 +171,23 @@ pub fn process_update_multicastgroup(
         None => (None, None, tail),
     };
     // The builder of a group created on its bond may change the group's code, and nothing else.
-    // The same check as `CreateMulticastGroup`'s bond path: the bond's mirror names the payer as
-    // its builder, and the cluster allows bonded feeds. Anyone else needs MULTICAST_ADMIN, as
+    // The same checks as `CreateMulticastGroup`'s bond path: the cluster allows bonded feeds, the
+    // bond's mirror names the payer as its builder, and the payer owns the group. An admin who
+    // gives the group to another owner stops the builder. Anyone else needs MULTICAST_ADMIN, as
     // before.
-    let builder_signs =
-        is_feature_enabled(globalstate.feature_flags, FeatureFlag::AllowBondedFeeds)
-            && mirror_account.is_some_and(|mirror| {
-                mirror_names_builder(program_id, mirror, &multicastgroup, payer_account.key)
-            });
+    let builder_signs = may_be_builder
+        && mirror_account.is_some_and(|mirror| {
+            mirror_names_builder(program_id, mirror, &multicastgroup, payer_account.key)
+        });
     if builder_signs {
+        if multicastgroup.status != MulticastGroupStatus::Activated {
+            msg!(
+                "Multicast group {} is {}, so its builder cannot change it",
+                multicastgroup.code,
+                multicastgroup.status
+            );
+            return Err(DoubleZeroError::NotAllowed.into());
+        }
         check_builder_rename(value)?;
         if let Some(code) = &value.code {
             check_code_len(code)?;

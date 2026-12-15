@@ -40,27 +40,29 @@ impl UpdateMulticastGroupCommand {
             .transpose()?;
 
         // A code change moves the group's code claim, so the program needs the current code. The
-        // update pins the read code, so a rename in between fails rather than being undone.
-        let group = match &code {
-            Some(_) => Some(
+        // update pins the read code, so a rename in between fails rather than being undone. A
+        // caller that gives the code it read, such as `migrate group-code`, adds no read here.
+        let group = match (&code, &self.expected_code) {
+            (Some(_), None) => Some(
                 GetMulticastGroupCommand {
                     pubkey_or_code: self.pubkey.to_string(),
                 }
                 .execute(client)?
                 .1,
             ),
-            None => None,
+            _ => None,
         };
         let read_code = match (&group, &self.expected_code) {
-            (Some(_), Some(expected)) => expected.clone(),
-            (Some(group), None) => group.code.clone(),
-            (None, _) => String::new(),
+            (Some(group), _) => group.code.clone(),
+            (None, Some(expected)) => expected.clone(),
+            (None, None) => String::new(),
         };
 
         // A group created on a bond belongs to its builder, who may change the code and nothing
         // else. The builder path sends the bond's mirror, which tells the program who the builder
-        // is. The group's owner stands in for the builder here: a bonded create makes the builder
-        // the owner. The program checks the mirror, and refuses anyone the mirror does not name.
+        // is. The program also requires that the builder owns the group, as here. A caller that
+        // gives the code it read takes the admin path, because the bond is not known without a
+        // read.
         if let (Some(group), Some(code)) = (&group, &code) {
             if group.bond_ref != Pubkey::default()
                 && group.owner == client.get_payer()
@@ -134,6 +136,49 @@ mod tests {
     };
     use mockall::predicate;
     use solana_sdk::{pubkey::Pubkey, signature::Signature};
+
+    /// A caller that gives the code it read sends the admin path and reads nothing.
+    #[test]
+    fn test_commands_multicastgroup_update_code_with_expected_code_reads_nothing() {
+        let mut client = create_test_client();
+        let program_id = client.get_program_id();
+        let payer = client.get_payer();
+        let group = Pubkey::new_unique();
+        client.expect_get().times(0);
+        client
+            .expect_send_transaction()
+            .with(predicate::eq(update_multicast_group(
+                &program_id,
+                &payer,
+                &group,
+                "alpha",
+                MulticastGroupUpdateArgs {
+                    code: Some("alpha".to_string()),
+                    ..Default::default()
+                },
+            )))
+            .times(1)
+            .returning(|_| Ok(Signature::new_unique()));
+
+        let res = UpdateMulticastGroupCommand {
+            pubkey: group,
+            code: Some("alpha".to_string()),
+            multicast_ip: None,
+            max_bandwidth: None,
+            publisher_count: None,
+            subscriber_count: None,
+            owner: None,
+            private: None,
+            max_publishers: None,
+            max_subscribers: None,
+            feed_count: None,
+            expected_private_caps_hash: None,
+            autosubscribe: None,
+            expected_code: Some("alpha".to_string()),
+        }
+        .execute(&client);
+        assert!(res.is_ok(), "{res:?}");
+    }
 
     /// The owner of a group created on a bond renames it through the builder path, with the bond's
     /// mirror.

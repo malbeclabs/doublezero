@@ -1,8 +1,8 @@
 ### Changes
 
 - Serviceability
-  - `UpdateMulticastGroup` lets the builder of a group created on its bond change the group's code. The program finds the bond's mirror by address, and the builder path applies when the mirror names the payer as its builder and the cluster allows bonded feeds. (#4639)
+  - `UpdateMulticastGroup` lets the builder of a group created on its bond change the group's code. The program finds the bond's mirror by address, and the builder path applies when the mirror names the payer as its builder, the payer owns the group and the cluster allows bonded feeds. An admin who gives the group to another owner stops the builder. A builder cannot change a group that is not activated. (#4639)
   - On the builder path the builder may change the code and nothing else. Any other field gives `NotAllowed`. A builder's rename must pass the Index accounts of the current and the new code and the code it read, and the program refuses it otherwise with `InvalidArgument`.
   - Everyone else keeps the `MULTICAST_ADMIN` check, and the admin's account list does not change.
 - SDK
-  - New instruction builder `rename_multicast_group_as_builder`. `UpdateMulticastGroupCommand` uses it when it changes only the code of a bonded group that the payer owns, so `doublezero multicast group update --code` works for the builder. The command now reads the group on every code change.
+  - New instruction builder `rename_multicast_group_as_builder`. `UpdateMulticastGroupCommand` uses it when it changes only the code of a bonded group that the payer owns, so `doublezero multicast group update --code` works for the builder. A caller that gives the code it read takes the admin path and reads nothing.

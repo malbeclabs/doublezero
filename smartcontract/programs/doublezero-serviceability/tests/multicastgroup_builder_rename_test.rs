@@ -425,3 +425,55 @@ async fn test_a_stranger_and_an_admin_keep_their_answers() {
     assert_eq!(c.holder("gamma").await, Some(group));
     assert_eq!(c.holder("alpha").await, None);
 }
+
+#[tokio::test]
+async fn test_a_new_owner_stops_the_builder() {
+    let mut c = cluster().await;
+    let builder = c.funded().await;
+    let new_owner = c.funded().await;
+    let (group, bond_ref) = c.bonded_group(&builder, "alpha").await;
+
+    let foundation = c.foundation.insecure_clone();
+    let ix = dzi::multicastgroup::update_multicast_group(
+        &c.program_id,
+        &foundation.pubkey(),
+        &group,
+        "",
+        MulticastGroupUpdateArgs {
+            owner: Some(new_owner.pubkey()),
+            ..Default::default()
+        },
+    );
+    c.run(&foundation, ix).await.unwrap();
+
+    // The builder no longer owns the group, and the new owner is not the bond's builder. Both
+    // take the admin path, which refuses them.
+    for signer in [&builder, &new_owner] {
+        let ix = c.rename_ix(&signer.pubkey(), group, bond_ref, "alpha", "beta");
+        assert_eq!(c.run(signer, ix).await, custom(DoubleZeroError::NotAllowed));
+    }
+    assert_eq!(c.code(group).await, "alpha");
+}
+
+#[tokio::test]
+async fn test_a_builder_cannot_rename_a_suspended_group() {
+    let mut c = cluster().await;
+    let builder = c.funded().await;
+    let (group, bond_ref) = c.bonded_group(&builder, "alpha").await;
+
+    let foundation = c.foundation.insecure_clone();
+    let ix = dzi::multicastgroup::suspend_multicast_group(
+        &c.program_id,
+        &foundation.pubkey(),
+        &group,
+        doublezero_serviceability::processors::multicastgroup::suspend::MulticastGroupSuspendArgs {},
+    );
+    c.run(&foundation, ix).await.unwrap();
+
+    let ix = c.rename_ix(&builder.pubkey(), group, bond_ref, "alpha", "beta");
+    assert_eq!(
+        c.run(&builder, ix).await,
+        custom(DoubleZeroError::NotAllowed)
+    );
+    assert_eq!(c.code(group).await, "alpha");
+}

@@ -473,8 +473,8 @@ mod tests {
         (client, payer, file)
     }
 
-    // The pass declares g1 as a subscriber. When `pub_allow_has_g1` is true, the pass also lists
-    // g1 as a publisher, so the plan revokes it.
+    // The document declares g1 as a subscriber only. When `pub_allow_has_g1` is true, the pass also
+    // lists g1 as a publisher, and the plan revokes that publisher.
     fn fixture_with_pass(
         sub_allow_has_g1: bool,
         pub_allow_has_g1: bool,

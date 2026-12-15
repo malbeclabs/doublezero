@@ -37,12 +37,14 @@ pub(crate) fn resolve_accesspass_pda(
 
 /// Resolves which AccessPass PDA a publisher removal acts on.
 ///
-/// The program accepts either pass when a publisher joins a group, so the removal must act on a
-/// pass that lists the group. The command reads the dynamic and the static pass, and keeps each
-/// pass that lists the group. The program does not check that the pass lists the group, so the
-/// command refuses when no pass lists it, because the removal would change nothing. When the
-/// caller names `access_pass`, the command uses it only if it lists the group. When the caller
-/// names no pass and both passes list the group, the command refuses.
+/// The program accepts either pass when a publisher joins a group. So the removal must act on a
+/// pass that lists the group. The command reads the dynamic pass and the static pass, and keeps
+/// each pass that lists the group. Then the command does one of these:
+/// - When no pass lists the group, the command refuses. The program does not check the list, so
+///   the removal would change nothing.
+/// - When the caller names `access_pass`, the command uses it only if that pass lists the group.
+/// - When one pass lists the group and the caller names no pass, the command uses that pass.
+/// - When both passes list the group and the caller names no pass, the command refuses.
 pub(crate) fn resolve_publisher_removal_pda(
     client: &dyn DoubleZeroClient,
     mgroup_pubkey: &Pubkey,
@@ -57,8 +59,8 @@ pub(crate) fn resolve_publisher_removal_pda(
         .collect::<Vec<_>>();
     candidates.dedup();
 
-    // `get_multiple_accounts` reports a missing account as `None` and a failed read as an error,
-    // so a failed read cannot hide a pass that lists the group.
+    // `get_multiple_accounts` returns `None` for a missing account and an error for a failed read.
+    // So the command stops on a failed read, and it never skips a pass that lists the group.
     let accounts = client.get_multiple_accounts(candidates.clone())?;
     let mut passes_with_group = Vec::new();
     for (pda, account) in candidates.into_iter().zip(accounts) {
@@ -230,7 +232,7 @@ mod tests {
         static_pda: Pubkey,
     }
 
-    // A dynamic and a static pass, and whether each one lists the group.
+    // The payer has a dynamic pass and a static pass. Each flag tells if that pass lists the group.
     fn removal_passes(dynamic_lists: bool, static_lists: bool) -> RemovalPasses {
         let mut client = create_test_client();
         let program_id = client.get_program_id();

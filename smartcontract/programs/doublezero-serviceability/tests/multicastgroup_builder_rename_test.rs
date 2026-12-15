@@ -8,7 +8,10 @@ use doublezero_serviceability::{
     processors::{
         bond_mirror::write::BondMirrorWriteArgs,
         globalstate::setfeatureflags::SetFeatureFlagsArgs,
-        multicastgroup::{create::MulticastGroupCreateArgs, update::MulticastGroupUpdateArgs},
+        multicastgroup::{
+            create::MulticastGroupCreateArgs,
+            update::{FeedCountUpdate, MulticastGroupUpdateArgs},
+        },
         permission::create::PermissionCreateArgs,
     },
     seeds::SEED_MULTICAST_GROUP,
@@ -360,6 +363,17 @@ async fn test_a_builder_can_change_only_the_code() {
         },
         MulticastGroupUpdateArgs {
             multicast_ip: Some([239, 0, 0, 9].into()),
+            ..Default::default()
+        },
+        MulticastGroupUpdateArgs {
+            feed_count: Some(FeedCountUpdate {
+                expected: 0,
+                new: 1,
+            }),
+            ..Default::default()
+        },
+        MulticastGroupUpdateArgs {
+            expected_private_caps_hash: Some([0; 32]),
             ..Default::default()
         },
     ];

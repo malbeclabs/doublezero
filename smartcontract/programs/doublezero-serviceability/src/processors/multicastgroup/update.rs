@@ -139,12 +139,6 @@ pub fn process_update_multicastgroup(
     let globalstate = GlobalState::load(program_id, globalstate_account)?;
     let mut multicastgroup: MulticastGroup = MulticastGroup::try_from(multicastgroup_account)?;
 
-    // A code change takes the Index accounts of the current and the new code, after the payer's
-    // Permission account, where a program from before codes were claimed ignores them. The group
-    // claims the new code and gives back the current one. Two codes that differ only in ASCII case
-    // share one account, and the group then claims the code if it has no claim yet. The accounts
-    // are optional, so an older client still renames a group, but without them the group neither
-    // claims nor gives back a code.
     let tail: Vec<&AccountInfo> = accounts_iter.collect();
     // A group created on a bond records the bond, and its builder owns it. The bond's mirror, found
     // by address, names the builder. The program looks for the mirror only when the payer can be
@@ -158,6 +152,12 @@ pub fn process_update_multicastgroup(
         may_be_builder.then_some(&multicastgroup.bond_ref),
         &mut tail.into_iter(),
     );
+    // A code change takes the Index accounts of the current and the new code, after the payer's
+    // Permission account, where a program from before codes were claimed ignores them. The group
+    // claims the new code and gives back the current one. Two codes that differ only in ASCII case
+    // share one account, and the group then claims the code if it has no claim yet. On the admin
+    // path the accounts are optional, so an older client still renames a group, but without them
+    // the group neither claims nor gives back a code. The builder path requires them.
     let (current_index, new_index, rest) = match &value.code {
         Some(code) if !multicastgroup.code.eq_ignore_ascii_case(code) => {
             let (current, rest) = split_code_index(program_id, &multicastgroup.code, tail)?;
@@ -173,7 +173,8 @@ pub fn process_update_multicastgroup(
     // The builder of a group created on its bond may change the group's code, and nothing else.
     // The same checks as `CreateMulticastGroup`'s bond path: the cluster allows bonded feeds, the
     // bond's mirror names the payer as its builder, and the payer owns the group. An admin who
-    // gives the group to another owner stops the builder. Anyone else needs MULTICAST_ADMIN, as
+    // gives the group to another owner stops the builder. The path checks who the builder is, not
+    // the bond's tier, as `UpdateFeed`'s builder path does. Anyone else needs MULTICAST_ADMIN, as
     // before.
     let builder_signs = may_be_builder
         && mirror_account.is_some_and(|mirror| {
@@ -412,20 +413,39 @@ fn mirror_names_builder(
 
 /// Refuse a builder's update that sets anything but the code. The other fields set what an admin
 /// decides: the address, the counts, the owner and the caps.
+///
+/// No `..` below: a new field does not compile until someone decides whether a builder may set it.
 fn check_builder_rename(value: &MulticastGroupUpdateArgs) -> Result<(), DoubleZeroError> {
-    let only_code = value.code.is_some()
-        && value.multicast_ip.is_none()
-        && value.max_bandwidth.is_none()
-        && value.publisher_count.is_none()
-        && value.subscriber_count.is_none()
-        && !value.use_onchain_allocation
-        && value.owner.is_none()
-        && value.private.is_none()
-        && value.max_publishers.is_none()
-        && value.max_subscribers.is_none()
-        && value.feed_count.is_none()
-        && value.expected_private_caps_hash.is_none()
-        && value.autosubscribe.is_none();
+    let MulticastGroupUpdateArgs {
+        code,
+        multicast_ip,
+        max_bandwidth,
+        publisher_count,
+        subscriber_count,
+        use_onchain_allocation,
+        owner,
+        private,
+        max_publishers,
+        max_subscribers,
+        feed_count,
+        expected_private_caps_hash,
+        autosubscribe,
+        // The builder path requires the code it read.
+        expected_code: _,
+    } = value;
+    let only_code = code.is_some()
+        && multicast_ip.is_none()
+        && max_bandwidth.is_none()
+        && publisher_count.is_none()
+        && subscriber_count.is_none()
+        && !use_onchain_allocation
+        && owner.is_none()
+        && private.is_none()
+        && max_publishers.is_none()
+        && max_subscribers.is_none()
+        && feed_count.is_none()
+        && expected_private_caps_hash.is_none()
+        && autosubscribe.is_none();
     if !only_code {
         msg!("A group's builder can change its code and nothing else");
         return Err(DoubleZeroError::NotAllowed);

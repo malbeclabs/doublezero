@@ -29,8 +29,8 @@ pub struct UpdateMulticastGroupCommand {
     /// reads the group to find it. The program refuses the rename when the code differs.
     pub expected_code: Option<String>,
     /// The bond of a group that the payer owns and built, as the caller read it with
-    /// `expected_code`. The command then sends a code-only change on the builder path. When
-    /// `expected_code` is `None`, the command reads the group and decides itself.
+    /// `expected_code`. The command then sends the bond's mirror with any change that sets the
+    /// code. When `expected_code` is `None`, the command reads the group and decides itself.
     pub builder_bond: Option<Pubkey>,
 }
 

@@ -19,6 +19,10 @@ pub struct RemoveMulticastGroupPubAllowlistCliCommand {
     /// Publisher Pubkey or 'me' for current payer
     #[arg(long)]
     pub user_payer: String,
+    /// Access pass to remove the publisher from. Needed only when the multiple-IP pass and the
+    /// pass at the client address both list the group
+    #[arg(long)]
+    pub access_pass: Option<Pubkey>,
 }
 
 impl RemoveMulticastGroupPubAllowlistCliCommand {
@@ -44,6 +48,7 @@ impl RemoveMulticastGroupPubAllowlistCliCommand {
                 pubkey_or_code: self.code,
                 client_ip: self.client_ip,
                 user_payer,
+                access_pass: self.access_pass,
             },
         )?;
         writeln!(out, "Signature: {signature}")?;
@@ -89,6 +94,7 @@ mod tests {
                 pubkey_or_code: "test_code".to_string(),
                 client_ip,
                 user_payer: pubkey,
+                access_pass: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -100,6 +106,7 @@ mod tests {
                 code: "test_code".to_string(),
                 client_ip,
                 user_payer: pubkey.to_string(),
+                access_pass: None,
             }
             .execute(&ctx, &client, &mut output),
         );

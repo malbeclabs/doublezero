@@ -5,7 +5,9 @@ use doublezero_serviceability_instruction::multicastgroup::remove_multicast_grou
 use solana_sdk::{pubkey::Pubkey, signature::Signature};
 
 use crate::{
-    commands::multicastgroup::{allowlist::resolve_accesspass_pda, get::GetMulticastGroupCommand},
+    commands::multicastgroup::{
+        allowlist::resolve_publisher_removal_pda, get::GetMulticastGroupCommand,
+    },
     DoubleZeroClient,
 };
 
@@ -14,6 +16,7 @@ pub struct RemoveMulticastGroupPubAllowlistCommand {
     pub pubkey_or_code: String,
     pub client_ip: Ipv4Addr,
     pub user_payer: Pubkey,
+    pub access_pass: Option<Pubkey>,
 }
 
 impl RemoveMulticastGroupPubAllowlistCommand {
@@ -23,7 +26,13 @@ impl RemoveMulticastGroupPubAllowlistCommand {
         }
         .execute(client)?;
 
-        let accesspass_pk = resolve_accesspass_pda(client, &self.client_ip, &self.user_payer);
+        let accesspass_pk = resolve_publisher_removal_pda(
+            client,
+            &mgroup_pubkey,
+            &self.client_ip,
+            &self.user_payer,
+            self.access_pass,
+        )?;
 
         client.send_transaction(remove_multicast_group_pub_allowlist(
             &client.get_program_id(),
@@ -130,6 +139,7 @@ mod tests {
             pubkey_or_code: "test_code".to_string(),
             client_ip,
             user_payer,
+            access_pass: None,
         }
         .execute(&client);
         assert!(res.is_ok());
@@ -139,6 +149,7 @@ mod tests {
             pubkey_or_code: "test^code".to_string(),
             client_ip,
             user_payer,
+            access_pass: None,
         }
         .execute(&client);
         assert!(res.is_err());

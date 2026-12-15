@@ -297,6 +297,7 @@ fn send<C: CliCommand>(client: &C, change: &PlannedChange) -> eyre::Result<Strin
                 pubkey_or_code: code,
                 client_ip,
                 user_payer,
+                access_pass: None,
             })?
         }
         (Role::Subscriber, Op::Grant) => {

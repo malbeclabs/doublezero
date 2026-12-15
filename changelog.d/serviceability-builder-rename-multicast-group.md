@@ -1,3 +1,8 @@
+### Breaking
+
+- SDK
+  - `UpdateMulticastGroupCommand` has a new field `builder_bond`. Code that builds it field by field must set it.
+
 ### Changes
 
 - Serviceability
@@ -5,4 +10,4 @@
   - On the builder path the builder may change the code and nothing else. Any other field gives `NotAllowed`. A builder's rename must pass the Index accounts of the current and the new code and the code it read, and the program refuses it otherwise with `InvalidArgument`.
   - Everyone else keeps the `MULTICAST_ADMIN` check, and the admin's account list does not change.
 - SDK
-  - New instruction builder `rename_multicast_group_as_builder`. `UpdateMulticastGroupCommand` uses it when it changes only the code of a bonded group that the payer owns, so `doublezero multicast group update --code` works for the builder. A caller that gives the code it read takes the admin path and reads nothing.
+  - New instruction builder `rename_multicast_group_as_builder`. `UpdateMulticastGroupCommand` uses it when it changes only the code of a bonded group that the payer owns, so `doublezero multicast group update --code` works for the builder. A caller that gives the code it read reads nothing, and it sets the new field `builder_bond` to take the builder path. `doublezero multicast group update` sets both from its own read.

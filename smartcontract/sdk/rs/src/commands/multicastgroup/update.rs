@@ -29,6 +29,10 @@ pub struct UpdateMulticastGroupCommand {
     /// The group's code as the caller read it. When `code` is set and this is `None`, the command
     /// reads the group to find it. The program refuses the rename when the code differs.
     pub expected_code: Option<String>,
+    /// The bond of a group that the payer owns and built, as the caller read it with
+    /// `expected_code`. The command then sends a code-only change on the builder path. When
+    /// `expected_code` is `None`, the command reads the group and decides itself.
+    pub builder_bond: Option<Pubkey>,
 }
 
 impl UpdateMulticastGroupCommand {
@@ -60,19 +64,20 @@ impl UpdateMulticastGroupCommand {
 
         // A group created on a bond belongs to its builder, who may change the code and nothing
         // else. The builder path sends the bond's mirror, which tells the program who the builder
-        // is. The program also requires that the builder owns the group, as here. A caller that
-        // gives the code it read takes the admin path, because the bond is not known without a
-        // read.
-        if let (Some(group), Some(code)) = (&group, &code) {
-            if group.bond_ref != Pubkey::default()
-                && group.owner == client.get_payer()
-                && self.code_only()
-            {
+        // is. The program also requires that the builder owns the group, as here.
+        let builder_bond = match &group {
+            Some(group) => (group.bond_ref != Pubkey::default()
+                && group.owner == client.get_payer())
+            .then_some(group.bond_ref),
+            None => self.builder_bond,
+        };
+        if let (Some(bond_ref), Some(code)) = (builder_bond, &code) {
+            if self.code_only() {
                 return client.send_transaction(rename_multicast_group_as_builder(
                     &client.get_program_id(),
                     &client.get_payer(),
                     &self.pubkey,
-                    &group.bond_ref,
+                    &bond_ref,
                     &read_code,
                     code,
                 ));
@@ -175,6 +180,50 @@ mod tests {
             expected_private_caps_hash: None,
             autosubscribe: None,
             expected_code: Some("alpha".to_string()),
+            builder_bond: None,
+        }
+        .execute(&client);
+        assert!(res.is_ok(), "{res:?}");
+    }
+
+    /// A caller that gives the code and the bond it read takes the builder path and reads nothing.
+    #[test]
+    fn test_commands_multicastgroup_update_code_with_builder_bond_reads_nothing() {
+        let mut client = create_test_client();
+        let program_id = client.get_program_id();
+        let payer = client.get_payer();
+        let group = Pubkey::new_unique();
+        let bond_ref = Pubkey::new_unique();
+        client.expect_get().times(0);
+        client
+            .expect_send_transaction()
+            .with(predicate::eq(rename_multicast_group_as_builder(
+                &program_id,
+                &payer,
+                &group,
+                &bond_ref,
+                "alpha",
+                "beta",
+            )))
+            .times(1)
+            .returning(|_| Ok(Signature::new_unique()));
+
+        let res = UpdateMulticastGroupCommand {
+            pubkey: group,
+            code: Some("beta".to_string()),
+            multicast_ip: None,
+            max_bandwidth: None,
+            publisher_count: None,
+            subscriber_count: None,
+            owner: None,
+            private: None,
+            max_publishers: None,
+            max_subscribers: None,
+            feed_count: None,
+            expected_private_caps_hash: None,
+            autosubscribe: None,
+            expected_code: Some("alpha".to_string()),
+            builder_bond: Some(bond_ref),
         }
         .execute(&client);
         assert!(res.is_ok(), "{res:?}");
@@ -228,6 +277,7 @@ mod tests {
             expected_private_caps_hash: None,
             autosubscribe: None,
             expected_code: None,
+            builder_bond: None,
         }
         .execute(&client);
         assert!(res.is_ok(), "{res:?}");
@@ -293,6 +343,7 @@ mod tests {
             expected_private_caps_hash: None,
             autosubscribe: None,
             expected_code: None,
+            builder_bond: None,
         };
 
         let update_invalid_command = UpdateMulticastGroupCommand {
@@ -357,6 +408,7 @@ mod tests {
             expected_private_caps_hash: None,
             autosubscribe: None,
             expected_code: None,
+            builder_bond: None,
         }
         .execute(&client);
         assert!(res.is_ok());

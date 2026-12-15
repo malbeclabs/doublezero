@@ -34,7 +34,7 @@ use doublezero_serviceability::{
 };
 use solana_program::{
     instruction::{AccountMeta, Instruction},
-    pubkey::Pubkey,
+    pubkey::{Pubkey, MAX_SEED_LEN},
 };
 
 /// `CreateMulticastGroup` (variant 46).
@@ -67,9 +67,15 @@ pub fn create_multicast_group(
     let code_index = code_index_account(program_id, &args.code);
     let bonded_accounts = if bonded {
         vec![
-            AccountMeta::new(get_bond_mirror_pda(program_id, &args.bond_ref).0, false),
+            Some(AccountMeta::new(
+                get_bond_mirror_pda(program_id, &args.bond_ref).0,
+                false,
+            )),
             code_index.clone(),
         ]
+        .into_iter()
+        .flatten()
+        .collect()
     } else {
         Vec::new()
     };
@@ -85,17 +91,20 @@ pub fn create_multicast_group(
         payer,
     );
     if !bonded {
-        ix.accounts.push(code_index);
+        ix.accounts.extend(code_index);
     }
     ix
 }
 
-// Writable: the program creates or closes the Index account that claims a group code.
-fn code_index_account(program_id: &Pubkey, code: &str) -> AccountMeta {
-    AccountMeta::new(
-        get_index_pda(program_id, SEED_MULTICAST_GROUP, code).0,
-        false,
-    )
+// Writable: the program creates or closes the Index account that claims a group code. A code
+// longer than a seed has no Index account, and the program refuses it with `CodeTooLong`.
+fn code_index_account(program_id: &Pubkey, code: &str) -> Option<AccountMeta> {
+    (code.len() <= MAX_SEED_LEN).then(|| {
+        AccountMeta::new(
+            get_index_pda(program_id, SEED_MULTICAST_GROUP, code).0,
+            false,
+        )
+    })
 }
 
 /// `UpdateMulticastGroup` (variant 49).
@@ -106,13 +115,15 @@ fn code_index_account(program_id: &Pubkey, code: &str) -> AccountMeta {
 /// any caller-supplied value is ignored (the flag must stay in lockstep with
 /// whether the block account is emitted).
 ///
-/// When `args.code` and `args.expected_code` are both set, the Index accounts of the read code
-/// and of the new code come after the Permission account, or one account when the two codes
-/// differ only in ASCII case. The program gives back the read code and claims the new one.
+/// When `args.code` is set, the Index accounts of `read_code` and of the new code come after the
+/// Permission account, or one account when the two codes differ only in ASCII case. `read_code`
+/// is the group's code as the caller read it, sent as `args.expected_code`, and is not used
+/// otherwise. The program gives back the read code and claims the new one.
 pub fn update_multicast_group(
     program_id: &Pubkey,
     payer: &Pubkey,
     mgroup: &Pubkey,
+    read_code: &str,
     mut args: MulticastGroupUpdateArgs,
 ) -> Instruction {
     let (globalstate, _) = get_globalstate_pda(program_id);
@@ -130,23 +141,26 @@ pub fn update_multicast_group(
     // emission. A stray `true` with no block emitted would make the processor
     // consume the trailing payer as the resource-extension account.
     args.use_onchain_allocation = updating_multicast_ip;
-    let code_indexes = match (&args.code, &args.expected_code) {
-        (Some(code), Some(read)) if code.eq_ignore_ascii_case(read) => {
+    let code_indexes = match &args.code {
+        Some(code) if code.eq_ignore_ascii_case(read_code) => {
             vec![code_index_account(program_id, code)]
         }
-        (Some(code), Some(read)) => vec![
-            code_index_account(program_id, read),
+        Some(code) => vec![
+            code_index_account(program_id, read_code),
             code_index_account(program_id, code),
         ],
-        _ => Vec::new(),
+        None => Vec::new(),
     };
+    if args.code.is_some() {
+        args.expected_code = Some(read_code.to_string());
+    }
     let mut ix = common::build_with_permission(
         program_id,
         DoubleZeroInstruction::UpdateMulticastGroup(args),
         accounts,
         payer,
     );
-    ix.accounts.extend(code_indexes);
+    ix.accounts.extend(code_indexes.into_iter().flatten());
     ix
 }
 
@@ -218,7 +232,7 @@ pub fn delete_multicast_group(
         ],
         payer,
     );
-    ix.accounts.push(code_index_account(program_id, code));
+    ix.accounts.extend(code_index_account(program_id, code));
     ix
 }
 
@@ -724,6 +738,7 @@ mod tests {
             &pid,
             &payer,
             &mgroup,
+            "",
             MulticastGroupUpdateArgs {
                 multicast_ip: Some(Ipv4Addr::new(239, 1, 1, 1)),
                 ..Default::default()
@@ -747,8 +762,13 @@ mod tests {
         }
 
         // No multicast_ip -> no block, no onchain allocation.
-        let without_ip =
-            update_multicast_group(&pid, &payer, &mgroup, MulticastGroupUpdateArgs::default());
+        let without_ip = update_multicast_group(
+            &pid,
+            &payer,
+            &mgroup,
+            "",
+            MulticastGroupUpdateArgs::default(),
+        );
         assert_eq!(
             without_ip.accounts,
             vec![
@@ -774,34 +794,46 @@ mod tests {
         let mgroup = Pubkey::new_unique();
         let index =
             |code: &str| AccountMeta::new(get_index_pda(&pid, SEED_MULTICAST_GROUP, code).0, false);
-        let rename = |code: &str, expected_code: Option<&str>| {
+        let rename = |code: &str, read_code: &str| {
             update_multicast_group(
                 &pid,
                 &payer,
                 &mgroup,
+                read_code,
                 MulticastGroupUpdateArgs {
                     code: Some(code.to_string()),
-                    expected_code: expected_code.map(str::to_string),
                     ..Default::default()
                 },
             )
-            .accounts
         };
         let permission = common::permission_meta(&pid, &payer);
 
-        let accounts = rename("beta", Some("alpha"));
+        let ix = rename("beta", "alpha");
+        // The builder sends the read code, so the program refuses a rename after a newer one.
+        match DoubleZeroInstruction::unpack(&ix.data).unwrap() {
+            DoubleZeroInstruction::UpdateMulticastGroup(a) => {
+                assert_eq!(a.expected_code.as_deref(), Some("alpha"))
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        let accounts = ix.accounts;
         assert_eq!(
             accounts[accounts.len() - 3..],
             [permission.clone(), index("alpha"), index("beta")]
         );
         // A change of case only shares one Index account.
-        let accounts = rename("ALPHA", Some("alpha"));
+        let accounts = rename("ALPHA", "alpha").accounts;
         assert_eq!(
             accounts[accounts.len() - 2..],
             [permission.clone(), index("alpha")]
         );
-        // Without the read code, the builder sends no Index account.
-        assert_eq!(rename("beta", None).last(), Some(&permission));
+        // A code longer than a seed has no Index account, and the builder does not panic.
+        let long = "a".repeat(33);
+        let accounts = rename(&long, "alpha").accounts;
+        assert_eq!(
+            accounts[accounts.len() - 2..],
+            [permission.clone(), index("alpha")]
+        );
     }
 
     #[test]

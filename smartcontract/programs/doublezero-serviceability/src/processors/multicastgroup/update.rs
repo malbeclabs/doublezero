@@ -4,7 +4,7 @@ use crate::{
     pda::get_resource_extension_pda,
     processors::{
         index::{create::create_index_account, release_index},
-        multicastgroup::split_code_index,
+        multicastgroup::{check_code_len, split_code_index},
         resource::{allocate_specific_ip, deallocate_ip},
         validation::validate_program_account,
     },
@@ -161,6 +161,9 @@ pub fn process_update_multicastgroup(
         permission_flags::MULTICAST_ADMIN,
     )?;
 
+    if let Some(code) = &value.code {
+        check_code_len(code)?;
+    }
     // One account alone would claim the new code and keep the old claim, or give back the old
     // code and claim nothing.
     let renames = value

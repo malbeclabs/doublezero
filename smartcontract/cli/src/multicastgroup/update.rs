@@ -152,6 +152,7 @@ impl UpdateMulticastGroupCliCommand {
                 )
             }),
             autosubscribe: self.autosubscribe.map(Autosubscribe::bits),
+            expected_code: None,
         })?;
         writeln!(out, "Signature: {signature}",)?;
 
@@ -383,6 +384,7 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: None,
+                expected_code: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -453,6 +455,7 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: Some(0x03),
+                expected_code: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -519,6 +522,7 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: Some(MulticastGroup::private_caps_hash(true, 2, 10)),
                 autosubscribe: None,
+                expected_code: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -586,6 +590,7 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: None,
+                expected_code: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -650,6 +655,7 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: None,
+                expected_code: None,
             }))
             .returning(move |_| Ok(signature));
 

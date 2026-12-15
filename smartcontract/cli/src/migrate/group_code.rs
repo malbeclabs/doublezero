@@ -4,8 +4,8 @@ use crate::{
 };
 use clap::Args;
 use doublezero_cli_core::CliContext;
-use doublezero_sdk::commands::{
-    index::create::CreateIndexCommand, multicastgroup::list::ListMulticastGroupCommand,
+use doublezero_sdk::commands::multicastgroup::{
+    list::ListMulticastGroupCommand, update::UpdateMulticastGroupCommand,
 };
 use doublezero_serviceability::{
     pda::get_index_pda,
@@ -16,13 +16,15 @@ use solana_client::{
     rpc_config::RpcProgramAccountsConfig,
     rpc_filter::{Memcmp, MemcmpEncodedBytes, RpcFilterType},
 };
-use solana_sdk::pubkey::Pubkey;
+use solana_sdk::pubkey::{Pubkey, MAX_SEED_LEN};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{BufRead, Write},
 };
 use tabled::{settings::Style, Table, Tabled};
 
+/// The most accounts one `getMultipleAccounts` call returns.
+const MAX_ACCOUNTS_PER_READ: usize = 100;
 /// Where an Index account stores the type of the account it names: after its own type and `pk`.
 const INDEX_ENTITY_TYPE_OFFSET: usize = 1 + 32;
 
@@ -83,6 +85,10 @@ impl GroupCodeMigrateCliCommand {
                 .map_or_else(|| key.clone(), |(_, code)| code.clone());
             let pubkeys: Vec<Pubkey> = groups.iter().map(|(pubkey, _)| *pubkey).collect();
             let problem = match (claims.get(key), pubkeys.as_slice()) {
+                // The program refuses such a code now, and it has no Index account.
+                _ if key.len() > MAX_SEED_LEN => format!(
+                    "the code is longer than {MAX_SEED_LEN} bytes, so no group can claim it"
+                ),
                 (Some(holder), [group]) if holder == group => continue,
                 (None, [group]) => {
                     to_claim.push(CodeClaim {
@@ -150,15 +156,28 @@ impl GroupCodeMigrateCliCommand {
             }
         }
 
-        let entity_seed = String::from_utf8(SEED_MULTICAST_GROUP.to_vec())?;
+        // An update to the group's own code claims the code when it has no claim yet. The update
+        // pins the code read above, so the program refuses it when someone renamed the group since:
+        // otherwise the claim would name a code the group no longer has.
         let mut failed = Vec::new();
         for claim in &to_claim {
-            match client.create_index(CreateIndexCommand {
-                entity_seed: entity_seed.clone(),
-                key: claim.code.clone(),
-                entity_pubkey: claim.group,
+            match client.update_multicastgroup(UpdateMulticastGroupCommand {
+                pubkey: claim.group,
+                code: Some(claim.code.clone()),
+                expected_code: Some(claim.code.clone()),
+                multicast_ip: None,
+                max_bandwidth: None,
+                publisher_count: None,
+                subscriber_count: None,
+                owner: None,
+                private: None,
+                max_publishers: None,
+                max_subscribers: None,
+                feed_count: None,
+                expected_private_caps_hash: None,
+                autosubscribe: None,
             }) {
-                Ok((signature, _)) => writeln!(out, "{}: Signature: {signature}", claim.code)?,
+                Ok(signature) => writeln!(out, "{}: Signature: {signature}", claim.code)?,
                 Err(err) => {
                     writeln!(out, "{}: {err}", claim.code)?;
                     failed.push(claim.code.clone());
@@ -171,6 +190,36 @@ impl GroupCodeMigrateCliCommand {
                 failed.len(),
                 failed.join(", ")
             );
+        }
+
+        // A program from before admin groups claimed their codes accepts the update and claims
+        // nothing, so read each claim back.
+        let indexes: Vec<Pubkey> = to_claim
+            .iter()
+            .map(|claim| get_index_pda(&program_id, SEED_MULTICAST_GROUP, &claim.code).0)
+            .collect();
+        for (chunk, keys) in to_claim
+            .chunks(MAX_ACCOUNTS_PER_READ)
+            .zip(indexes.chunks(MAX_ACCOUNTS_PER_READ))
+        {
+            for (claim, account) in chunk
+                .iter()
+                .zip(client.get_multiple_accounts(keys.to_vec())?)
+            {
+                let holder = match account {
+                    Some(account) if account.owner == program_id && !account.data.is_empty() => {
+                        Some(Index::try_from(&account.data[..])?.pk)
+                    }
+                    _ => None,
+                };
+                if holder != Some(claim.group) {
+                    eyre::bail!(
+                        "group code {} has no claim for group {}. Upgrade the program, then run this command again",
+                        claim.code,
+                        claim.group
+                    );
+                }
+            }
         }
         Ok(())
     }
@@ -213,7 +262,7 @@ mod tests {
     use crate::{doublezerocommand::CliCommand, tests::utils::create_test_client};
     use doublezero_cli_core::testing::{block_on, cli_context_default_for_tests};
     use doublezero_sdk::{
-        commands::index::create::CreateIndexCommand, AccountType, MulticastGroup,
+        commands::multicastgroup::update::UpdateMulticastGroupCommand, AccountType, MulticastGroup,
     };
     use doublezero_serviceability::{
         pda::get_index_pda, seeds::SEED_MULTICAST_GROUP, state::index::Index,
@@ -255,11 +304,22 @@ mod tests {
         )
     }
 
-    fn create_index(group: Pubkey, code: &str) -> CreateIndexCommand {
-        CreateIndexCommand {
-            entity_seed: "multicast".to_string(),
-            key: code.to_string(),
-            entity_pubkey: group,
+    fn claim_update(group: Pubkey, code: &str) -> UpdateMulticastGroupCommand {
+        UpdateMulticastGroupCommand {
+            pubkey: group,
+            code: Some(code.to_string()),
+            expected_code: Some(code.to_string()),
+            multicast_ip: None,
+            max_bandwidth: None,
+            publisher_count: None,
+            subscriber_count: None,
+            owner: None,
+            private: None,
+            max_publishers: None,
+            max_subscribers: None,
+            feed_count: None,
+            expected_private_caps_hash: None,
+            autosubscribe: None,
         }
     }
 
@@ -270,7 +330,8 @@ mod tests {
     /// - `mg-lon` is claimed for a group that does not exist.
     /// - `alpha` is claimed for `mg-fra`, and no group uses that code: an older client renamed
     ///   the group without giving the code back.
-    fn fixture() -> (MockClient, Pubkey) {
+    /// - A group with a 33-byte code, which no group can claim.
+    fn fixture(ams_claimed_after: bool) -> (MockClient, Pubkey) {
         let mut client = create_test_client();
         let program_id = client.get_program_id();
         let [ams, fra, dup_a, dup_b, lon] = [(); 5].map(|_| Pubkey::new_unique());
@@ -282,6 +343,7 @@ mod tests {
                 (dup_a, group("Dup")),
                 (dup_b, group("dup")),
                 (lon, group("mg-lon")),
+                (Pubkey::new_unique(), group(&"x".repeat(33))),
             ]))
         });
         client.expect_get_program_accounts().returning(move |_, _| {
@@ -293,6 +355,18 @@ mod tests {
                 (Pubkey::new_unique(), claim(program_id, ams, "mg-ams")),
             ])
         });
+        client
+            .expect_get_multiple_accounts()
+            .returning(move |keys| {
+                Ok(keys
+                    .iter()
+                    .map(|key| {
+                        (*key == get_index_pda(&program_id, SEED_MULTICAST_GROUP, "mg-ams").0
+                            && ams_claimed_after)
+                            .then(|| claim(program_id, ams, "mg-ams"))
+                    })
+                    .collect())
+            });
         (client, ams)
     }
 
@@ -313,12 +387,12 @@ mod tests {
 
     #[test]
     fn test_cli_migrate_group_code_claims_and_reports() {
-        let (mut client, ams) = fixture();
+        let (mut client, ams) = fixture(true);
         client
-            .expect_create_index()
-            .with(predicate::eq(create_index(ams, "mg-ams")))
+            .expect_update_multicastgroup()
+            .with(predicate::eq(claim_update(ams, "mg-ams")))
             .times(1)
-            .returning(|_| Ok((Signature::new_unique(), Pubkey::new_unique())));
+            .returning(|_| Ok(Signature::new_unique()));
 
         let (res, output) = run(
             &client,
@@ -330,7 +404,11 @@ mod tests {
         );
 
         assert!(res.is_ok(), "{res:?}\n{output}");
-        assert!(output.contains("3 group code(s) need an admin"), "{output}");
+        assert!(output.contains("4 group code(s) need an admin"), "{output}");
+        assert!(
+            output.contains("the code is longer than 32 bytes, so no group can claim it"),
+            "{output}"
+        );
         assert!(
             output.contains("2 groups use the code, so no group can claim it"),
             "{output}"
@@ -344,8 +422,8 @@ mod tests {
 
     #[test]
     fn test_cli_migrate_group_code_dry_run_changes_nothing() {
-        let (mut client, _) = fixture();
-        client.expect_create_index().times(0);
+        let (mut client, _) = fixture(false);
+        client.expect_update_multicastgroup().times(0);
 
         let (res, output) = run(
             &client,
@@ -362,8 +440,8 @@ mod tests {
 
     #[test]
     fn test_cli_migrate_group_code_refuses_an_answer_other_than_y() {
-        let (mut client, _) = fixture();
-        client.expect_create_index().times(0);
+        let (mut client, _) = fixture(false);
+        client.expect_update_multicastgroup().times(0);
 
         let (res, _) = run(
             &client,
@@ -382,9 +460,9 @@ mod tests {
 
     #[test]
     fn test_cli_migrate_group_code_reports_a_failed_claim_and_goes_on() {
-        let (mut client, _) = fixture();
+        let (mut client, _) = fixture(false);
         client
-            .expect_create_index()
+            .expect_update_multicastgroup()
             .returning(|_| Err(eyre::eyre!("account already in use")));
 
         let (res, output) = run(
@@ -403,6 +481,28 @@ mod tests {
         assert!(
             output.contains("mg-ams: account already in use"),
             "{output}"
+        );
+    }
+
+    #[test]
+    fn test_cli_migrate_group_code_fails_when_the_program_claims_nothing() {
+        let (mut client, ams) = fixture(false);
+        client
+            .expect_update_multicastgroup()
+            .returning(|_| Ok(Signature::new_unique()));
+
+        let (res, _) = run(
+            &client,
+            GroupCodeMigrateCliCommand {
+                yes: true,
+                dry_run: false,
+            },
+            "",
+        );
+
+        assert_eq!(
+            res.unwrap_err().to_string(),
+            format!("group code mg-ams has no claim for group {ams}. Upgrade the program, then run this command again")
         );
     }
 }

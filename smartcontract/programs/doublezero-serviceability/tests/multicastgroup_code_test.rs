@@ -98,9 +98,9 @@ impl Cluster {
             &self.program_id,
             payer,
             &group,
+            read,
             MulticastGroupUpdateArgs {
                 code: Some(code.to_string()),
-                expected_code: Some(read.to_string()),
                 ..Default::default()
             },
         )
@@ -280,4 +280,44 @@ async fn test_a_stranger_gets_not_allowed_before_any_claim_check() {
     let ix = c.delete_ix(&stranger.pubkey(), group, "alpha");
     assert_eq!(c.run(&stranger, ix).await, not_allowed);
     assert_eq!(c.holder("alpha").await, Some(group));
+}
+
+#[tokio::test]
+async fn test_a_code_longer_than_32_bytes_is_refused() {
+    let mut c = cluster().await;
+    let long = "a".repeat(33);
+    let too_long = custom(DoubleZeroError::CodeTooLong);
+    assert_eq!(c.create(&long).await, Err(too_long.clone()));
+
+    // 32 bytes is the most a code holds, and the group claims it.
+    let max = "B".repeat(32);
+    let group = c.create(&max).await.unwrap();
+    assert_eq!(c.holder(&max).await, Some(group));
+
+    assert_eq!(c.rename(group, &long, &max).await, Err(too_long));
+    assert_eq!(c.code(group).await, max);
+    assert_eq!(c.holder(&max).await, Some(group));
+}
+
+#[tokio::test]
+async fn test_an_update_to_the_same_code_claims_it() {
+    let mut c = cluster().await;
+    let foundation = c.foundation.insecure_clone();
+    let (mut ix, group) = c.create_ix(&foundation.pubkey(), "alpha").await;
+    ix.accounts.pop();
+    c.run(&foundation, ix).await.unwrap();
+    assert_eq!(c.holder("alpha").await, None);
+
+    // `migrate group-code` sends this update to claim the code of an existing group.
+    c.rename(group, "alpha", "alpha").await.unwrap();
+    assert_eq!(c.holder("alpha").await, Some(group));
+    // A second time is a no-op.
+    c.rename(group, "alpha", "alpha").await.unwrap();
+    assert_eq!(c.holder("alpha").await, Some(group));
+    // A stale read of the code fails, so the claim cannot follow an old code.
+    assert_eq!(
+        c.rename(group, "beta", "beta").await,
+        Err(custom(DoubleZeroError::InvalidArgument))
+    );
+    assert_eq!(c.code(group).await, "alpha");
 }

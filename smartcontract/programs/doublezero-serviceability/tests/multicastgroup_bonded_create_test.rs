@@ -942,3 +942,22 @@ async fn test_a_bonded_group_must_claim_its_code() {
     assert_custom_at_ix0(&result, custom_code(DoubleZeroError::InvalidArgument));
     assert_eq!(c.groups_created(mirror).await, 0);
 }
+
+/// A code longer than 32 bytes has no Index account, so a bonded create refuses it.
+#[tokio::test]
+async fn test_a_bonded_group_cannot_take_a_code_longer_than_32_bytes() {
+    let mut c = cluster().await;
+    let builder = test_payer();
+    let bond_ref = Pubkey::new_unique();
+    let mirror = c.mirror(bond_ref, builder.pubkey(), 1).await;
+
+    let (_, result) = c
+        .create_group_with_tail(
+            &builder,
+            bonded_args(&"a".repeat(33), builder.pubkey(), bond_ref),
+            &[AccountMeta::new(mirror, false)],
+        )
+        .await;
+    assert_custom_at_ix0(&result, custom_code(DoubleZeroError::CodeTooLong));
+    assert_eq!(c.groups_created(mirror).await, 0);
+}

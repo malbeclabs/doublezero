@@ -3,8 +3,10 @@ use crate::{
     error::{DoubleZeroError, Validate},
     pda::{get_multicastgroup_pda, get_resource_extension_pda},
     processors::{
-        bond_mirror::split_bond_mirror, index::create::create_index_account,
-        multicastgroup::split_code_index, resource::allocate_ip,
+        bond_mirror::split_bond_mirror,
+        index::create::create_index_account,
+        multicastgroup::{check_code_len, split_code_index},
+        resource::allocate_ip,
         validation::validate_program_account,
     },
     resource::ResourceType,
@@ -90,6 +92,7 @@ pub fn process_create_multicastgroup(
     // Validate and normalize code
     let code =
         validate_account_code(&value.code).map_err(|_| DoubleZeroError::InvalidAccountCode)?;
+    check_code_len(&code)?;
 
     // Check the owner of the accounts
     assert_eq!(

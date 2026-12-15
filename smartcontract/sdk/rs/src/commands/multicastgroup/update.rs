@@ -1,5 +1,7 @@
-use crate::{commands::multicastgroup::get::GetMulticastGroupCommand, DoubleZeroClient};
-use doublezero_program_common::validate_account_code;
+use crate::{
+    commands::multicastgroup::{get::GetMulticastGroupCommand, validate_group_code},
+    DoubleZeroClient,
+};
 use doublezero_serviceability::processors::multicastgroup::update::{
     FeedCountUpdate, MulticastGroupUpdateArgs,
 };
@@ -22,6 +24,9 @@ pub struct UpdateMulticastGroupCommand {
     pub feed_count: Option<FeedCountUpdate>,
     pub expected_private_caps_hash: Option<[u8; 32]>,
     pub autosubscribe: Option<u8>,
+    /// The group's code as the caller read it. When `code` is set and this is `None`, the command
+    /// reads the group to find it. The program refuses the rename when the code differs.
+    pub expected_code: Option<String>,
 }
 
 impl UpdateMulticastGroupCommand {
@@ -29,22 +34,22 @@ impl UpdateMulticastGroupCommand {
         let code = self
             .code
             .as_ref()
-            .map(|code| validate_account_code(code))
-            .transpose()
-            .map_err(|err| eyre::eyre!("invalid code: {err}"))?;
+            .map(|code| validate_group_code(code))
+            .transpose()?;
 
         // A code change moves the group's code claim, so the program needs the current code. The
-        // update pins the code read here, so a rename in between fails rather than being undone.
-        let expected_code = match code {
-            Some(_) => Some(
+        // update pins the read code, so a rename in between fails rather than being undone.
+        let read_code = match (&code, &self.expected_code) {
+            (Some(_), Some(expected)) => expected.clone(),
+            (Some(_), None) => {
                 GetMulticastGroupCommand {
                     pubkey_or_code: self.pubkey.to_string(),
                 }
                 .execute(client)?
                 .1
-                .code,
-            ),
-            None => None,
+                .code
+            }
+            (None, _) => String::new(),
         };
 
         // The builder decides whether the multicast_group_block resource extension is needed and
@@ -53,6 +58,7 @@ impl UpdateMulticastGroupCommand {
             &client.get_program_id(),
             &client.get_payer(),
             &self.pubkey,
+            &read_code,
             MulticastGroupUpdateArgs {
                 code,
                 multicast_ip: self.multicast_ip,
@@ -67,7 +73,7 @@ impl UpdateMulticastGroupCommand {
                 feed_count: self.feed_count,
                 expected_private_caps_hash: self.expected_private_caps_hash,
                 autosubscribe: self.autosubscribe,
-                expected_code,
+                expected_code: None,
             },
         ))
     }
@@ -110,6 +116,7 @@ mod tests {
             &program_id,
             &payer,
             &pda_pubkey,
+            "old_group",
             MulticastGroupUpdateArgs {
                 code: Some("test_group".to_string()),
                 multicast_ip: Some("239.0.0.1".parse().unwrap()),
@@ -124,7 +131,7 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: None,
-                expected_code: Some("old_group".to_string()),
+                expected_code: None,
             },
         );
         client
@@ -146,6 +153,7 @@ mod tests {
             feed_count: None,
             expected_private_caps_hash: None,
             autosubscribe: None,
+            expected_code: None,
         };
 
         let update_invalid_command = UpdateMulticastGroupCommand {
@@ -172,6 +180,7 @@ mod tests {
             &program_id,
             &payer,
             &pda_pubkey,
+            "",
             MulticastGroupUpdateArgs {
                 code: None,
                 multicast_ip: None,
@@ -208,6 +217,7 @@ mod tests {
             feed_count: None,
             expected_private_caps_hash: None,
             autosubscribe: None,
+            expected_code: None,
         }
         .execute(&client);
         assert!(res.is_ok());

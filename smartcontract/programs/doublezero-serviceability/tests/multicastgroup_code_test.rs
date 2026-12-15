@@ -5,6 +5,7 @@
 
 use doublezero_serviceability::{
     error::DoubleZeroError,
+    instructions::DoubleZeroInstruction,
     pda::{get_index_pda, get_multicastgroup_pda},
     processors::multicastgroup::{
         create::MulticastGroupCreateArgs, delete::MulticastGroupDeleteArgs,
@@ -60,6 +61,68 @@ impl Cluster {
             .await
             .expect("banks client failed")
             .result
+    }
+
+    /// `run`, with the program logs.
+    async fn run_logs(
+        &mut self,
+        signer: &Keypair,
+        ix: Instruction,
+    ) -> (Result<(), TransactionError>, Vec<String>) {
+        let blockhash = wait_for_new_blockhash(&mut self.banks_client).await;
+        let mut tx = Transaction::new_with_payer(&[ix], Some(&signer.pubkey()));
+        tx.sign(&[signer], blockhash);
+        let outcome = self
+            .banks_client
+            .process_transaction_with_metadata(tx)
+            .await
+            .expect("banks client failed");
+        (
+            outcome.result,
+            outcome.metadata.expect("metadata").log_messages,
+        )
+    }
+
+    /// Rename `group`, holding `stored`, to `code` with the right pair of Index accounts, but with
+    /// `stale` as the code the caller read. Assert the stale-code refusal by its log line, because
+    /// other checks also give `InvalidArgument`.
+    async fn assert_stale_rename_fails(
+        &mut self,
+        group: Pubkey,
+        stored: &str,
+        code: &str,
+        stale: &str,
+    ) {
+        let mut ix = self.rename_ix(group, code, stored);
+        ix.data = borsh::to_vec(&DoubleZeroInstruction::UpdateMulticastGroup(
+            MulticastGroupUpdateArgs {
+                code: Some(code.to_string()),
+                expected_code: Some(stale.to_string()),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+        let foundation = self.foundation.insecure_clone();
+        let (result, logs) = self.run_logs(&foundation, ix).await;
+        assert_eq!(result, Err(custom(DoubleZeroError::InvalidArgument)));
+        // The last program log before "consumed" and "failed".
+        assert_eq!(
+            logs[logs.len() - 3],
+            format!(
+                "Program log: Multicast group {group} has the code {stored}, not {stale}. Read the group again"
+            ),
+            "{logs:#?}"
+        );
+        assert_eq!(self.code(group).await, stored);
+    }
+
+    /// Create a group as a client from before this change, which claims no code.
+    async fn create_without_claim(&mut self, code: &str) -> Pubkey {
+        let foundation = self.foundation.insecure_clone();
+        let (mut ix, group) = self.create_ix(&foundation.pubkey(), code).await;
+        ix.accounts.pop();
+        self.run(&foundation, ix).await.unwrap();
+        group
     }
 
     /// The `CreateMulticastGroup` a current client sends, and the group it creates.
@@ -221,11 +284,11 @@ async fn test_a_rename_with_a_stale_code_fails() {
     let mut c = cluster().await;
     let group = c.create("alpha").await.unwrap();
     c.rename(group, "gamma", "alpha").await.unwrap();
-    assert_eq!(
-        c.rename(group, "alpha", "alpha").await,
-        Err(custom(DoubleZeroError::InvalidArgument))
-    );
-    assert_eq!(c.code(group).await, "gamma");
+    // A caller that read `alpha` before the rename sends it back to `alpha`.
+    c.assert_stale_rename_fails(group, "gamma", "alpha", "alpha")
+        .await;
+    assert_eq!(c.holder("gamma").await, Some(group));
+    assert_eq!(c.holder("alpha").await, None);
 }
 
 #[tokio::test]
@@ -315,9 +378,65 @@ async fn test_an_update_to_the_same_code_claims_it() {
     c.rename(group, "alpha", "alpha").await.unwrap();
     assert_eq!(c.holder("alpha").await, Some(group));
     // A stale read of the code fails, so the claim cannot follow an old code.
+    c.assert_stale_rename_fails(group, "alpha", "beta", "beta")
+        .await;
+    assert_eq!(c.holder("alpha").await, Some(group));
+}
+
+#[tokio::test]
+async fn test_a_delete_with_a_stale_code_fails() {
+    let mut c = cluster().await;
+    let group = c.create("alpha").await.unwrap();
+    c.rename(group, "gamma", "alpha").await.unwrap();
+    let foundation = c.foundation.insecure_clone();
+
+    // A caller that read `alpha` before the rename sends the Index account of `alpha`.
+    let ix = c.delete_ix(&foundation.pubkey(), group, "alpha");
+    let (result, logs) = c.run_logs(&foundation, ix).await;
+    assert_eq!(result, Err(custom(DoubleZeroError::InvalidArgument)));
+    let (alpha_index, _) = get_index_pda(&c.program_id, SEED_MULTICAST_GROUP, "alpha");
     assert_eq!(
-        c.rename(group, "beta", "beta").await,
-        Err(custom(DoubleZeroError::InvalidArgument))
+        logs[logs.len() - 3],
+        format!(
+            "Program log: Account {alpha_index} is not the Index account of the code gamma. Read the group again"
+        ),
+        "{logs:#?}"
     );
-    assert_eq!(c.code(group).await, "alpha");
+    assert_eq!(c.code(group).await, "gamma");
+    assert_eq!(c.holder("gamma").await, Some(group));
+
+    let ix = c.delete_ix(&foundation.pubkey(), group, "gamma");
+    c.run(&foundation, ix).await.unwrap();
+    assert_eq!(c.holder("gamma").await, None);
+}
+
+/// Two groups share `mg01-lon` from before this change, and only one holds the claim. A delete
+/// or a rename of the other group leaves the claim alone.
+#[tokio::test]
+async fn test_a_shared_code_keeps_the_claim_of_its_holder() {
+    let mut c = cluster().await;
+    let foundation = c.foundation.insecure_clone();
+    let holder = c.create_without_claim("mg01-lon").await;
+    let renamed = c.create_without_claim("mg01-lon").await;
+    let deleted = c.create_without_claim("mg01-lon").await;
+    c.rename(holder, "mg01-lon", "mg01-lon").await.unwrap();
+    assert_eq!(c.holder("mg01-lon").await, Some(holder));
+
+    c.rename(renamed, "mg02-lon", "mg01-lon").await.unwrap();
+    assert_eq!(c.holder("mg01-lon").await, Some(holder));
+    assert_eq!(c.holder("mg02-lon").await, Some(renamed));
+
+    let ix = c.delete_ix(&foundation.pubkey(), deleted, "mg01-lon");
+    c.run(&foundation, ix).await.unwrap();
+    assert_eq!(c.holder("mg01-lon").await, Some(holder));
+}
+
+#[tokio::test]
+async fn test_a_case_only_rename_keeps_the_claim() {
+    let mut c = cluster().await;
+    let group = c.create("MG01-LON").await.unwrap();
+    assert_eq!(c.holder("mg01-lon").await, Some(group));
+    c.rename(group, "mg01-lon", "MG01-LON").await.unwrap();
+    assert_eq!(c.code(group).await, "mg01-lon");
+    assert_eq!(c.holder("mg01-lon").await, Some(group));
 }

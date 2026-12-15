@@ -4,6 +4,7 @@ use crate::{
 };
 use clap::Args;
 use doublezero_cli_core::CliContext;
+use doublezero_program_common::validate_account_code;
 use doublezero_sdk::commands::multicastgroup::{
     list::ListMulticastGroupCommand, update::UpdateMulticastGroupCommand,
 };
@@ -89,6 +90,11 @@ impl GroupCodeMigrateCliCommand {
                 _ if key.len() > MAX_SEED_LEN => format!(
                     "the code is longer than {MAX_SEED_LEN} bytes, so no group can claim it"
                 ),
+                // The program refuses an update to such a code, so it cannot claim it.
+                _ if validate_account_code(&code).is_err() => {
+                    "the code has a character that a code cannot hold, so no group can claim it"
+                        .to_string()
+                }
                 (Some(holder), [group]) if holder == group => continue,
                 (None, [group]) => {
                     to_claim.push(CodeClaim {
@@ -331,6 +337,7 @@ mod tests {
     /// - `alpha` is claimed for `mg-fra`, and no group uses that code: an older client renamed
     ///   the group without giving the code back.
     /// - A group with a 33-byte code, which no group can claim.
+    /// - A group whose code has a space, which the program refuses in an update.
     fn fixture(ams_claimed_after: bool) -> (MockClient, Pubkey) {
         let mut client = create_test_client();
         let program_id = client.get_program_id();
@@ -344,6 +351,7 @@ mod tests {
                 (dup_b, group("dup")),
                 (lon, group("mg-lon")),
                 (Pubkey::new_unique(), group(&"x".repeat(33))),
+                (Pubkey::new_unique(), group("my group")),
             ]))
         });
         client.expect_get_program_accounts().returning(move |_, _| {
@@ -404,7 +412,12 @@ mod tests {
         );
 
         assert!(res.is_ok(), "{res:?}\n{output}");
-        assert!(output.contains("4 group code(s) need an admin"), "{output}");
+        assert!(output.contains("5 group code(s) need an admin"), "{output}");
+        assert!(
+            output.contains("the code has a character that a code cannot hold"),
+            "{output}"
+        );
+        assert!(output.contains("my group"), "{output}");
         assert!(
             output.contains("the code is longer than 32 bytes, so no group can claim it"),
             "{output}"

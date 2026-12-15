@@ -13,11 +13,10 @@ use crate::{
 use borsh::BorshSerialize;
 use borsh_incremental::BorshDeserializeIncremental;
 use core::fmt;
-#[cfg(test)]
-use solana_program::msg;
 use solana_program::{
     account_info::{next_account_info, AccountInfo},
     entrypoint::ProgramResult,
+    msg,
     program_error::ProgramError,
     pubkey::Pubkey,
 };
@@ -94,13 +93,24 @@ pub fn process_delete_multicastgroup(
     let (code_index, rest) =
         split_code_index(program_id, &multicastgroup.code, accounts_iter.collect())?;
     // Authorization: MULTICAST_ADMIN (Permission account) or foundation/sentinel (legacy).
+    let mut rest = rest.into_iter();
     authorize(
         program_id,
-        &mut rest.into_iter(),
+        &mut rest,
         payer_account.key,
         &globalstate,
         permission_flags::MULTICAST_ADMIN,
     )?;
+    // A client that read the group before a rename sends the Index account of the old code. The
+    // program would not find it, and the group would close with its new code still claimed.
+    if let Some(extra) = rest.next() {
+        msg!(
+            "Account {} is not the Index account of the code {}. Read the group again",
+            extra.key,
+            multicastgroup.code
+        );
+        return Err(DoubleZeroError::InvalidArgument.into());
+    }
 
     if matches!(multicastgroup.status, MulticastGroupStatus::Deleting) {
         return Err(DoubleZeroError::InvalidStatus.into());

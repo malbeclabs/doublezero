@@ -152,7 +152,9 @@ impl UpdateMulticastGroupCliCommand {
                 )
             }),
             autosubscribe: self.autosubscribe.map(Autosubscribe::bits),
-            expected_code: None,
+            // The code read above, so a rename that lands in between fails rather than being
+            // undone.
+            expected_code: self.code.as_ref().map(|_| mgroup.code.clone()),
         })?;
         writeln!(out, "Signature: {signature}",)?;
 
@@ -384,7 +386,8 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: None,
-                expected_code: None,
+                // The code the command read first.
+                expected_code: Some("test".to_string()),
             }))
             .returning(move |_| Ok(signature));
 

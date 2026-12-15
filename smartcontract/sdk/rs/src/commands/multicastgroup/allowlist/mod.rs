@@ -4,6 +4,7 @@ pub mod subscriber;
 use std::net::Ipv4Addr;
 
 use doublezero_serviceability::{pda::get_accesspass_pda, state::accountdata::AccountData};
+use eyre::WrapErr;
 use solana_sdk::pubkey::Pubkey;
 
 use crate::DoubleZeroClient;
@@ -37,10 +38,11 @@ pub(crate) fn resolve_accesspass_pda(
 /// Resolves which AccessPass PDA a publisher removal acts on.
 ///
 /// The program accepts either pass when a publisher joins a group, so the removal must act on a
-/// pass that lists the group. When the caller names `access_pass`, the command uses it. When one
-/// of the dynamic and static passes lists the group, the command uses that pass. When both list
-/// it, the command refuses and asks the caller to name one. When neither lists it, the command
-/// keeps the pass that `resolve_accesspass_pda` picks, and the program refuses as before.
+/// pass that lists the group. The command reads the dynamic and the static pass, and keeps each
+/// pass that lists the group. The program does not check that the pass lists the group, so the
+/// command refuses when no pass lists it, because the removal would change nothing. When the
+/// caller names `access_pass`, the command uses it only if it lists the group. When the caller
+/// names no pass and both passes list the group, the command refuses.
 pub(crate) fn resolve_publisher_removal_pda(
     client: &dyn DoubleZeroClient,
     mgroup_pubkey: &Pubkey,
@@ -48,28 +50,45 @@ pub(crate) fn resolve_publisher_removal_pda(
     user_payer: &Pubkey,
     access_pass: Option<Pubkey>,
 ) -> eyre::Result<Pubkey> {
-    if let Some(access_pass) = access_pass {
-        return Ok(access_pass);
-    }
-
     let program_id = client.get_program_id();
-    let mut passes_with_group = [Ipv4Addr::UNSPECIFIED, *client_ip]
+    let mut candidates = [Ipv4Addr::UNSPECIFIED, *client_ip]
         .iter()
         .map(|address| get_accesspass_pda(&program_id, address, user_payer).0)
-        .filter(|pda| {
-            matches!(
-                client.get(*pda),
-                Ok(AccountData::AccessPass(pass)) if pass.mgroup_pub_allowlist.contains(mgroup_pubkey)
-            )
-        })
         .collect::<Vec<_>>();
-    passes_with_group.dedup();
+    candidates.dedup();
 
-    match passes_with_group.as_slice() {
-        [pass] => Ok(*pass),
-        [] => Ok(resolve_accesspass_pda(client, client_ip, user_payer)),
-        [first, second] => eyre::bail!(
-            "access passes {first} and {second} both list multicast group {mgroup_pubkey}, so name one in access_pass"
+    // `get_multiple_accounts` reports a missing account as `None` and a failed read as an error,
+    // so a failed read cannot hide a pass that lists the group.
+    let accounts = client.get_multiple_accounts(candidates.clone())?;
+    let mut passes_with_group = Vec::new();
+    for (pda, account) in candidates.into_iter().zip(accounts) {
+        let Some(account) = account.filter(|account| account.owner == program_id) else {
+            continue;
+        };
+        if let AccountData::AccessPass(pass) = AccountData::try_from(&account.data[..])
+            .wrap_err_with(|| format!("decoding the AccessPass at {pda}"))?
+        {
+            if pass.mgroup_pub_allowlist.contains(mgroup_pubkey) {
+                passes_with_group.push(pda);
+            }
+        }
+    }
+
+    match (passes_with_group.as_slice(), access_pass) {
+        ([], _) => eyre::bail!(
+            "no access pass of {user_payer} at {client_ip} lists multicast group {mgroup_pubkey}"
+        ),
+        (_, Some(requested_access_pass)) if passes_with_group.contains(&requested_access_pass) => {
+            Ok(requested_access_pass)
+        }
+        (_, Some(requested_access_pass)) => eyre::bail!(
+            "access pass {requested_access_pass} is not one of {user_payer}'s passes \
+             that list multicast group {mgroup_pubkey}"
+        ),
+        ([pass], None) => Ok(*pass),
+        ([first, second], None) => eyre::bail!(
+            "access passes {first} and {second} both list multicast group {mgroup_pubkey}, \
+             so name one in access_pass"
         ),
         _ => unreachable!("a payer has at most two passes for a client address"),
     }
@@ -86,7 +105,7 @@ mod tests {
         },
     };
     use mockall::predicate;
-    use solana_sdk::pubkey::Pubkey;
+    use solana_sdk::{account::Account, pubkey::Pubkey};
     use std::net::Ipv4Addr;
 
     use crate::{tests::utils::create_test_client, DoubleZeroClient};
@@ -192,8 +211,27 @@ mod tests {
         assert_eq!(result, static_pda);
     }
 
-    #[test]
-    fn test_resolve_publisher_removal_pda_picks_the_pass_that_lists_the_group() {
+    fn pass_account(program_id: Pubkey, pass: &AccessPass) -> Account {
+        Account {
+            lamports: 1,
+            data: borsh::to_vec(pass).unwrap(),
+            owner: program_id,
+            executable: false,
+            rent_epoch: 0,
+        }
+    }
+
+    struct RemovalPasses {
+        client: crate::MockDoubleZeroClient,
+        client_ip: Ipv4Addr,
+        user_payer: Pubkey,
+        mgroup: Pubkey,
+        dynamic_pda: Pubkey,
+        static_pda: Pubkey,
+    }
+
+    // A dynamic and a static pass, and whether each one lists the group.
+    fn removal_passes(dynamic_lists: bool, static_lists: bool) -> RemovalPasses {
         let mut client = create_test_client();
         let program_id = client.get_program_id();
         let client_ip: Ipv4Addr = [192, 168, 1, 1].into();
@@ -202,91 +240,123 @@ mod tests {
         let (dynamic_pda, dynamic_bump) =
             get_accesspass_pda(&program_id, &Ipv4Addr::UNSPECIFIED, &user_payer);
         let (static_pda, static_bump) = get_accesspass_pda(&program_id, &client_ip, &user_payer);
+        let dynamic = pass_account(
+            program_id,
+            &pass_listing(
+                Ipv4Addr::UNSPECIFIED,
+                user_payer,
+                dynamic_bump,
+                dynamic_lists.then_some(mgroup),
+            ),
+        );
+        let exact = pass_account(
+            program_id,
+            &pass_listing(
+                client_ip,
+                user_payer,
+                static_bump,
+                static_lists.then_some(mgroup),
+            ),
+        );
+        client
+            .expect_get_multiple_accounts()
+            .with(predicate::eq(vec![dynamic_pda, static_pda]))
+            .returning(move |_| Ok(vec![Some(dynamic.clone()), Some(exact.clone())]));
+        RemovalPasses {
+            client,
+            client_ip,
+            user_payer,
+            mgroup,
+            dynamic_pda,
+            static_pda,
+        }
+    }
 
+    fn resolve(passes: &RemovalPasses, access_pass: Option<Pubkey>) -> eyre::Result<Pubkey> {
+        resolve_publisher_removal_pda(
+            &passes.client,
+            &passes.mgroup,
+            &passes.client_ip,
+            &passes.user_payer,
+            access_pass,
+        )
+    }
+
+    #[test]
+    fn test_resolve_publisher_removal_pda_picks_the_pass_that_lists_the_group() {
         // Only the exact-IP pass lists the group, so the dynamic pass must not win.
-        let dynamic = pass_listing(Ipv4Addr::UNSPECIFIED, user_payer, dynamic_bump, None);
-        let exact = pass_listing(client_ip, user_payer, static_bump, Some(mgroup));
-        client
-            .expect_get()
-            .with(predicate::eq(dynamic_pda))
-            .returning(move |_| Ok(AccountData::AccessPass(dynamic.clone())));
-        client
-            .expect_get()
-            .with(predicate::eq(static_pda))
-            .returning(move |_| Ok(AccountData::AccessPass(exact.clone())));
-
-        let result =
-            resolve_publisher_removal_pda(&client, &mgroup, &client_ip, &user_payer, None).unwrap();
-        assert_eq!(result, static_pda);
+        let passes = removal_passes(false, true);
+        assert_eq!(resolve(&passes, None).unwrap(), passes.static_pda);
+        assert_eq!(
+            resolve(&passes, Some(passes.static_pda)).unwrap(),
+            passes.static_pda
+        );
     }
 
     #[test]
     fn test_resolve_publisher_removal_pda_needs_a_choice_when_both_passes_list_the_group() {
-        let mut client = create_test_client();
-        let program_id = client.get_program_id();
-        let client_ip: Ipv4Addr = [192, 168, 1, 1].into();
-        let user_payer = Pubkey::new_unique();
-        let mgroup = Pubkey::new_unique();
-        let (dynamic_pda, dynamic_bump) =
-            get_accesspass_pda(&program_id, &Ipv4Addr::UNSPECIFIED, &user_payer);
-        let (static_pda, static_bump) = get_accesspass_pda(&program_id, &client_ip, &user_payer);
-
-        let dynamic = pass_listing(
-            Ipv4Addr::UNSPECIFIED,
-            user_payer,
-            dynamic_bump,
-            Some(mgroup),
-        );
-        let exact = pass_listing(client_ip, user_payer, static_bump, Some(mgroup));
-        client
-            .expect_get()
-            .with(predicate::eq(dynamic_pda))
-            .returning(move |_| Ok(AccountData::AccessPass(dynamic.clone())));
-        client
-            .expect_get()
-            .with(predicate::eq(static_pda))
-            .returning(move |_| Ok(AccountData::AccessPass(exact.clone())));
-
-        let error = resolve_publisher_removal_pda(&client, &mgroup, &client_ip, &user_payer, None)
-            .unwrap_err();
+        let passes = removal_passes(true, true);
         assert_eq!(
-            error.to_string(),
+            resolve(&passes, None).unwrap_err().to_string(),
             format!(
-                "access passes {dynamic_pda} and {static_pda} both list multicast group {mgroup}, so name one in access_pass"
+                "access passes {} and {} both list multicast group {}, so name one in access_pass",
+                passes.dynamic_pda, passes.static_pda, passes.mgroup
             )
         );
-
-        let result = resolve_publisher_removal_pda(
-            &client,
-            &mgroup,
-            &client_ip,
-            &user_payer,
-            Some(static_pda),
-        )
-        .unwrap();
-        assert_eq!(result, static_pda);
+        assert_eq!(
+            resolve(&passes, Some(passes.static_pda)).unwrap(),
+            passes.static_pda
+        );
     }
 
     #[test]
-    fn test_resolve_publisher_removal_pda_keeps_the_old_pass_when_neither_lists_the_group() {
+    fn test_resolve_publisher_removal_pda_refuses_a_named_pass_that_does_not_list_the_group() {
+        let passes = removal_passes(false, true);
+        let stranger = Pubkey::new_unique();
+        for requested_access_pass in [passes.dynamic_pda, stranger] {
+            assert_eq!(
+                resolve(&passes, Some(requested_access_pass))
+                    .unwrap_err()
+                    .to_string(),
+                format!(
+                    "access pass {requested_access_pass} is not one of {}'s passes that list \
+                     multicast group {}",
+                    passes.user_payer, passes.mgroup
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn test_resolve_publisher_removal_pda_refuses_when_neither_pass_lists_the_group() {
+        let passes = removal_passes(false, false);
+        assert_eq!(
+            resolve(&passes, None).unwrap_err().to_string(),
+            format!(
+                "no access pass of {} at {} lists multicast group {}",
+                passes.user_payer, passes.client_ip, passes.mgroup
+            )
+        );
+    }
+
+    #[test]
+    fn test_resolve_publisher_removal_pda_propagates_a_failed_read() {
         let mut client = create_test_client();
-        let program_id = client.get_program_id();
-        let client_ip: Ipv4Addr = [192, 168, 1, 1].into();
-        let user_payer = Pubkey::new_unique();
-        let (static_pda, _) = get_accesspass_pda(&program_id, &client_ip, &user_payer);
-
         client
-            .expect_get()
-            .returning(|_| Err(eyre::eyre!("not found")));
+            .expect_get_multiple_accounts()
+            .returning(|_| Err(eyre::eyre!("error sending request for url (http://ledger)")));
 
-        let result = resolve_publisher_removal_pda(
+        let error = resolve_publisher_removal_pda(
             &client,
             &Pubkey::new_unique(),
-            &client_ip,
-            &user_payer,
+            &[192, 168, 1, 1].into(),
+            &Pubkey::new_unique(),
             None,
         )
-        .unwrap();
-        assert_eq!(result, static_pda);
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "error sending request for url (http://ledger)"
+        );
     }
 }

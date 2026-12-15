@@ -57,6 +57,7 @@ mod tests {
         pda::get_accesspass_pda,
         processors::multicastgroup::allowlist::publisher::remove::RemoveMulticastGroupPubAllowlistArgs,
         state::{
+            accesspass::{AccessPass, AccessPassStatus, AccessPassType},
             accountdata::AccountData,
             accounttype::AccountType,
             multicastgroup::{MulticastGroup, MulticastGroupStatus},
@@ -64,7 +65,7 @@ mod tests {
     };
     use doublezero_serviceability_instruction::multicastgroup::remove_multicast_group_pub_allowlist;
     use mockall::predicate;
-    use solana_sdk::{pubkey::Pubkey, signature::Signature};
+    use solana_sdk::{account::Account, pubkey::Pubkey, signature::Signature};
     use std::net::Ipv4Addr;
 
     #[test]
@@ -97,10 +98,6 @@ mod tests {
             .expect_get()
             .with(predicate::eq(pubkey))
             .returning(move |_| Ok(AccountData::MulticastGroup(cloned_mgroup.clone())));
-        // AccessPass PDA lookups in resolve_accesspass_pda — no account found, use static PDA
-        client
-            .expect_get()
-            .returning(|_| Err(eyre::eyre!("account not found")));
         let cloned_mgroup = mgroup.clone();
         client
             .expect_gets()
@@ -116,9 +113,39 @@ mod tests {
         // `user_payer` is deliberately distinct from the group pubkey so the assertion below
         // catches a swap between the mgroup and user_payer account metas.
         let user_payer = Pubkey::new_unique();
-        // No dynamic (`0.0.0.0`) pass is seeded above, so resolve_accesspass_pda falls back to
-        // the static PDA.
-        let (accesspass_pk, _) = get_accesspass_pda(&program_id, &client_ip, &user_payer);
+        // The payer has no dynamic (`0.0.0.0`) pass, and its static pass lists the group.
+        let (dynamic_pk, _) = get_accesspass_pda(&program_id, &Ipv4Addr::UNSPECIFIED, &user_payer);
+        let (accesspass_pk, bump_seed) = get_accesspass_pda(&program_id, &client_ip, &user_payer);
+        let accesspass = AccessPass {
+            account_type: AccountType::AccessPass,
+            owner: Pubkey::new_unique(),
+            bump_seed,
+            accesspass_type: AccessPassType::Prepaid,
+            client_ip,
+            user_payer,
+            last_access_epoch: u64::MAX,
+            connection_count: 0,
+            status: AccessPassStatus::Requested,
+            mgroup_pub_allowlist: vec![pubkey],
+            mgroup_sub_allowlist: vec![],
+            flags: 0,
+            tenant_allowlist: vec![],
+            unicast_user_count: 0,
+            max_unicast_users: 1,
+            public_multicast_user_count: 0,
+            max_public_multicast_users: 1,
+        };
+        let accesspass_account = Account {
+            lamports: 1,
+            data: borsh::to_vec(&accesspass).unwrap(),
+            owner: program_id,
+            executable: false,
+            rent_epoch: 0,
+        };
+        client
+            .expect_get_multiple_accounts()
+            .with(predicate::eq(vec![dynamic_pk, accesspass_pk]))
+            .returning(move |_| Ok(vec![None, Some(accesspass_account.clone())]));
         let expected = remove_multicast_group_pub_allowlist(
             &program_id,
             &payer,

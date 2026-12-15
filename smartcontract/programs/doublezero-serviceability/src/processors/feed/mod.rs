@@ -11,9 +11,12 @@ use crate::{
     authorize::{authorize, FEED_ADMIN_FLAGS},
     error::{DoubleZeroError, Validate},
     pda::{feed_name_seed, get_feed_name_index_pda},
-    processors::validation::validate_program_account,
+    processors::{
+        index::{release_index, split_index_account},
+        validation::validate_program_account,
+    },
     seeds::{SEED_FEED_NAME, SEED_INDEX, SEED_PREFIX},
-    serializer::{try_acc_close, try_acc_create, try_acc_write},
+    serializer::{try_acc_create, try_acc_write},
     state::{
         accesspass::AccessPass,
         accounttype::AccountType,
@@ -54,17 +57,7 @@ pub(crate) fn split_feed_name_index<'a, 'b: 'a>(
     name: &str,
     tail: Vec<&'a AccountInfo<'b>>,
 ) -> Result<(Option<&'a AccountInfo<'b>>, Vec<&'a AccountInfo<'b>>), ProgramError> {
-    let (key, _) = get_feed_name_index_pda(program_id, name);
-    let (found, rest): (Vec<_>, Vec<_>) = tail.into_iter().partition(|account| account.key == &key);
-    if found.len() > 1 {
-        msg!(
-            "Pass the Index account of the feed name {:?} once, not {} times",
-            name,
-            found.len()
-        );
-        return Err(DoubleZeroError::InvalidArgument.into());
-    }
-    Ok((found.into_iter().next(), rest))
+    split_index_account(&get_feed_name_index_pda(program_id, name).0, tail)
 }
 
 /// Check that `index_account` is the Index account of the feed name `name`, and return its bump.
@@ -148,14 +141,7 @@ pub(crate) fn release_feed_name(
     name: &str,
 ) -> ProgramResult {
     check_feed_name_index(program_id, index_account, name)?;
-    if index_account.data_is_empty() {
-        return Ok(());
-    }
-    validate_program_account!(index_account, program_id, writable = true, "Index");
-    if Index::try_from(index_account)?.pk != *feed_key {
-        return Ok(());
-    }
-    try_acc_close(index_account, payer_account)
+    release_index(program_id, index_account, feed_key, payer_account)
 }
 
 pub(crate) fn group_keys(group_accounts: &[&AccountInfo]) -> Vec<Pubkey> {

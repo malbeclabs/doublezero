@@ -126,6 +126,7 @@ impl FeedCountMigrateCliCommand {
                 }),
                 expected_private_caps_hash: None,
                 autosubscribe: None,
+                expected_code: None,
             })?;
             writeln!(out, "{}: Signature: {signature}", change.code)?;
         }
@@ -201,6 +202,7 @@ mod tests {
             feed_count: Some(FeedCountUpdate { expected, new }),
             expected_private_caps_hash: None,
             autosubscribe: None,
+            expected_code: None,
         }
     }
 

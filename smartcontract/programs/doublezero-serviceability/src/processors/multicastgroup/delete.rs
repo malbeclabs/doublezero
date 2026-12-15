@@ -2,7 +2,10 @@ use crate::{
     authorize::authorize,
     error::DoubleZeroError,
     pda::get_resource_extension_pda,
-    processors::{resource::deallocate_ip, validation::validate_program_account},
+    processors::{
+        index::release_index, multicastgroup::split_code_index, resource::deallocate_ip,
+        validation::validate_program_account,
+    },
     resource::ResourceType,
     serializer::try_acc_close,
     state::{globalstate::GlobalState, multicastgroup::*, permission::permission_flags},
@@ -10,11 +13,10 @@ use crate::{
 use borsh::BorshSerialize;
 use borsh_incremental::BorshDeserializeIncremental;
 use core::fmt;
-#[cfg(test)]
-use solana_program::msg;
 use solana_program::{
     account_info::{next_account_info, AccountInfo},
     entrypoint::ProgramResult,
+    msg,
     program_error::ProgramError,
     pubkey::Pubkey,
 };
@@ -83,18 +85,32 @@ pub fn process_delete_multicastgroup(
         "PDA Account is not writable"
     );
 
-    // Parse the global state account & check if the payer is in the allowlist
     let globalstate = GlobalState::load(program_id, globalstate_account)?;
+    let multicastgroup: MulticastGroup = MulticastGroup::try_from(multicastgroup_account)?;
+    // The Index account of the group's code comes after the payer's Permission account, where a
+    // program from before codes were claimed ignores it. Optional for older clients, which leave
+    // the claim in place.
+    let (code_index, rest) =
+        split_code_index(program_id, &multicastgroup.code, accounts_iter.collect())?;
     // Authorization: MULTICAST_ADMIN (Permission account) or foundation/sentinel (legacy).
+    let mut rest = rest.into_iter();
     authorize(
         program_id,
-        accounts_iter,
+        &mut rest,
         payer_account.key,
         &globalstate,
         permission_flags::MULTICAST_ADMIN,
     )?;
-
-    let multicastgroup: MulticastGroup = MulticastGroup::try_from(multicastgroup_account)?;
+    // A client that read the group before a rename sends the Index account of the old code. The
+    // program would not find it, and the group would close with its new code still claimed.
+    if let Some(extra) = rest.next() {
+        msg!(
+            "Account {} is not the Index account of the code {}. Read the group again",
+            extra.key,
+            multicastgroup.code
+        );
+        return Err(DoubleZeroError::InvalidArgument.into());
+    }
 
     if matches!(multicastgroup.status, MulticastGroupStatus::Deleting) {
         return Err(DoubleZeroError::InvalidStatus.into());
@@ -129,6 +145,16 @@ pub fn process_delete_multicastgroup(
     );
 
     try_acc_close(multicastgroup_account, owner_account)?;
+    // Give the code back, so a new group can take it. The rent goes with the group's own rent to
+    // its owner, who paid it when a builder created the group on its bond.
+    if let Some(code_index) = code_index {
+        release_index(
+            program_id,
+            code_index,
+            multicastgroup_account.key,
+            owner_account,
+        )?;
+    }
 
     #[cfg(test)]
     msg!("DeleteMulticastGroup (atomic): deallocated and closed");

@@ -1,11 +1,13 @@
-use doublezero_program_common::validate_account_code;
 use doublezero_serviceability::{
     pda::get_multicastgroup_pda, processors::multicastgroup::create::MulticastGroupCreateArgs,
 };
 use doublezero_serviceability_instruction::multicastgroup::create_multicast_group;
 use solana_sdk::{pubkey::Pubkey, signature::Signature};
 
-use crate::{commands::globalstate::get::GetGlobalStateCommand, DoubleZeroClient};
+use crate::{
+    commands::{globalstate::get::GetGlobalStateCommand, multicastgroup::validate_group_code},
+    DoubleZeroClient,
+};
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct CreateMulticastGroupCommand {
@@ -19,8 +21,7 @@ pub struct CreateMulticastGroupCommand {
 
 impl CreateMulticastGroupCommand {
     pub fn execute(&self, client: &dyn DoubleZeroClient) -> eyre::Result<(Signature, Pubkey)> {
-        let code =
-            validate_account_code(&self.code).map_err(|err| eyre::eyre!("invalid code: {err}"))?;
+        let code = validate_group_code(&self.code)?;
 
         let (_, globalstate) = GetGlobalStateCommand
             .execute(client)
@@ -104,5 +105,19 @@ mod tests {
 
         let res = create_invalid_command.execute(&client);
         assert!(res.is_err());
+
+        // A code longer than 32 bytes fails here, before any instruction is built.
+        let res = CreateMulticastGroupCommand {
+            code: "a".repeat(33),
+            ..create_command.clone()
+        }
+        .execute(&client);
+        assert_eq!(
+            res.unwrap_err().to_string(),
+            format!(
+                "invalid code: {} is 33 bytes, and a group code holds at most 32",
+                "a".repeat(33)
+            )
+        );
     }
 }

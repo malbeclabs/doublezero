@@ -401,7 +401,7 @@ async fn test_a_builder_rename_must_pass_its_claims() {
     c.assert_refused(
         &builder,
         ix,
-        custom(DoubleZeroError::InvalidArgument),
+        custom(DoubleZeroError::MulticastGroupCodeClaimMissing),
         Some(MISSING_CLAIMS.to_string()),
     )
     .await;
@@ -417,7 +417,7 @@ async fn test_a_builder_rename_must_pass_its_claims() {
     c.assert_refused(
         &builder,
         ix,
-        custom(DoubleZeroError::InvalidArgument),
+        custom(DoubleZeroError::MulticastGroupCodeClaimMissing),
         Some(MISSING_CLAIMS.to_string()),
     )
     .await;

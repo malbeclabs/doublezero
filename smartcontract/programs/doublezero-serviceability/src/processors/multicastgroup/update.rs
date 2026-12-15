@@ -196,7 +196,7 @@ pub fn process_update_multicastgroup(
         // The pair check below makes the new code's account imply the current one.
         if new_index.is_none() || value.expected_code.is_none() {
             msg!("A builder's rename must pass the Index accounts of the current and the new code, and the code it read");
-            return Err(DoubleZeroError::InvalidArgument.into());
+            return Err(DoubleZeroError::MulticastGroupCodeClaimMissing.into());
         }
     } else {
         // Authorization: MULTICAST_ADMIN (Permission account) or foundation/sentinel (legacy).

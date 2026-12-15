@@ -2,13 +2,12 @@ use crate::{
     commands::multicastgroup::{get::GetMulticastGroupCommand, validate_group_code},
     DoubleZeroClient,
 };
-use doublezero_serviceability::processors::multicastgroup::update::{
-    FeedCountUpdate, MulticastGroupUpdateArgs,
+use doublezero_serviceability::{
+    pda::get_bond_mirror_pda,
+    processors::multicastgroup::update::{FeedCountUpdate, MulticastGroupUpdateArgs},
 };
-use doublezero_serviceability_instruction::multicastgroup::{
-    rename_multicast_group_as_builder, update_multicast_group,
-};
-use solana_sdk::{pubkey::Pubkey, signature::Signature};
+use doublezero_serviceability_instruction::multicastgroup::update_multicast_group;
+use solana_sdk::{instruction::AccountMeta, pubkey::Pubkey, signature::Signature};
 use std::net::Ipv4Addr;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -64,29 +63,19 @@ impl UpdateMulticastGroupCommand {
 
         // A group created on a bond belongs to its builder, who may change the code and nothing
         // else. The builder path sends the bond's mirror, which tells the program who the builder
-        // is. The program also requires that the builder owns the group, as here.
+        // is. The program also requires that the builder owns the group, as here. A builder change
+        // with another field also goes there, so the program says that only the code may change.
         let builder_bond = match &group {
             Some(group) => (group.bond_ref != Pubkey::default()
                 && group.owner == client.get_payer())
             .then_some(group.bond_ref),
             None => self.builder_bond,
-        };
-        if let (Some(bond_ref), Some(code)) = (builder_bond, &code) {
-            if self.code_only() {
-                return client.send_transaction(rename_multicast_group_as_builder(
-                    &client.get_program_id(),
-                    &client.get_payer(),
-                    &self.pubkey,
-                    &bond_ref,
-                    &read_code,
-                    code,
-                ));
-            }
         }
+        .filter(|_| code.is_some());
 
         // The builder decides whether the multicast_group_block resource extension is needed and
         // sets `use_onchain_allocation` from `multicast_ip.is_some()`.
-        client.send_transaction(update_multicast_group(
+        let mut ix = update_multicast_group(
             &client.get_program_id(),
             &client.get_payer(),
             &self.pubkey,
@@ -107,21 +96,15 @@ impl UpdateMulticastGroupCommand {
                 autosubscribe: self.autosubscribe,
                 expected_code: None,
             },
-        ))
-    }
-
-    fn code_only(&self) -> bool {
-        self.multicast_ip.is_none()
-            && self.max_bandwidth.is_none()
-            && self.publisher_count.is_none()
-            && self.subscriber_count.is_none()
-            && self.owner.is_none()
-            && self.private.is_none()
-            && self.max_publishers.is_none()
-            && self.max_subscribers.is_none()
-            && self.feed_count.is_none()
-            && self.expected_private_caps_hash.is_none()
-            && self.autosubscribe.is_none()
+        );
+        // The same mirror account `rename_multicast_group_as_builder` adds.
+        if let Some(bond_ref) = builder_bond {
+            ix.accounts.push(AccountMeta::new_readonly(
+                get_bond_mirror_pda(&client.get_program_id(), &bond_ref).0,
+                false,
+            ));
+        }
+        client.send_transaction(ix)
     }
 }
 
@@ -132,7 +115,7 @@ mod tests {
         tests::utils::create_test_client, DoubleZeroClient,
     };
     use doublezero_serviceability::{
-        pda::get_location_pda,
+        pda::{get_bond_mirror_pda, get_location_pda},
         processors::multicastgroup::update::MulticastGroupUpdateArgs,
         state::{accountdata::AccountData, multicastgroup::MulticastGroup},
     };
@@ -140,7 +123,7 @@ mod tests {
         rename_multicast_group_as_builder, update_multicast_group,
     };
     use mockall::predicate;
-    use solana_sdk::{pubkey::Pubkey, signature::Signature};
+    use solana_sdk::{instruction::AccountMeta, pubkey::Pubkey, signature::Signature};
 
     /// A caller that gives the code it read sends the admin path and reads nothing.
     #[test]
@@ -181,6 +164,57 @@ mod tests {
             autosubscribe: None,
             expected_code: Some("alpha".to_string()),
             builder_bond: None,
+        }
+        .execute(&client);
+        assert!(res.is_ok(), "{res:?}");
+    }
+
+    /// A builder change with another field still sends the bond's mirror, so the program refuses it
+    /// with the builder message rather than the admin check.
+    #[test]
+    fn test_commands_multicastgroup_update_code_and_another_field_as_builder() {
+        let mut client = create_test_client();
+        let program_id = client.get_program_id();
+        let payer = client.get_payer();
+        let group = Pubkey::new_unique();
+        let bond_ref = Pubkey::new_unique();
+        let mut expected = update_multicast_group(
+            &program_id,
+            &payer,
+            &group,
+            "alpha",
+            MulticastGroupUpdateArgs {
+                code: Some("beta".to_string()),
+                max_bandwidth: Some(1),
+                ..Default::default()
+            },
+        );
+        expected.accounts.push(AccountMeta::new_readonly(
+            get_bond_mirror_pda(&program_id, &bond_ref).0,
+            false,
+        ));
+        client
+            .expect_send_transaction()
+            .with(predicate::eq(expected))
+            .times(1)
+            .returning(|_| Ok(Signature::new_unique()));
+
+        let res = UpdateMulticastGroupCommand {
+            pubkey: group,
+            code: Some("beta".to_string()),
+            multicast_ip: None,
+            max_bandwidth: Some(1),
+            publisher_count: None,
+            subscriber_count: None,
+            owner: None,
+            private: None,
+            max_publishers: None,
+            max_subscribers: None,
+            feed_count: None,
+            expected_private_caps_hash: None,
+            autosubscribe: None,
+            expected_code: Some("alpha".to_string()),
+            builder_bond: Some(bond_ref),
         }
         .execute(&client);
         assert!(res.is_ok(), "{res:?}");

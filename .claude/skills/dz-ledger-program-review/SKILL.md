@@ -11,7 +11,7 @@ This skill distills the review conventions actually applied to on-chain program 
 
 **Serialization model — read this first.** These programs use **borsh serde for account (de)serialization** with a **custom 1-byte `AccountType` enum discriminator**. Accounts are read via `T::try_from(&AccountInfo)`, which borsh-deserializes the data and checks the **discriminant only** (`account_type == AccountType::X`). It does **not** check `account.owner` — every processor must verify ownership separately (CLAUDE.md Security §1), with the singleton exception (ProgramConfig, GlobalState) where the discriminant check alone suffices. Do not assume `try_from` pins identity. State creation/mutation/close goes through the `try_acc_create` / `try_acc_write` / `try_acc_close` helpers. Authority is enforced with `GlobalState` + `authorize(...)` + `permission_flags`. PDAs are derived with `find_program_address`, with the bump cached on the account only when it must sign. Errors use the `DoubleZeroError` custom enum, and validation is done with `assert!` / `assert_eq!` and `return Err(DoubleZeroError::…)`.
 
-**This is a borsh-serde program, not a bytemuck / zero-copy program.** These programs use borsh serde + a 1-byte `AccountType` enum discriminator and the `try_acc_create`/`try_acc_write`/`try_acc_close` helpers described above. Zero-copy conventions (fixed Pod layouts, 8-byte precomputed discriminators, `try_next_accounts` account loaders, `StorageGap`) do **not** apply here and should never be suggested — those belong to programs built on the **bytemuck zero-copy framework**, which is a different serialization framework, not a different network: sibling DoubleZero repos (e.g. `malbeclabs/doublezero-shreds`) run bytemuck zero-copy programs on this same DoubleZero Ledger. The question to ask of any guidance is therefore *which framework does this program use*, not which chain or repo it lives in. If a zero-copy program is ever added inside this repo, this skill would not apply to it.
+**This is a borsh-serde program, not a bytemuck / zero-copy program.** These programs use borsh serde + a 1-byte `AccountType` enum discriminator and the `try_acc_create`/`try_acc_write`/`try_acc_close` helpers described above. Zero-copy conventions (fixed Pod layouts, 8-byte precomputed discriminators, `try_next_accounts` account loaders, `StorageGap`) do **not** apply here and should never be suggested — those belong to programs built on the **bytemuck zero-copy framework**, which is a different serialization framework. The question to ask of any guidance is therefore *which framework does this program use*, not which repo it lives in. This skill does not apply to the bytemuck zero-copy programs under `solana/programs/`.
 
 Review window for these conventions: **2025-07 through 2026-03**.
 
@@ -239,7 +239,7 @@ Then apply the classes below one at a time against the diff, highest-signal firs
 
 **Current guidance (as of 2026-03-10):** Match the arithmetic guard to the real risk. Use `checked_add` / `checked_sub` with `.ok_or(err)` for add/sub that could over/underflow — on counts, seats, and lamports (`checked_sub` when decrementing, rather than `saturating_sub`, which silently clamps an underflow bug). **The converse applies too** and matches this skill's redundant-validation philosophy: question a `checked_*`/guard that can *never* fail ("seems impossible for this `checked_sub` to be `None`, right?"); question `wrapping_add`/`wrapping_*` where wrap-around isn't actually intended; and accept a bare `+= 1` where overflow is physically impossible (a u64 epoch or monotonic index counter). Also scrutinize off-by-one boundary conditions (`users_count` may equal `max_users`, so use `>` not `>=`) and prune redundant guards the inequality already covers (a separate `max_users == 0` check is unnecessary if the inequality already fails). *(The converse directions are reviewer-curated; the mined examples below lean toward adding checks.)*
 
-**Why it matters:** `saturating_sub` clamps an underflow instead of catching it, and an off-by-one `>=` vs `>` lets one extra user past a capacity cap.
+**Why it matters:** Plain `+` on a seat/user counter can wrap and defeat a capacity cap, `saturating_sub` clamps an underflow instead of catching it, and an off-by-one `>=` vs `>` lets one extra user past a capacity cap or rejects a valid one.
 
 **What to look for in a diff:**
 - Plain `+` / `-` on counts, seats, or lamports where over/underflow is possible.
@@ -259,21 +259,19 @@ Then apply the classes below one at a time against the diff, highest-signal firs
 
 ### Error handling & custom errors
 
-**Current guidance (as of 2026-02-24):** CLAUDE.md Error Handling §1–§2 codify the on-chain rules (mark the error enum `#[repr(u32)]` + `as u32` and drop the `Custom(u32)` catch-all; error messages state the expected condition, e.g. "reference_count of {n} > 0", not a bare variant name) — diff-scan below. On top of that: avoid panicky patterns — `unwrap_err` after an assertion panics if the assertion is false. **In client/off-chain code `eyre` is the repo's standard error crate (not `anyhow`); when wrapping or converting a lower-level error, include the underlying error in the message — `eyre!("failed to create user: {e}")`, not `eyre!("failed to create user")` — so logs carry the actual cause** (use `{e}` Display for the readable chain, not `{e:?}`). Prefer `ok_or(eyre!(...))` over `ok_or_else` where the value isn't lazily computed.
+**Current guidance (as of 2026-02-24):** CLAUDE.md Error Handling §1–§2 codify the on-chain rules (mark the error enum `#[repr(u32)]` + `as u32` and drop the `Custom(u32)` catch-all; error messages state the expected condition, e.g. "reference_count of {n} > 0", not a bare variant name) — diff-scan below. On top of that: **in client/off-chain code `eyre` is the repo's standard error crate (not `anyhow`); when wrapping or converting a lower-level error, include the underlying error in the message — `eyre!("failed to create user: {e}")`, not `eyre!("failed to create user")` — so logs carry the actual cause** (use `{e}` Display for the readable chain, not `{e:?}`). Prefer `ok_or(eyre!(...))` over `ok_or_else` where the value isn't lazily computed.
 
-**Why it matters:** `unwrap_err` after a condition that can be false is a live on-chain panic path, and dropping the source `e` in a wrapped error erases the actual cause.
+**Why it matters:** Dropping the source `e` in a wrapped error erases the actual cause.
 
 **What to look for in a diff:**
 - Error variants / messages that name the value but not the required condition.
 - A `Custom(u32)` catch-all variant and a `From<Error> for ProgramError` that matches variant-by-variant instead of `#[repr(u32)]` + `as u32`.
-- `unwrap_err()` following an `assert`/comparison that can be false.
 - An `eyre!` / `map_err` / `format!` error that drops the source error instead of interpolating `{e}`.
 - `ok_or_else(...)` in helper/client code where `ok_or(eyre!(...))` reads cleaner (value not lazily computed).
 
 **Examples:**
 - "If you removed `GeolocationError::Custom`, you could just decorate the enum with `#[repr(u32)]` and simply use `as u32` for this `From` impl. Then you wouldn't have to add to this implementation when you add more error variants". [malbeclabs/doublezero#2961](https://github.com/malbeclabs/doublezero/pull/2961)
 - "Perhaps this should say reference count must be zero? Unless an integrator matched the error enum to figure out what this means, the condition should be clear on this revert. Right now, if I got this error, I'm not sure what the reference count is supposed to be" — on `process_delete_geo_probe`. [malbeclabs/doublezero#2961](https://github.com/malbeclabs/doublezero/pull/2961)
-- "`unwrap_err` below will panic if this line were false". [malbeclabs/doublezero#3083](https://github.com/malbeclabs/doublezero/pull/3083)
 - "could you replace all of the `ok_or_else` calls with just `ok_or`? I think you can just use the `anyhow!` macro, too." *(older PR — the repo standard is now `eyre`; the point about `ok_or` vs `ok_or_else` stands.)* [malbeclabs/doublezero#729](https://github.com/malbeclabs/doublezero/pull/729)
 
 ---

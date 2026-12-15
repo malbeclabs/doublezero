@@ -5,7 +5,9 @@ use crate::{
 use doublezero_serviceability::processors::multicastgroup::update::{
     FeedCountUpdate, MulticastGroupUpdateArgs,
 };
-use doublezero_serviceability_instruction::multicastgroup::update_multicast_group;
+use doublezero_serviceability_instruction::multicastgroup::{
+    rename_multicast_group_as_builder, update_multicast_group,
+};
 use solana_sdk::{pubkey::Pubkey, signature::Signature};
 use std::net::Ipv4Addr;
 
@@ -39,18 +41,41 @@ impl UpdateMulticastGroupCommand {
 
         // A code change moves the group's code claim, so the program needs the current code. The
         // update pins the read code, so a rename in between fails rather than being undone.
-        let read_code = match (&code, &self.expected_code) {
-            (Some(_), Some(expected)) => expected.clone(),
-            (Some(_), None) => {
+        let group = match &code {
+            Some(_) => Some(
                 GetMulticastGroupCommand {
                     pubkey_or_code: self.pubkey.to_string(),
                 }
                 .execute(client)?
-                .1
-                .code
-            }
+                .1,
+            ),
+            None => None,
+        };
+        let read_code = match (&group, &self.expected_code) {
+            (Some(_), Some(expected)) => expected.clone(),
+            (Some(group), None) => group.code.clone(),
             (None, _) => String::new(),
         };
+
+        // A group created on a bond belongs to its builder, who may change the code and nothing
+        // else. The builder path sends the bond's mirror, which tells the program who the builder
+        // is. The group's owner stands in for the builder here: a bonded create makes the builder
+        // the owner. The program checks the mirror, and refuses anyone the mirror does not name.
+        if let (Some(group), Some(code)) = (&group, &code) {
+            if group.bond_ref != Pubkey::default()
+                && group.owner == client.get_payer()
+                && self.code_only()
+            {
+                return client.send_transaction(rename_multicast_group_as_builder(
+                    &client.get_program_id(),
+                    &client.get_payer(),
+                    &self.pubkey,
+                    &group.bond_ref,
+                    &read_code,
+                    code,
+                ));
+            }
+        }
 
         // The builder decides whether the multicast_group_block resource extension is needed and
         // sets `use_onchain_allocation` from `multicast_ip.is_some()`.
@@ -77,6 +102,20 @@ impl UpdateMulticastGroupCommand {
             },
         ))
     }
+
+    fn code_only(&self) -> bool {
+        self.multicast_ip.is_none()
+            && self.max_bandwidth.is_none()
+            && self.publisher_count.is_none()
+            && self.subscriber_count.is_none()
+            && self.owner.is_none()
+            && self.private.is_none()
+            && self.max_publishers.is_none()
+            && self.max_subscribers.is_none()
+            && self.feed_count.is_none()
+            && self.expected_private_caps_hash.is_none()
+            && self.autosubscribe.is_none()
+    }
 }
 
 #[cfg(test)]
@@ -90,9 +129,64 @@ mod tests {
         processors::multicastgroup::update::MulticastGroupUpdateArgs,
         state::{accountdata::AccountData, multicastgroup::MulticastGroup},
     };
-    use doublezero_serviceability_instruction::multicastgroup::update_multicast_group;
+    use doublezero_serviceability_instruction::multicastgroup::{
+        rename_multicast_group_as_builder, update_multicast_group,
+    };
     use mockall::predicate;
-    use solana_sdk::signature::Signature;
+    use solana_sdk::{pubkey::Pubkey, signature::Signature};
+
+    /// The owner of a group created on a bond renames it through the builder path, with the bond's
+    /// mirror.
+    #[test]
+    fn test_commands_multicastgroup_update_code_as_builder() {
+        let mut client = create_test_client();
+        let program_id = client.get_program_id();
+        let payer = client.get_payer();
+        let group = Pubkey::new_unique();
+        let bond_ref = Pubkey::new_unique();
+        client
+            .expect_get()
+            .with(predicate::eq(group))
+            .returning(move |_| {
+                Ok(AccountData::MulticastGroup(MulticastGroup {
+                    code: "alpha".to_string(),
+                    owner: payer,
+                    bond_ref,
+                    ..Default::default()
+                }))
+            });
+        client
+            .expect_send_transaction()
+            .with(predicate::eq(rename_multicast_group_as_builder(
+                &program_id,
+                &payer,
+                &group,
+                &bond_ref,
+                "alpha",
+                "beta",
+            )))
+            .times(1)
+            .returning(|_| Ok(Signature::new_unique()));
+
+        let res = UpdateMulticastGroupCommand {
+            pubkey: group,
+            code: Some("beta".to_string()),
+            multicast_ip: None,
+            max_bandwidth: None,
+            publisher_count: None,
+            subscriber_count: None,
+            owner: None,
+            private: None,
+            max_publishers: None,
+            max_subscribers: None,
+            feed_count: None,
+            expected_private_caps_hash: None,
+            autosubscribe: None,
+            expected_code: None,
+        }
+        .execute(&client);
+        assert!(res.is_ok(), "{res:?}");
+    }
 
     #[test]
     fn test_commands_multicastgroup_update_with_multicast_ip() {

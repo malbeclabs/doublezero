@@ -164,6 +164,36 @@ pub fn update_multicast_group(
     ix
 }
 
+/// `UpdateMulticastGroup` (variant 49) signed by the builder of a group created on its bond: a
+/// change of the group's code, and nothing else. `bond_ref` is the bond the group records.
+/// Accounts: `[mgroup, globalstate]`, then the Index accounts of `read_code` and `code` and the
+/// bond's mirror after the Permission account. The program finds them by address, and it
+/// refuses a builder's rename without the Index accounts.
+pub fn rename_multicast_group_as_builder(
+    program_id: &Pubkey,
+    builder: &Pubkey,
+    mgroup: &Pubkey,
+    bond_ref: &Pubkey,
+    read_code: &str,
+    code: &str,
+) -> Instruction {
+    let mut ix = update_multicast_group(
+        program_id,
+        builder,
+        mgroup,
+        read_code,
+        MulticastGroupUpdateArgs {
+            code: Some(code.to_string()),
+            ..Default::default()
+        },
+    );
+    ix.accounts.push(AccountMeta::new_readonly(
+        get_bond_mirror_pda(program_id, bond_ref).0,
+        false,
+    ));
+    ix
+}
+
 /// `SuspendMulticastGroup` (variant 50). Accounts: `[mgroup, globalstate]`.
 pub fn suspend_multicast_group(
     program_id: &Pubkey,
@@ -833,6 +863,35 @@ mod tests {
         assert_eq!(
             accounts[accounts.len() - 2..],
             [permission.clone(), index("alpha")]
+        );
+    }
+
+    #[test]
+    fn test_rename_multicast_group_as_builder() {
+        let pid = Pubkey::new_unique();
+        let builder = Pubkey::new_unique();
+        let mgroup = Pubkey::new_unique();
+        let bond_ref = Pubkey::new_unique();
+        let ix =
+            rename_multicast_group_as_builder(&pid, &builder, &mgroup, &bond_ref, "alpha", "beta");
+        let index =
+            |code: &str| AccountMeta::new(get_index_pda(&pid, SEED_MULTICAST_GROUP, code).0, false);
+        assert_eq!(
+            ix.accounts[ix.accounts.len() - 4..],
+            [
+                common::permission_meta(&pid, &builder),
+                index("alpha"),
+                index("beta"),
+                AccountMeta::new_readonly(get_bond_mirror_pda(&pid, &bond_ref).0, false),
+            ]
+        );
+        assert_eq!(
+            DoubleZeroInstruction::unpack(&ix.data).unwrap(),
+            DoubleZeroInstruction::UpdateMulticastGroup(MulticastGroupUpdateArgs {
+                code: Some("beta".to_string()),
+                expected_code: Some("alpha".to_string()),
+                ..Default::default()
+            })
         );
     }
 

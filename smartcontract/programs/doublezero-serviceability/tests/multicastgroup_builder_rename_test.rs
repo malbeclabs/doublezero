@@ -27,6 +27,7 @@ mod test_helpers;
 use test_helpers::*;
 
 const TIER: BondTier = BondTier::UpTo1Gbps;
+const MISSING_CLAIMS: &str = "A builder's rename must pass the Index accounts of the current and the new code, and the code it read";
 
 struct Cluster {
     banks_client: BanksClient,
@@ -107,7 +108,47 @@ fn instruction(
     )
 }
 
+/// The log line of a builder refusal. `None` means a check that writes no log refused the call,
+/// such as the admin check. Every builder check writes one, so the entrypoint's line of the
+/// instruction is then the last program log.
+///
+/// The program logs reach the test only under `cargo test-sbf`, as in `multicastgroup_code_test`.
+type Line = Option<String>;
+
 impl Cluster {
+    /// Run `ix` and check that it fails with `err` and, as its last program log, `line`.
+    async fn assert_refused(
+        &mut self,
+        signer: &Keypair,
+        ix: Instruction,
+        err: Result<(), TransactionError>,
+        line: Line,
+    ) {
+        let blockhash = wait_for_new_blockhash(&mut self.banks_client).await;
+        let mut tx = Transaction::new_with_payer(&[ix], Some(&signer.pubkey()));
+        tx.sign(&[signer], blockhash);
+        let outcome = self
+            .banks_client
+            .process_transaction_with_metadata(tx)
+            .await
+            .expect("banks client failed");
+        assert_eq!(outcome.result, err);
+        let logs = outcome.metadata.expect("metadata").log_messages;
+        match line {
+            // The last program log comes before "consumed" and "failed".
+            Some(line) => assert_eq!(
+                logs[logs.len() - 3],
+                format!("Program log: {line}"),
+                "{logs:#?}"
+            ),
+            // The entrypoint's line is the last: no builder check wrote its refusal.
+            None => assert!(
+                logs[logs.len() - 3].starts_with("Program log: Instruction: UpdateMulticastGroup("),
+                "{logs:#?}"
+            ),
+        }
+    }
+
     async fn run(&mut self, signer: &Keypair, ix: Instruction) -> Result<(), TransactionError> {
         let blockhash = wait_for_new_blockhash(&mut self.banks_client).await;
         let mut tx = Transaction::new_with_payer(&[ix], Some(&signer.pubkey()));
@@ -250,13 +291,18 @@ async fn test_a_builder_renames_its_own_group() {
     let (other, other_bond) = c.bonded_group(&builder, "alpha").await;
     assert_eq!(c.holder("alpha").await, Some(other));
     let ix = c.rename_ix(&builder.pubkey(), other, other_bond, "alpha", "BETA");
-    assert_eq!(
-        c.run(&builder, ix).await,
+    // The builder checks pass, and the Index create refuses the taken code without a log.
+    c.assert_refused(
+        &builder,
+        ix,
         Err(TransactionError::InstructionError(
             0,
-            InstructionError::AccountAlreadyInitialized
-        ))
-    );
+            InstructionError::AccountAlreadyInitialized,
+        )),
+        None,
+    )
+    .await;
+    assert_eq!(c.code(other).await, "alpha");
 }
 
 #[tokio::test]
@@ -267,7 +313,8 @@ async fn test_a_builder_cannot_rename_another_builders_group() {
     let (group, bond_ref) = c.bonded_group(&builder, "alpha").await;
 
     let ix = c.rename_ix(&other.pubkey(), group, bond_ref, "alpha", "beta");
-    assert_eq!(c.run(&other, ix).await, custom(DoubleZeroError::NotAllowed));
+    c.assert_refused(&other, ix, custom(DoubleZeroError::NotAllowed), None)
+        .await;
     assert_eq!(c.code(group).await, "alpha");
 }
 
@@ -329,11 +376,13 @@ async fn test_a_builder_can_change_only_the_code() {
             },
         );
         ix.accounts.push(mirror.clone());
-        assert_eq!(
-            c.run(&builder, ix).await,
+        c.assert_refused(
+            &builder,
+            ix,
             custom(DoubleZeroError::NotAllowed),
-            "{change:?}"
-        );
+            Some("A group's builder can change its code and nothing else".to_string()),
+        )
+        .await;
     }
     assert_eq!(c.code(group).await, "alpha");
 }
@@ -349,10 +398,13 @@ async fn test_a_builder_rename_must_pass_its_claims() {
     let mirror = ix.accounts.pop().unwrap();
     ix.accounts.truncate(ix.accounts.len() - 2);
     ix.accounts.push(mirror);
-    assert_eq!(
-        c.run(&builder, ix).await,
-        custom(DoubleZeroError::InvalidArgument)
-    );
+    c.assert_refused(
+        &builder,
+        ix,
+        custom(DoubleZeroError::InvalidArgument),
+        Some(MISSING_CLAIMS.to_string()),
+    )
+    .await;
 
     // Without the code it read.
     let mut ix = c.rename_ix(&builder.pubkey(), group, bond_ref, "alpha", "beta");
@@ -362,17 +414,23 @@ async fn test_a_builder_rename_must_pass_its_claims() {
     };
     data.expected_code = None;
     ix.data = borsh::to_vec(&DoubleZeroInstruction::UpdateMulticastGroup(data)).unwrap();
-    assert_eq!(
-        c.run(&builder, ix).await,
-        custom(DoubleZeroError::InvalidArgument)
-    );
+    c.assert_refused(
+        &builder,
+        ix,
+        custom(DoubleZeroError::InvalidArgument),
+        Some(MISSING_CLAIMS.to_string()),
+    )
+    .await;
 
     // A code longer than 32 bytes, as at create.
     let ix = c.rename_ix(&builder.pubkey(), group, bond_ref, "alpha", &"a".repeat(33));
-    assert_eq!(
-        c.run(&builder, ix).await,
-        custom(DoubleZeroError::CodeTooLong)
-    );
+    c.assert_refused(
+        &builder,
+        ix,
+        custom(DoubleZeroError::CodeTooLong),
+        Some("Multicast group code is 33 bytes, more than 32".to_string()),
+    )
+    .await;
     assert_eq!(c.code(group).await, "alpha");
     assert_eq!(c.holder("alpha").await, Some(group));
 }
@@ -385,10 +443,8 @@ async fn test_a_builder_rename_needs_bonded_feeds() {
     c.set_bonded_feeds(false).await;
 
     let ix = c.rename_ix(&builder.pubkey(), group, bond_ref, "alpha", "beta");
-    assert_eq!(
-        c.run(&builder, ix).await,
-        custom(DoubleZeroError::NotAllowed)
-    );
+    c.assert_refused(&builder, ix, custom(DoubleZeroError::NotAllowed), None)
+        .await;
     assert_eq!(c.code(group).await, "alpha");
 }
 
@@ -402,10 +458,8 @@ async fn test_a_stranger_and_an_admin_keep_their_answers() {
 
     // A stranger gets NotAllowed, even for a taken code.
     let ix = c.rename_ix(&stranger.pubkey(), group, bond_ref, "alpha", "taken");
-    assert_eq!(
-        c.run(&stranger, ix).await,
-        custom(DoubleZeroError::NotAllowed)
-    );
+    c.assert_refused(&stranger, ix, custom(DoubleZeroError::NotAllowed), None)
+        .await;
 
     // The admin renames the builder's group with PR 1's account list, without the mirror.
     let foundation = c.foundation.insecure_clone();
@@ -450,7 +504,8 @@ async fn test_a_new_owner_stops_the_builder() {
     // take the admin path, which refuses them.
     for signer in [&builder, &new_owner] {
         let ix = c.rename_ix(&signer.pubkey(), group, bond_ref, "alpha", "beta");
-        assert_eq!(c.run(signer, ix).await, custom(DoubleZeroError::NotAllowed));
+        c.assert_refused(signer, ix, custom(DoubleZeroError::NotAllowed), None)
+            .await;
     }
     assert_eq!(c.code(group).await, "alpha");
 }
@@ -471,9 +526,12 @@ async fn test_a_builder_cannot_rename_a_suspended_group() {
     c.run(&foundation, ix).await.unwrap();
 
     let ix = c.rename_ix(&builder.pubkey(), group, bond_ref, "alpha", "beta");
-    assert_eq!(
-        c.run(&builder, ix).await,
-        custom(DoubleZeroError::NotAllowed)
-    );
+    c.assert_refused(
+        &builder,
+        ix,
+        custom(DoubleZeroError::NotAllowed),
+        Some("Multicast group alpha is suspended, so its builder cannot change it".to_string()),
+    )
+    .await;
     assert_eq!(c.code(group).await, "alpha");
 }

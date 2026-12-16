@@ -185,7 +185,7 @@ mod tests {
             .returning(|_| Ok(HashMap::new()));
 
         let ctx = cli_context_for_tests()
-            .with_address_labels(HashMap::from([(owner.to_string(), "Jared".to_string())]))
+            .with_address_labels(HashMap::from([(owner.to_string(), "Vault".to_string())]))
             .build()
             .unwrap();
 
@@ -200,7 +200,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             String::from_utf8(output).unwrap(),
-            " account                                   | code     | vrf_id | metro_routing | route_liveness | include_topologies | administrators                                                   | owner              \n 11111115RidqCHAoz6dzmXxGcfWLNzevYqNpaRAUo | tenant-a | 100    | true          | false          | default            | Jared (DZfL..a8jw), DZKy4E6QNZSGowGoek4VX352QpHnRAWvqrd76vjbB3jo | Jared (DZfL..a8jw) \n"
+            " account                                   | code     | vrf_id | metro_routing | route_liveness | include_topologies | administrators                                                   | owner              \n 11111115RidqCHAoz6dzmXxGcfWLNzevYqNpaRAUo | tenant-a | 100    | true          | false          | default            | Vault (DZfL..a8jw), DZKy4E6QNZSGowGoek4VX352QpHnRAWvqrd76vjbB3jo | Vault (DZfL..a8jw) \n"
         );
 
         let mut output = Vec::new();

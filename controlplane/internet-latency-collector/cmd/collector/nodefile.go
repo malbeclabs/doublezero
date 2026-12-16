@@ -51,42 +51,27 @@ var nodefileGenerateCmd = &cobra.Command{
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer cancel()
 
-		nodes, targets, ok := loadNodesAndTargets(ctx, log)
+		// A new region has no ping target yet, so generate loads the file without that check.
+		nodes, targets, ok := loadNodesAndTargets(ctx, log, collector.LoadNodeDraftFromJSON)
 		if !ok {
 			os.Exit(1)
 		}
 
-		var problems []string
-		for i, node := range nodes {
-			candidates, published := targets[node.Code]
-			if !published {
-				problems = append(problems, fmt.Sprintf("%s: region absent from the AWS address list", node.Code))
-				continue
-			}
-
-			chosen, err := chooseNodeTarget(ctx, candidates, node.PingTarget)
-			if err != nil {
-				if ctx.Err() != nil {
-					log.Info("Operation cancelled by signal")
-					return
-				}
-				problems = append(problems, fmt.Sprintf("%s: no published address answered: %s", node.Code, err.Error()))
-				continue
-			}
-
-			if chosen != node.PingTarget {
-				log.Warn("Ping target changed",
-					slog.String("code", node.Code),
-					slog.String("old_target", node.PingTarget),
-					slog.String("new_target", chosen))
-			}
-			nodes[i].PingTarget = chosen
+		problems, err := resolveNodeFile(ctx, log, nodes, targets)
+		if ctx.Err() != nil {
+			log.Info("Operation cancelled by signal")
+			return
 		}
 
 		if len(problems) > 0 {
 			for _, problem := range problems {
 				log.Error("Node file generation failed", slog.String("problem", problem))
 			}
+			os.Exit(1)
+		}
+
+		if err != nil {
+			log.Error("Operation failed: validate_node_file", slog.String("error", err.Error()))
 			os.Exit(1)
 		}
 
@@ -111,7 +96,7 @@ var nodefileVerifyCmd = &cobra.Command{
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer cancel()
 
-		nodes, targets, ok := loadNodesAndTargets(ctx, log)
+		nodes, targets, ok := loadNodesAndTargets(ctx, log, collector.LoadNodesFromJSON)
 		if !ok {
 			os.Exit(1)
 		}
@@ -154,7 +139,9 @@ var nodefileVerifyCmd = &cobra.Command{
 	},
 }
 
-func loadNodesAndTargets(ctx context.Context, log *slog.Logger) ([]collector.JSONLocation, awsreach.RegionTargets, bool) {
+type nodeLoader func(logger *slog.Logger, filename string) ([]collector.JSONLocation, error)
+
+func loadNodesAndTargets(ctx context.Context, log *slog.Logger, load nodeLoader) ([]collector.JSONLocation, awsreach.RegionTargets, bool) {
 	if !nodeFileSkipPing {
 		if _, err := exec.LookPath("ping"); err != nil {
 			log.Error("Operation failed: ping_binary_missing", slog.String("error", err.Error()))
@@ -162,7 +149,7 @@ func loadNodesAndTargets(ctx context.Context, log *slog.Logger) ([]collector.JSO
 		}
 	}
 
-	nodes, err := collector.LoadNodesFromJSON(log, nodeFilePath)
+	nodes, err := load(log, nodeFilePath)
 	if err != nil {
 		log.Error("Operation failed: load_node_file",
 			slog.String("file", nodeFilePath),
@@ -177,6 +164,43 @@ func loadNodesAndTargets(ctx context.Context, log *slog.Logger) ([]collector.JSO
 	}
 
 	return nodes, targets, true
+}
+
+// resolveNodeFile sets a ping target on every node, then runs every check of the collector on the
+// file. It returns one problem for each region that got no ping target, or else the check error, so
+// generate never writes a file that the collector cannot load.
+func resolveNodeFile(ctx context.Context, log *slog.Logger, nodes []collector.JSONLocation, targets awsreach.RegionTargets) ([]string, error) {
+	var problems []string
+	for i, node := range nodes {
+		candidates, published := targets[node.Code]
+		if !published {
+			problems = append(problems, fmt.Sprintf("%s: region absent from the AWS address list", node.Code))
+			continue
+		}
+
+		chosen, err := chooseNodeTarget(ctx, candidates, node.PingTarget)
+		if err != nil {
+			if ctx.Err() != nil {
+				return problems, ctx.Err()
+			}
+			problems = append(problems, fmt.Sprintf("%s: no published address answered: %s", node.Code, err.Error()))
+			continue
+		}
+
+		if chosen != node.PingTarget {
+			log.Warn("Ping target changed",
+				slog.String("code", node.Code),
+				slog.String("old_target", node.PingTarget),
+				slog.String("new_target", chosen))
+		}
+		nodes[i].PingTarget = chosen
+	}
+
+	if len(problems) > 0 {
+		return problems, nil
+	}
+
+	return nil, collector.ValidateNodes(nodes)
 }
 
 func chooseNodeTarget(ctx context.Context, candidates []string, current string) (string, error) {

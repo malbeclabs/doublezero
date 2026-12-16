@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/exporter"
+	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/metrics"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -357,6 +359,91 @@ func TestInternetLatency_RIPEAtlas_CloudExport_ResultsThatAreNotLoss(t *testing.
 			require.False(t, ok)
 		})
 	}
+}
+
+// A skipped result moves the export on, so it must leave a count with its reason.
+func TestInternetLatency_RIPEAtlas_CloudExport_CountsDroppedResults(t *testing.T) {
+	// Not parallel: this test reads a package-level Prometheus counter as deltas.
+	tests := []struct {
+		name   string
+		result any
+		reason string
+	}{
+		{
+			name:   "a sample from a region without a cloud",
+			result: answeredResult(cloudExportLossProbe, cloudExportSampleTS, 71.5),
+			reason: cloudDropIdentity,
+		},
+		{
+			name:   "a loss from a probe the measurement does not list",
+			result: lostResult(999999, cloudExportLossTS),
+			reason: cloudDropUnknownProbe,
+		},
+		{
+			name: "a result carrying no packets",
+			result: map[string]any{
+				"prb_id":    float64(cloudExportSampleProbe),
+				"timestamp": float64(cloudExportLossTS),
+			},
+			reason: cloudDropNoCounts,
+		},
+		{
+			name: "a result counting a reply that carries no rtt",
+			result: map[string]any{
+				"prb_id":    float64(cloudExportSampleProbe),
+				"timestamp": float64(cloudExportLossTS),
+				"sent":      float64(3),
+				"rcvd":      float64(1),
+				"result":    []any{map[string]any{"x": "*"}},
+			},
+			reason: cloudDropReplyWithoutRTT,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, e, measurementState := cloudExportCollector(t, []any{tt.result})
+			// eu-west-2 is deliberately absent.
+			c.SetCloudExport(map[string]string{
+				"us-east-1": "aws",
+				"eu-west-1": "aws",
+			})
+
+			before := testutil.ToFloat64(metrics.RipeatlasCloudRecordsDroppedTotal.WithLabelValues(tt.reason))
+
+			count, _, err := c.exportSingleMeasurementResults(t.Context(), Measurement{ID: 1}, measurementState)
+			require.NoError(t, err)
+			require.Zero(t, count)
+			require.Empty(t, e.written())
+			require.Equal(t, float64(1), testutil.ToFloat64(metrics.RipeatlasCloudRecordsDroppedTotal.WithLabelValues(tt.reason))-before)
+		})
+	}
+
+	require.Equal(t, "", lossResultProblem(3, 0, time.Unix(cloudExportLossTS, 0)), "a total loss is exported")
+	require.Equal(t, cloudDropNoTimestamp, lossResultProblem(3, 0, time.Time{}))
+}
+
+// A reply and a lost result from the same unlisted probe are one case, so both count under
+// unknown_probe and neither under identity.
+func TestInternetLatency_RIPEAtlas_CloudExport_ReplyFromUnlistedProbeCountsUnknownProbe(t *testing.T) {
+	// Not parallel: this test reads package-level Prometheus counters as deltas.
+	c, e, measurementState := cloudExportCollector(t, []any{answeredResult(999999, cloudExportSampleTS, 71.5)})
+	c.SetCloudExport(map[string]string{
+		"us-east-1": "aws",
+		"eu-west-1": "aws",
+		"eu-west-2": "aws",
+	})
+
+	unknownBefore := testutil.ToFloat64(metrics.RipeatlasCloudRecordsDroppedTotal.WithLabelValues(cloudDropUnknownProbe))
+	identityBefore := testutil.ToFloat64(metrics.RipeatlasCloudRecordsDroppedTotal.WithLabelValues(cloudDropIdentity))
+
+	count, _, err := c.exportSingleMeasurementResults(t.Context(), Measurement{ID: 1}, measurementState)
+	require.NoError(t, err)
+	require.Zero(t, count)
+	require.Empty(t, e.written())
+
+	require.Equal(t, float64(1), testutil.ToFloat64(metrics.RipeatlasCloudRecordsDroppedTotal.WithLabelValues(cloudDropUnknownProbe))-unknownBefore)
+	require.Equal(t, float64(0), testutil.ToFloat64(metrics.RipeatlasCloudRecordsDroppedTotal.WithLabelValues(cloudDropIdentity))-identityBefore)
 }
 
 func TestInternetLatency_RIPEAtlas_CloudExport_ParsePacketCounts(t *testing.T) {

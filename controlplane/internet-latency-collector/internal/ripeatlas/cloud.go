@@ -6,9 +6,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/collector"
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/exporter"
+	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/metrics"
 )
 
 const (
@@ -20,6 +22,24 @@ const (
 	cloudTagSuffix      = "-cloud"
 	cloudMeasurementTag = "doublezero-cloud"
 )
+
+// The reasons a cloud mode result is not exported. Each one is a value of the reason label of
+// RipeatlasCloudRecordsDroppedTotal.
+const (
+	cloudDropIdentity        = "identity"          // A region has no cloud, or the result has no probe ID.
+	cloudDropUnknownProbe    = "unknown_probe"     // The measurement does not list the probe as a source.
+	cloudDropNoCounts        = "no_counts"         // The result reports no packet sent.
+	cloudDropReplyWithoutRTT = "reply_without_rtt" // The result counts a reply but carries no RTT.
+	cloudDropNoTimestamp     = "no_timestamp"      // The result has no timestamp.
+)
+
+var cloudDropReasons = []string{
+	cloudDropIdentity,
+	cloudDropUnknownProbe,
+	cloudDropNoCounts,
+	cloudDropReplyWithoutRTT,
+	cloudDropNoTimestamp,
+}
 
 type CloudNode struct {
 	Code          string
@@ -36,6 +56,11 @@ func NewCloudCollector(logger *slog.Logger, exporter exporter.Exporter, env stri
 	for _, node := range nodes {
 		byCode[node.Code] = node
 		clouds[node.Code] = node.Cloud
+	}
+
+	// Each reason starts at zero, so a rate over the counter works before the first drop.
+	for _, reason := range cloudDropReasons {
+		metrics.RipeatlasCloudRecordsDroppedTotal.WithLabelValues(reason)
 	}
 
 	return &Collector{
@@ -97,6 +122,29 @@ func (c *Collector) cloudInfoFor(originCode, targetCode string, probeID, sent, r
 		PacketsSent:     clampPacketCount(sent),
 		PacketsReceived: clampPacketCount(received),
 	}, true
+}
+
+// dropCloudResult counts a result that cloud mode does not export. The export moves past the
+// result, so the counter and this log line are the only trace that it leaves.
+func (c *Collector) dropCloudResult(measurementID, probeID int, reason string) {
+	metrics.RipeatlasCloudRecordsDroppedTotal.WithLabelValues(reason).Inc()
+	c.log.Debug("Skipping cloud result",
+		slog.Int("measurement_id", measurementID),
+		slog.Int("probe_id", probeID),
+		slog.String("reason", reason))
+}
+
+// lossResultProblem returns why a result with no RTT is not a loss record, or "" when it is one.
+func lossResultProblem(sent, received int, timestamp time.Time) string {
+	switch {
+	case sent == 0:
+		return cloudDropNoCounts
+	case received > 0:
+		return cloudDropReplyWithoutRTT
+	case timestamp.IsZero():
+		return cloudDropNoTimestamp
+	}
+	return ""
 }
 
 // RIPE reports the counts as "sent" and "rcvd"; without them, an entry carrying an rtt is a reply.

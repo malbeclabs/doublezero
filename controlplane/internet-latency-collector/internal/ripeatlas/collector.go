@@ -730,9 +730,9 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 				maxTimestamp = timestamp
 			}
 
-			sourceLocation := "Unknown"
-			if loc, ok := probeToLocationLocal[probeID]; ok {
-				sourceLocation = loc
+			sourceLocation, known := probeToLocationLocal[probeID]
+			if !known {
+				sourceLocation = "Unknown"
 			}
 
 			record := exporter.Record{
@@ -747,6 +747,13 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 			}
 
 			if c.cloudExportEnabled() {
+				// A reply from a probe the measurement does not list is dropped under the same
+				// reason as a lost result from that probe.
+				if !known {
+					c.dropCloudResult(measurement.ID, probeID, cloudDropUnknownProbe)
+					continue
+				}
+
 				// A cloud record keeps the true direction, so the swap above does not apply to it.
 				// The region of the probe sent the ping, and the target region received it.
 				record.SourceExchangeCode, record.TargetExchangeCode = sourceLocation, targetLocation
@@ -754,6 +761,7 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 				sent, received := parsePacketCountsFromResult(result)
 				cloudInfo, ok := c.cloudInfoFor(sourceLocation, targetLocation, probeID, sent, received)
 				if !ok {
+					c.dropCloudResult(measurement.ID, probeID, cloudDropIdentity)
 					continue
 				}
 				record.Cloud = cloudInfo
@@ -767,16 +775,19 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 			// distinguishable from a pair that was never measured.
 			sourceLocation, ok := probeToLocationLocal[probeID]
 			if !ok {
+				c.dropCloudResult(measurement.ID, probeID, cloudDropUnknownProbe)
 				continue
 			}
 
 			sent, received := parsePacketCountsFromResult(result)
-			if sent == 0 || received > 0 || timestamp.IsZero() {
+			if reason := lossResultProblem(sent, received, timestamp); reason != "" {
+				c.dropCloudResult(measurement.ID, probeID, reason)
 				continue
 			}
 
 			cloudInfo, ok := c.cloudInfoFor(sourceLocation, targetLocation, probeID, sent, received)
 			if !ok {
+				c.dropCloudResult(measurement.ID, probeID, cloudDropIdentity)
 				continue
 			}
 

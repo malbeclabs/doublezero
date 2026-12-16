@@ -124,6 +124,13 @@ var (
 		Help: "Source probes with no successful sample since their measurement was created, past the grace period, by source location",
 	}, []string{"source_location"})
 
+	// RipeatlasCloudRecordsDroppedTotal counts cloud mode results that the export skips, by
+	// reason. The export moves past a skipped result, so this counter is the only trace of it.
+	RipeatlasCloudRecordsDroppedTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "doublezero_internet_latency_collector_ripeatlas_cloud_records_dropped_total",
+		Help: "Total number of RIPE Atlas results that cloud mode did not export, by reason",
+	}, []string{"reason"})
+
 	RipeatlasExpectedDailyCredits = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "doublezero_internet_latency_collector_ripeatlas_expected_daily_credits",
 		Help: "Estimated daily RIPE Atlas credit usage (rough estimate, actual may vary)",

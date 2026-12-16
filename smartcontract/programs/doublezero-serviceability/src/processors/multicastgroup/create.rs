@@ -1,9 +1,12 @@
 use crate::{
     authorize::authorize,
     error::{DoubleZeroError, Validate},
-    pda::{get_index_pda, get_multicastgroup_pda, get_resource_extension_pda},
+    pda::{get_multicastgroup_pda, get_resource_extension_pda},
     processors::{
-        bond_mirror::split_bond_mirror, index::create::create_index_account, resource::allocate_ip,
+        bond_mirror::split_bond_mirror,
+        index::create::create_index_account,
+        multicastgroup::{check_code_len, split_code_index},
+        resource::allocate_ip,
         validation::validate_program_account,
     },
     resource::ResourceType,
@@ -89,6 +92,7 @@ pub fn process_create_multicastgroup(
     // Validate and normalize code
     let code =
         validate_account_code(&value.code).map_err(|_| DoubleZeroError::InvalidAccountCode)?;
+    check_code_len(&code)?;
 
     // Check the owner of the accounts
     assert_eq!(
@@ -119,9 +123,14 @@ pub fn process_create_multicastgroup(
     // never falls through to the admin one, so an admin creating a group for a builder sends no
     // bond and works exactly as it did.
     //
-    // The tail holds the bond's BondMirror on the bond path, and the payer's Permission account
-    // or nothing on the admin path.
-    let claimed_mirror = if value.bond_ref != Pubkey::default() {
+    // Each group claims its code in the Index, so a second group with the same code in any ASCII
+    // case fails. Clients resolve a group by its code and take the first match, so two groups with
+    // one code would send an admin's grant or a subscriber to the wrong group. The Index account is
+    // found by its address. On the bond path it rides with the BondMirror. On the admin path it
+    // comes after the payer's Permission account, where a program from before this check ignores
+    // it, and it is optional there for older clients.
+    let tail: Vec<&AccountInfo> = accounts_iter.collect();
+    let (claimed_mirror, code_index) = if value.bond_ref != Pubkey::default() {
         // Before the mirror is looked for, so a cluster without bonded feeds answers NotAllowed
         // whatever the caller attached.
         if !is_feature_enabled(globalstate.feature_flags, FeatureFlag::AllowBondedFeeds) {
@@ -129,42 +138,37 @@ pub fn process_create_multicastgroup(
             return Err(DoubleZeroError::NotAllowed.into());
         }
         let (mirror_account, rest) =
-            split_bond_mirror(program_id, Some(&value.bond_ref), accounts_iter);
+            split_bond_mirror(program_id, Some(&value.bond_ref), &mut tail.into_iter());
         let mirror_account = mirror_account.ok_or(DoubleZeroError::BondMirrorMissing)?;
         let mirror =
             verify_bond_admits_group(program_id, mirror_account, payer_account.key, value)?;
-
-        // A bonded group claims its code in the Index, so a duplicate fails. Anyone with a bond can
-        // create a group, and clients resolve a group by its code and take the first match, so two
-        // groups with one code would send an admin's grant or a subscriber to the wrong group.
-        // Found by its address, like the mirror. Checked here, before anything is allocated, so a
-        // taken code says so rather than failing inside the Index create below.
-        let (index_key, _) = get_index_pda(program_id, SEED_MULTICAST_GROUP, &code);
-        let index_account = rest
-            .into_iter()
-            .find(|a| a.key == &index_key)
-            .ok_or_else(|| {
-                msg!(
-                    "A bonded group must pass the Index account for its code, {}",
-                    index_key
-                );
-                DoubleZeroError::InvalidArgument
-            })?;
-        if !index_account.data_is_empty() {
-            msg!("Multicast group code {} is already taken", code);
-            return Err(ProgramError::AccountAlreadyInitialized);
-        }
-        Some((mirror_account, mirror, index_account))
+        // Anyone with a bond can create a group, so the bond path must claim the code.
+        let (index_account, _) = split_code_index(program_id, &code, rest)?;
+        let index_account = index_account.ok_or_else(|| {
+            msg!(
+                "A bonded group must pass the Index account for its code {}",
+                code
+            );
+            DoubleZeroError::InvalidArgument
+        })?;
+        (Some((mirror_account, mirror)), Some(index_account))
     } else {
+        let (index_account, rest) = split_code_index(program_id, &code, tail)?;
         authorize(
             program_id,
-            accounts_iter,
+            &mut rest.into_iter(),
             payer_account.key,
             &globalstate,
             permission_flags::MULTICAST_ADMIN,
         )?;
-        None
+        (None, index_account)
     };
+    // Checked here, before anything is allocated, so a taken code says so rather than failing
+    // inside the Index create below.
+    if code_index.is_some_and(|account| !account.data_is_empty()) {
+        msg!("Multicast group code {} is already taken", code);
+        return Err(ProgramError::AccountAlreadyInitialized);
+    }
 
     // Check if the account is already initialized
     if !mgroup_account.data_is_empty() {
@@ -218,8 +222,7 @@ pub fn process_create_multicastgroup(
     )?;
     try_acc_write(&globalstate, globalstate_account, payer_account, accounts)?;
 
-    // Count the group against the bond that admitted it, and claim its code.
-    if let Some((mirror_account, mut mirror, index_account)) = claimed_mirror {
+    if let Some(index_account) = code_index {
         create_index_account(
             program_id,
             index_account,
@@ -229,6 +232,9 @@ pub fn process_create_multicastgroup(
             SEED_MULTICAST_GROUP,
             &code,
         )?;
+    }
+    // Count the group against the bond that admitted it.
+    if let Some((mirror_account, mut mirror)) = claimed_mirror {
         // `verify_bond_admits_group` keeps the count under the limit. Checked here as well, so
         // the counter cannot wrap if the limit or the stored count ever changes.
         mirror.groups_created = mirror

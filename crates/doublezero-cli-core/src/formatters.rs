@@ -301,15 +301,15 @@ mod tests {
     #[test]
     fn format_labeled_address_shows_label_and_short_key() {
         assert_eq!(
-            format_labeled_address(LABELED, &labels("Jared")),
-            "Jared (DZfL..a8jw)"
+            format_labeled_address(LABELED, &labels("Vault")),
+            "Vault (DZfL..a8jw)"
         );
     }
 
     #[test]
     fn format_labeled_address_leaves_unlabeled_key() {
         let other = "11111115RidqCHAoz6dzmXxGcfWLNzevYqNpaRAUo";
-        assert_eq!(format_labeled_address(other, &labels("Jared")), other);
+        assert_eq!(format_labeled_address(other, &labels("Vault")), other);
         assert_eq!(format_labeled_address(LABELED, &HashMap::new()), LABELED);
     }
 
@@ -330,14 +330,14 @@ mod tests {
 
     #[test]
     fn label_addresses_replaces_whole_tokens_only() {
-        let labels = labels("Jared");
+        let labels = labels("Vault");
         assert_eq!(
             label_addresses(&format!("solana_validator: {LABELED}"), &labels),
-            "solana_validator: Jared (DZfL..a8jw)"
+            "solana_validator: Vault (DZfL..a8jw)"
         );
         assert_eq!(
             label_addresses(&format!("{LABELED}, {LABELED}"), &labels),
-            "Jared (DZfL..a8jw), Jared (DZfL..a8jw)"
+            "Vault (DZfL..a8jw), Vault (DZfL..a8jw)"
         );
         let longer = format!("{LABELED}x");
         assert_eq!(label_addresses(&longer, &labels), longer);
@@ -359,11 +359,11 @@ mod tests {
             }]
         };
         let mut out = Vec::new();
-        render_collection(&mut out, rows(), OutputFormat::Table, &labels("Jared")).unwrap();
+        render_collection(&mut out, rows(), OutputFormat::Table, &labels("Vault")).unwrap();
         let s = String::from_utf8(out).unwrap();
         assert_eq!(
             s,
-            " code | owner              \n a    | Jared (DZfL..a8jw) \n"
+            " code | owner              \n a    | Vault (DZfL..a8jw) \n"
         );
 
         let mut out = Vec::new();
@@ -371,7 +371,7 @@ mod tests {
             &mut out,
             rows(),
             OutputFormat::JsonCompact,
-            &labels("Jared"),
+            &labels("Vault"),
         )
         .unwrap();
         let s = String::from_utf8(out).unwrap();
@@ -385,9 +385,9 @@ mod tests {
             owner: LABELED.to_string(),
         };
         let mut out = Vec::new();
-        render_record(&mut out, &row, OutputFormat::Table, &labels("Jared")).unwrap();
+        render_record(&mut out, &row, OutputFormat::Table, &labels("Vault")).unwrap();
         let s = String::from_utf8(out).unwrap();
-        assert_eq!(s, " code  | a\n owner | Jared (DZfL..a8jw)\n");
+        assert_eq!(s, " code  | a\n owner | Vault (DZfL..a8jw)\n");
     }
 
     #[test]

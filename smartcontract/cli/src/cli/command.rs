@@ -129,6 +129,10 @@ impl ServiceabilityCommand {
                     cmd.execute(ctx, client, out, &mut std::io::stdin().lock())
                         .await
                 }
+                MigrateCommands::GroupCode(cmd) => {
+                    cmd.execute(ctx, client, out, &mut std::io::stdin().lock())
+                        .await
+                }
             },
             Self::Address(args) => args.execute(ctx, client, out).await,
             Self::Balance(args) => args.execute(ctx, client, out).await,
@@ -512,6 +516,18 @@ mod tests {
             parsed.command,
             ServiceabilityCommand::Migrate(MigrateCliCommand {
                 command: MigrateCommands::FeedName(_),
+            })
+        ));
+    }
+
+    #[test]
+    fn parses_migrate_group_code() {
+        let parsed =
+            TestCli::try_parse_from(["test", "migrate", "group-code", "--dry-run"]).unwrap();
+        assert!(matches!(
+            parsed.command,
+            ServiceabilityCommand::Migrate(MigrateCliCommand {
+                command: MigrateCommands::GroupCode(_),
             })
         ));
     }

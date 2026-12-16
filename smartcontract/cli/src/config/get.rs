@@ -131,7 +131,7 @@ mod tests {
         let (_tmp, config_path, cfg) = new_test_config(|cfg| {
             cfg.address_labels.insert(
                 "DZfLKFDgLShjY34WqXdVVzHUvVtrYXb7UtdrALnGa8jw".to_string(),
-                "Jared".to_string(),
+                "Vault".to_string(),
             );
             cfg.address_labels.insert(
                 "11111115RidqCHAoz6dzmXxGcfWLNzevYqNpaRAUo".to_string(),
@@ -150,7 +150,7 @@ mod tests {
             block_on(GetConfigCliCommand.execute(&ctx, &client, &mut output)).unwrap();
             let output_str = String::from_utf8(output).unwrap();
             assert!(output_str.ends_with(
-                "Address Labels:\n  11111115RidqCHAoz6dzmXxGcfWLNzevYqNpaRAUo: Ops\n  DZfLKFDgLShjY34WqXdVVzHUvVtrYXb7UtdrALnGa8jw: Jared\n\n"
+                "Address Labels:\n  11111115RidqCHAoz6dzmXxGcfWLNzevYqNpaRAUo: Ops\n  DZfLKFDgLShjY34WqXdVVzHUvVtrYXb7UtdrALnGa8jw: Vault\n\n"
             ));
         });
     }

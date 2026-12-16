@@ -79,7 +79,7 @@ impl DeleteMulticastGroupCliCommand {
                 affected.len()
             ));
 
-            for (_, accesspass) in affected {
+            for (accesspass_pk, accesspass) in affected {
                 spinner.set_message(format!("Processing {}", accesspass.client_ip));
 
                 // Try to remove from publisher allowlist
@@ -89,6 +89,7 @@ impl DeleteMulticastGroupCliCommand {
                             pubkey_or_code: pubkey_or_code.clone(),
                             client_ip: accesspass.client_ip,
                             user_payer: accesspass.user_payer,
+                            access_pass: Some(accesspass_pk),
                         },
                     ) {
                         Ok(_) => {
@@ -332,9 +333,10 @@ mod tests {
             .returning(move |_| Ok((mgroup_pubkey, multicastgroup.clone())));
 
         // Return AccessPasses - some with group references, one without
+        let publisher_pass = Pubkey::new_unique();
         client.expect_list_accesspass().returning(move |_| {
             let mut list: HashMap<Pubkey, AccessPass> = HashMap::new();
-            list.insert(Pubkey::new_unique(), accesspass_publisher.clone());
+            list.insert(publisher_pass, accesspass_publisher.clone());
             list.insert(Pubkey::new_unique(), accesspass_subscriber.clone());
             list.insert(Pubkey::new_unique(), accesspass_unrelated.clone());
             Ok(list)
@@ -347,6 +349,7 @@ mod tests {
                 pubkey_or_code: mgroup_pubkey.to_string(),
                 client_ip: publisher_ip,
                 user_payer: publisher_payer,
+                access_pass: Some(publisher_pass),
             }))
             .times(1)
             .returning(|_| Ok(Signature::new_unique()));

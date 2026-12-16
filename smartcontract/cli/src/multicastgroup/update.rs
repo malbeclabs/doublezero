@@ -15,6 +15,7 @@ use doublezero_sdk::commands::{
 use doublezero_serviceability::{
     processors::multicastgroup::update::FeedCountUpdate, state::multicastgroup::MulticastGroup,
 };
+use solana_sdk::pubkey::Pubkey;
 use std::{
     io::{BufRead, Write},
     net::Ipv4Addr,
@@ -152,6 +153,14 @@ impl UpdateMulticastGroupCliCommand {
                 )
             }),
             autosubscribe: self.autosubscribe.map(Autosubscribe::bits),
+            // The code read above, so a rename that lands in between fails rather than being
+            // undone.
+            expected_code: self.code.as_ref().map(|_| mgroup.code.clone()),
+            // A builder renames its own group on the builder path, which names the group's bond.
+            builder_bond: (self.code.is_some()
+                && mgroup.bond_ref != Pubkey::default()
+                && mgroup.owner == client.get_payer())
+            .then_some(mgroup.bond_ref),
         })?;
         writeln!(out, "Signature: {signature}",)?;
 
@@ -349,6 +358,71 @@ mod tests {
         }
     }
 
+    /// The builder of a bonded group renames it with the bond it read, so the SDK takes the builder
+    /// path without a second read.
+    #[test]
+    fn test_cli_multicastgroup_update_code_as_builder() {
+        let mut client = create_test_client();
+        let (pda_pubkey, _) = get_multicastgroup_pda(&client.get_program_id(), 1);
+        let bond_ref = Pubkey::new_unique();
+        let multicastgroup = MulticastGroup {
+            owner: client.get_payer(),
+            bond_ref,
+            ..make_multicastgroup(pda_pubkey)
+        };
+        client.expect_check_requirements().returning(|_| Ok(()));
+        client
+            .expect_get_multicastgroup()
+            .returning(move |_| Ok((pda_pubkey, multicastgroup.clone())));
+        client
+            .expect_update_multicastgroup()
+            .with(predicate::eq(UpdateMulticastGroupCommand {
+                pubkey: pda_pubkey,
+                code: Some("new_code".to_string()),
+                multicast_ip: None,
+                max_bandwidth: None,
+                publisher_count: None,
+                subscriber_count: None,
+                owner: None,
+                private: None,
+                max_publishers: None,
+                max_subscribers: None,
+                feed_count: None,
+                expected_private_caps_hash: None,
+                autosubscribe: None,
+                expected_code: Some("test".to_string()),
+                builder_bond: Some(bond_ref),
+            }))
+            .times(1)
+            .returning(|_| Ok(Signature::from(SIGNATURE_BYTES)));
+
+        let res = block_on(
+            UpdateMulticastGroupCliCommand {
+                pubkey: pda_pubkey.to_string(),
+                code: Some("new_code".to_string()),
+                multicast_ip: None,
+                max_bandwidth: None,
+                publisher_count: None,
+                subscriber_count: None,
+                owner: None,
+                private: None,
+                max_publishers: None,
+                max_subscribers: None,
+                wait: false,
+                yes: false,
+                feed_count: None,
+                autosubscribe: None,
+            }
+            .execute(
+                &cli_context_default_for_tests(),
+                &client,
+                &mut Vec::new(),
+                &mut "".as_bytes(),
+            ),
+        );
+        assert!(res.is_ok(), "{res:?}");
+    }
+
     #[test]
     fn test_cli_multicastgroup_update() {
         let mut client = create_test_client();
@@ -383,6 +457,9 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: None,
+                // The code the command read first.
+                expected_code: Some("test".to_string()),
+                builder_bond: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -453,6 +530,8 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: Some(0x03),
+                expected_code: None,
+                builder_bond: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -519,6 +598,8 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: Some(MulticastGroup::private_caps_hash(true, 2, 10)),
                 autosubscribe: None,
+                expected_code: None,
+                builder_bond: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -586,6 +667,8 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: None,
+                expected_code: None,
+                builder_bond: None,
             }))
             .returning(move |_| Ok(signature));
 
@@ -650,6 +733,8 @@ mod tests {
                 feed_count: None,
                 expected_private_caps_hash: None,
                 autosubscribe: None,
+                expected_code: None,
+                builder_bond: None,
             }))
             .returning(move |_| Ok(signature));
 

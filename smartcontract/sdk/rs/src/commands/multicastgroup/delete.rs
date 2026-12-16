@@ -21,6 +21,7 @@ impl DeleteMulticastGroupCommand {
             &client.get_payer(),
             &self.pubkey,
             &mgroup.owner,
+            &mgroup.code,
             MulticastGroupDeleteArgs {
                 use_onchain_deallocation: true,
             },
@@ -91,6 +92,7 @@ mod tests {
             &payer,
             &pda_pubkey,
             &owner,
+            &mgroup.code,
             MulticastGroupDeleteArgs {
                 use_onchain_deallocation: true,
             },

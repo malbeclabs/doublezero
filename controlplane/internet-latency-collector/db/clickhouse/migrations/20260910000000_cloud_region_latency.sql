@@ -2,6 +2,12 @@
 
 -- origin_* is the region whose probe sent the ping, and target_* is the region that was pinged.
 -- The cloud export keeps this true direction. The swap that the ledger export makes does not apply here.
+--
+-- Each region pair is measured in one direction only. The origin is the region whose code sorts
+-- later, so origin_region > target_region on every row, and no row has the reverse direction.
+--
+-- A ping that got no reply is a loss row with rtt_us = 0 and packets_received = 0. An average RTT
+-- must filter on packets_received > 0, or the loss rows pull it toward zero.
 
 -- +goose StatementBegin
 CREATE TABLE IF NOT EXISTS cloud_region_latency (

@@ -297,6 +297,7 @@ fn send<C: CliCommand>(client: &C, change: &PlannedChange) -> eyre::Result<Strin
                 pubkey_or_code: code,
                 client_ip,
                 user_payer,
+                access_pass: Some(change.access_pass),
             })?
         }
         (Role::Subscriber, Op::Grant) => {
@@ -424,7 +425,10 @@ mod tests {
         tests::utils::create_test_client,
     };
     use doublezero_cli_core::testing::{block_on, cli_context_default_for_tests};
-    use doublezero_sdk::{AccountType, MulticastGroup, MulticastGroupStatus};
+    use doublezero_sdk::{
+        commands::multicastgroup::allowlist::publisher::remove::RemoveMulticastGroupPubAllowlistCommand,
+        AccountType, MulticastGroup, MulticastGroupStatus,
+    };
     use doublezero_serviceability::state::accesspass::{
         AccessPass, AccessPassStatus, AccessPassType,
     };
@@ -463,6 +467,23 @@ mod tests {
         crate::doublezerocommand::MockCliCommand,
         Pubkey,
         tempfile::NamedTempFile,
+    ) {
+        let (client, payer, file, _pass_pk) =
+            fixture_with_pass(sub_allow_has_g1, false, expect_requirements);
+        (client, payer, file)
+    }
+
+    // The document declares g1 as a subscriber only. When `pub_allow_has_g1` is true, the pass also
+    // lists g1 as a publisher, and the plan revokes that publisher.
+    fn fixture_with_pass(
+        sub_allow_has_g1: bool,
+        pub_allow_has_g1: bool,
+        expect_requirements: bool,
+    ) -> (
+        crate::doublezerocommand::MockCliCommand,
+        Pubkey,
+        tempfile::NamedTempFile,
+        Pubkey,
     ) {
         let mut client = create_test_client();
         let payer = Pubkey::new_unique();
@@ -505,6 +526,12 @@ mod tests {
         } else {
             vec![]
         };
+        let pub_allow = if pub_allow_has_g1 {
+            vec![group_pk]
+        } else {
+            vec![]
+        };
+        let pass_pk = Pubkey::new_unique();
         let pass = AccessPass {
             account_type: AccountType::AccessPass,
             bump_seed: 255,
@@ -514,7 +541,7 @@ mod tests {
             last_access_epoch: u64::MAX,
             connection_count: 0,
             status: AccessPassStatus::Connected,
-            mgroup_pub_allowlist: vec![],
+            mgroup_pub_allowlist: pub_allow,
             mgroup_sub_allowlist: sub_allow,
             tenant_allowlist: vec![],
             owner: Pubkey::new_unique(),
@@ -526,14 +553,52 @@ mod tests {
         };
         client
             .expect_resolve_accesspass()
-            .returning(move |_| Ok(Some((Pubkey::new_unique(), pass.clone()))));
+            .returning(move |_| Ok(Some((pass_pk, pass.clone()))));
 
         let doc = format!(
             "defaults:\n  user_payer: {payer}\naccess_passes:\n  - client_ip: {IP}\n    multicast:\n      subscribe: [g1]\n"
         );
         let mut file = tempfile::NamedTempFile::new().unwrap();
         std::io::Write::write_all(&mut file, doc.as_bytes()).unwrap();
-        (client, payer, file)
+        (client, payer, file, pass_pk)
+    }
+
+    #[test]
+    fn a_publisher_revoke_names_the_pass_the_plan_read() {
+        let (mut client, payer, file, pass_pk) = fixture_with_pass(true, true, true);
+        client
+            .expect_remove_multicastgroup_pub_allowlist()
+            .with(mockall::predicate::eq(
+                RemoveMulticastGroupPubAllowlistCommand {
+                    pubkey_or_code: "g1".to_string(),
+                    client_ip: IP,
+                    user_payer: payer,
+                    access_pass: Some(pass_pk),
+                },
+            ))
+            .times(1)
+            .returning(move |_| Ok(signature()));
+
+        let mut out = Vec::new();
+        let mut input = Cursor::new(Vec::new());
+        let res = block_on(
+            ApplyAccessPassCliCommand {
+                file: file.path().to_path_buf(),
+                dry_run: false,
+                auto_approve: true,
+                allow_blocked: false,
+                verbose: false,
+                json: true,
+            }
+            .execute(
+                &cli_context_default_for_tests(),
+                &client,
+                &mut out,
+                &mut input,
+            ),
+        );
+
+        assert!(res.is_ok(), "{res:?}");
     }
 
     #[test]

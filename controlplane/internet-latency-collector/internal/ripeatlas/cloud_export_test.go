@@ -2,7 +2,9 @@ package ripeatlas
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,6 +163,99 @@ func TestInternetLatency_RIPEAtlas_CloudExport_KeepsTheTrueDirection(t *testing.
 	require.Len(t, exchangeRecords, 1)
 	require.Equal(t, "us-east-1", exchangeRecords[0].SourceExchangeCode)
 	require.Equal(t, "eu-west-1", exchangeRecords[0].TargetExchangeCode)
+}
+
+// switchableInserter stands in for the ClickHouse connection and fails while err is set.
+type switchableInserter struct {
+	mu   sync.Mutex
+	err  error
+	rows []exporter.Record
+}
+
+func (i *switchableInserter) Insert(_ context.Context, records []exporter.Record) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.err != nil {
+		return i.err
+	}
+	i.rows = append(i.rows, records...)
+	return nil
+}
+
+func (i *switchableInserter) Close() error { return nil }
+
+func (i *switchableInserter) setErr(err error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.err = err
+}
+
+func (i *switchableInserter) written() []exporter.Record {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return append([]exporter.Record(nil), i.rows...)
+}
+
+// A failed ClickHouse insert must leave the cursor and every export mark where they were, so the
+// next cycle reads the same results from RIPE Atlas again and writes them.
+func TestInternetLatency_RIPEAtlas_CloudExport_FailedInsertKeepsTheCursor(t *testing.T) {
+	t.Parallel()
+
+	results := []any{
+		answeredResult(cloudExportSampleProbe, cloudExportSampleTS, 70.5),
+		lostResult(cloudExportLossProbe, cloudExportLossTS),
+	}
+	c, _, measurementState := cloudExportCollector(t, results)
+	c.SetCloudExport(map[string]string{
+		"us-east-1": "aws",
+		"eu-west-1": "aws",
+		"eu-west-2": "aws",
+	})
+
+	inserter := &switchableInserter{err: errors.New("clickhouse is down")}
+	chExporter, err := exporter.NewClickHouseExporter(exporter.ClickHouseExporterConfig{
+		Logger:   c.log,
+		Inserter: inserter,
+	})
+	require.NoError(t, err)
+	c.exporter = chExporter
+
+	exportMarks := func() map[int]int64 {
+		meta, ok := measurementState.GetMetadata(1)
+		require.True(t, ok)
+		marks := make(map[int]int64, len(meta.Sources))
+		for _, source := range meta.Sources {
+			marks[source.ProbeID] = source.LastExportedAt
+		}
+		return marks
+	}
+
+	_, _, err = c.exportSingleMeasurementResults(t.Context(), Measurement{ID: 1}, measurementState)
+	require.ErrorContains(t, err, "clickhouse is down")
+	require.Empty(t, inserter.written())
+	_, ok := measurementState.GetLastTimestamp(1)
+	require.False(t, ok, "a failed insert must not move the cursor")
+	require.Equal(t, map[int]int64{cloudExportSampleProbe: 0, cloudExportLossProbe: 0}, exportMarks(),
+		"a failed insert must not move an export mark")
+
+	inserter.setErr(nil)
+	count, _, err := c.exportSingleMeasurementResults(t.Context(), Measurement{ID: 1}, measurementState)
+	require.NoError(t, err)
+	require.Equal(t, 2, count, "the next cycle must write the results that the failed insert lost")
+	require.Len(t, inserter.written(), 2)
+
+	cursor, ok := measurementState.GetLastTimestamp(1)
+	require.True(t, ok)
+	require.Equal(t, int64(cloudExportLossTS), cursor)
+	require.Equal(t, map[int]int64{
+		cloudExportSampleProbe: cloudExportSampleTS,
+		cloudExportLossProbe:   cloudExportLossTS,
+	}, exportMarks())
+
+	count, _, err = c.exportSingleMeasurementResults(t.Context(), Measurement{ID: 1}, measurementState)
+	require.NoError(t, err)
+	require.Zero(t, count, "results that a successful insert wrote must not be written again")
+	require.Len(t, inserter.written(), 2)
 }
 
 func TestInternetLatency_RIPEAtlas_CloudExport_ExchangePathDropsTotalLoss(t *testing.T) {

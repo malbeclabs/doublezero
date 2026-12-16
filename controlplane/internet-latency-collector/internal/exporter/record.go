@@ -36,6 +36,10 @@ func (r *Record) Validate() error {
 
 // CloudInfo names the cloud each exchange code belongs to, the probe that took the sample and the
 // ping packet counts behind it. It is nil on records from the onchain exchange path.
+//
+// A record with cloud info keeps the true direction of the ping. Its source code is the region
+// whose probe sent the ping, and its target code is the region that was pinged. The exchange
+// path swaps the two codes, and that swap does not apply to a cloud record.
 type CloudInfo struct {
 	SourceCloud     string
 	TargetCloud     string

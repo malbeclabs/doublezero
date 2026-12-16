@@ -1,6 +1,7 @@
 -- +goose Up
 
--- The export swaps source and target, so origin_region is the region that was pinged.
+-- origin_* is the region whose probe sent the ping, and target_* is the region that was pinged.
+-- The cloud export keeps this true direction. The swap that the ledger export makes does not apply here.
 
 -- +goose StatementBegin
 CREATE TABLE IF NOT EXISTS cloud_region_latency (

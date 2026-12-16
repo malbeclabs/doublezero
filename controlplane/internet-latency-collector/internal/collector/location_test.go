@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/malbeclabs/doublezero/smartcontract/sdk/go/serviceability"
@@ -547,6 +548,35 @@ func TestInternetLatency_Location_LoadLocationsFromJSON(t *testing.T) {
 		require.Equal(t, expected.Code, actual.Code, "Location[%d].Code", i)
 		require.InDelta(t, expected.Latitude, actual.Latitude, 0.0001, "Location[%d].Latitude", i)
 		require.InDelta(t, expected.Longitude, actual.Longitude, 0.0001, "Location[%d].Longitude", i)
+	}
+}
+
+// The cloud mode fields are optional. A location file without them must load into the same
+// values as before the fields existed, and must write back the same four keys.
+func TestInternetLatency_Location_LoadLocationsFromJSON_ExistingFileIsUnchanged(t *testing.T) {
+	t.Parallel()
+
+	log := logger.With("test", t.Name())
+
+	lines := []string{
+		`{"Name":"New York, NY, US","Code":"nyc","Latitude":40.7128,"Longitude":-74.006}`,
+		`{"Name":"London, UK","Code":"lon","Latitude":51.5074,"Longitude":-0.1278}`,
+	}
+	testFile := filepath.Join(t.TempDir(), "locations.json")
+	require.NoError(t, os.WriteFile(testFile, []byte("["+strings.Join(lines, ",")+"]"), 0644))
+
+	locations, err := LoadLocationsFromJSON(log, testFile)
+	require.NoError(t, err)
+
+	require.Equal(t, []JSONLocation{
+		{Name: "New York, NY, US", Code: "nyc", Latitude: 40.7128, Longitude: -74.006},
+		{Name: "London, UK", Code: "lon", Latitude: 51.5074, Longitude: -0.1278},
+	}, locations, "the cloud mode fields must stay empty")
+
+	for i, location := range locations {
+		encoded, err := json.Marshal(location)
+		require.NoError(t, err)
+		require.Equal(t, lines[i], string(encoded), "an empty cloud mode field must not be written")
 	}
 }
 

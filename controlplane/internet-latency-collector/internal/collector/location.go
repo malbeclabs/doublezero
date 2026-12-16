@@ -26,6 +26,12 @@ type JSONLocation struct {
 	Code      string  `json:"Code"` // Short code like "ams"
 	Latitude  float64 `json:"Latitude"`
 	Longitude float64 `json:"Longitude"`
+
+	// Only cloud mode uses the fields below. The exchange path ignores them, and an empty
+	// field is not written to JSON, so a location file without them stays the same.
+	Cloud         string `json:"Cloud,omitempty"`         // Cloud provider like "aws"
+	AtlasProbeIDs []int  `json:"AtlasProbeIDs,omitempty"` // RIPE Atlas probes pinned to the region
+	PingTarget    string `json:"PingTarget,omitempty"`    // Address the other regions ping to reach this one
 }
 
 // CoordinatesGetter interface for types that have geographic coordinates

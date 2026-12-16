@@ -8,23 +8,16 @@ import (
 	"os"
 )
 
-type JSONNode struct {
-	Code          string  `json:"code"`
-	Cloud         string  `json:"cloud"`
-	Latitude      float64 `json:"lat"`
-	Longitude     float64 `json:"lng"`
-	AtlasProbeIDs []int   `json:"atlas_probe_ids"`
-	PingTarget    string  `json:"ping_target"` // Address other nodes ping to reach this node
-}
-
-func LoadNodesFromJSON(logger *slog.Logger, filename string) ([]JSONNode, error) {
+// LoadNodesFromJSON reads the cloud mode node file. The file has the location file format, and
+// each entry must also set the Cloud, AtlasProbeIDs and PingTarget fields.
+func LoadNodesFromJSON(logger *slog.Logger, filename string) ([]JSONLocation, error) {
 	file, err := os.Open(filename)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open JSON file: %w", err)
 	}
 	defer file.Close()
 
-	var nodes []JSONNode
+	var nodes []JSONLocation
 	decoder := json.NewDecoder(file)
 	if err := decoder.Decode(&nodes); err != nil {
 		return nil, fmt.Errorf("invalid JSON format: %w", err)
@@ -41,7 +34,7 @@ func LoadNodesFromJSON(logger *slog.Logger, filename string) ([]JSONNode, error)
 	return nodes, nil
 }
 
-func validateNodes(nodes []JSONNode) error {
+func validateNodes(nodes []JSONLocation) error {
 	if len(nodes) == 0 {
 		return ErrInvalidNodeFile.WithContext("reason", "node file contains empty array")
 	}

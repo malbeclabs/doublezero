@@ -9,8 +9,8 @@ import (
 )
 
 const validNodeFile = `[
-  {"code": "us-east-1", "cloud": "aws", "lat": 39.0438, "lng": -77.4874, "atlas_probe_ids": [1003385], "ping_target": "34.192.0.54"},
-  {"code": "eu-central-1", "cloud": "aws", "lat": 50.1109, "lng": 8.6821, "atlas_probe_ids": [1000566, 1000567], "ping_target": "3.64.0.0"}
+  {"Name": "AWS us-east-1", "Code": "us-east-1", "Cloud": "aws", "Latitude": 39.0438, "Longitude": -77.4874, "AtlasProbeIDs": [1003385], "PingTarget": "34.192.0.54"},
+  {"Name": "AWS eu-central-1", "Code": "eu-central-1", "Cloud": "aws", "Latitude": 50.1109, "Longitude": 8.6821, "AtlasProbeIDs": [1000566, 1000567], "PingTarget": "3.64.0.0"}
 ]`
 
 func TestInternetLatency_NodeFile_LoadNodesFromJSON(t *testing.T) {
@@ -26,6 +26,7 @@ func TestInternetLatency_NodeFile_LoadNodesFromJSON(t *testing.T) {
 
 	require.Len(t, nodes, 2)
 
+	require.Equal(t, "AWS us-east-1", nodes[0].Name)
 	require.Equal(t, "us-east-1", nodes[0].Code)
 	require.Equal(t, "aws", nodes[0].Cloud)
 	require.InDelta(t, 39.0438, nodes[0].Latitude, 0.0001)
@@ -53,54 +54,54 @@ func TestInternetLatency_NodeFile_LoadNodesFromJSON_Invalid(t *testing.T) {
 		},
 		{
 			name:        "Missing code",
-			jsonContent: `[{"cloud": "aws", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [1], "ping_target": "1.2.3.4"}]`,
+			jsonContent: `[{"Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [1], "PingTarget": "1.2.3.4"}]`,
 			wantReason:  "missing code",
 		},
 		{
 			name:        "Missing cloud",
-			jsonContent: `[{"code": "us-east-1", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [1], "ping_target": "1.2.3.4"}]`,
+			jsonContent: `[{"Code": "us-east-1", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [1], "PingTarget": "1.2.3.4"}]`,
 			wantReason:  "missing cloud",
 		},
 		{
 			name:        "Zero coordinates",
-			jsonContent: `[{"code": "us-east-1", "cloud": "aws", "lat": 0.0, "lng": 0.0, "atlas_probe_ids": [1], "ping_target": "1.2.3.4"}]`,
+			jsonContent: `[{"Code": "us-east-1", "Cloud": "aws", "Latitude": 0.0, "Longitude": 0.0, "AtlasProbeIDs": [1], "PingTarget": "1.2.3.4"}]`,
 			wantReason:  "invalid coordinates",
 		},
 		{
 			name:        "No probe ids",
-			jsonContent: `[{"code": "us-east-1", "cloud": "aws", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [], "ping_target": "1.2.3.4"}]`,
+			jsonContent: `[{"Code": "us-east-1", "Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [], "PingTarget": "1.2.3.4"}]`,
 			wantReason:  "no atlas probe ids",
 		},
 		{
 			name:        "Ping target not an address",
-			jsonContent: `[{"code": "us-east-1", "cloud": "aws", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [1], "ping_target": "not-an-address"}]`,
+			jsonContent: `[{"Code": "us-east-1", "Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [1], "PingTarget": "not-an-address"}]`,
 			wantReason:  "ping target is not an IPv4 address",
 		},
 		{
 			name:        "Ping target is IPv6",
-			jsonContent: `[{"code": "us-east-1", "cloud": "aws", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [1], "ping_target": "2001:db8::1"}]`,
+			jsonContent: `[{"Code": "us-east-1", "Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [1], "PingTarget": "2001:db8::1"}]`,
 			wantReason:  "ping target is not an IPv4 address",
 		},
 		{
 			name:        "Ping target is not routable",
-			jsonContent: `[{"code": "us-east-1", "cloud": "aws", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [1], "ping_target": "10.0.0.1"}]`,
+			jsonContent: `[{"Code": "us-east-1", "Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [1], "PingTarget": "10.0.0.1"}]`,
 			wantReason:  "ping target is not a routable address",
 		},
 		{
 			name:        "Ping target is unspecified",
-			jsonContent: `[{"code": "us-east-1", "cloud": "aws", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [1], "ping_target": "0.0.0.0"}]`,
+			jsonContent: `[{"Code": "us-east-1", "Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [1], "PingTarget": "0.0.0.0"}]`,
 			wantReason:  "ping target is not a routable address",
 		},
 		{
 			name:        "Ping target is carrier-grade NAT",
-			jsonContent: `[{"code": "us-east-1", "cloud": "aws", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [1], "ping_target": "100.64.0.1"}]`,
+			jsonContent: `[{"Code": "us-east-1", "Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [1], "PingTarget": "100.64.0.1"}]`,
 			wantReason:  "ping target is not a routable address",
 		},
 		{
 			name: "Duplicate code",
 			jsonContent: `[
-  {"code": "us-east-1", "cloud": "aws", "lat": 1.0, "lng": 2.0, "atlas_probe_ids": [1], "ping_target": "1.2.3.4"},
-  {"code": "us-east-1", "cloud": "aws", "lat": 3.0, "lng": 4.0, "atlas_probe_ids": [2], "ping_target": "5.6.7.8"}
+  {"Code": "us-east-1", "Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [1], "PingTarget": "1.2.3.4"},
+  {"Code": "us-east-1", "Cloud": "aws", "Latitude": 3.0, "Longitude": 4.0, "AtlasProbeIDs": [2], "PingTarget": "5.6.7.8"}
 ]`,
 			wantReason: "duplicate code",
 		},
@@ -133,7 +134,7 @@ func TestInternetLatency_NodeFile_LoadNodesFromJSON_InvalidJSON(t *testing.T) {
 	log := logger.With("test", t.Name())
 
 	testFile := filepath.Join(t.TempDir(), "nodes.json")
-	require.NoError(t, os.WriteFile(testFile, []byte(`{"code": "us-east-1"}`), 0644))
+	require.NoError(t, os.WriteFile(testFile, []byte(`{"Code": "us-east-1"}`), 0644))
 
 	_, err := LoadNodesFromJSON(log, testFile)
 	require.Error(t, err)
@@ -148,4 +149,23 @@ func TestInternetLatency_NodeFile_LoadNodesFromJSON_NonexistentFile(t *testing.T
 	_, err := LoadNodesFromJSON(log, "nonexistent_nodes.json")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "no such file or directory")
+}
+
+// The node file had snake_case keys before it took the location file format. A file in the old
+// format must fail to load and must not start cloud mode with empty fields.
+func TestInternetLatency_NodeFile_LoadNodesFromJSON_RejectsTheOldKeys(t *testing.T) {
+	t.Parallel()
+
+	log := logger.With("test", t.Name())
+
+	oldFormat := `[{"code": "us-east-1", "cloud": "aws", "lat": 39.0438, "lng": -77.4874, "atlas_probe_ids": [1003385], "ping_target": "34.192.0.54"}]`
+	testFile := filepath.Join(t.TempDir(), "nodes.json")
+	require.NoError(t, os.WriteFile(testFile, []byte(oldFormat), 0644))
+
+	_, err := LoadNodesFromJSON(log, testFile)
+	require.Error(t, err)
+
+	var collectorErr *CollectorError
+	require.True(t, isCollectorErrorLocation(err, &collectorErr), "error should be CollectorError, got %T", err)
+	require.Equal(t, "invalid coordinates", collectorErr.GetContext("reason"))
 }

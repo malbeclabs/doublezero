@@ -66,7 +66,7 @@ var (
 
 	ExporterClickHouseInsertErrorsTotal = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "doublezero_internet_latency_collector_exporter_clickhouse_insert_errors_total",
-		Help: "Total number of failed ClickHouse inserts from the exporter",
+		Help: "Total number of record batches the exporter failed to write to ClickHouse, because a record failed validation or the insert failed",
 	})
 
 	LatencySamplesPerCollectionIntervalExpected = prometheus.NewCounterVec(prometheus.CounterOpts{

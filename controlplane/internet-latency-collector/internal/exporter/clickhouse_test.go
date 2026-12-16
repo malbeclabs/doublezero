@@ -170,9 +170,10 @@ func TestInternetLatency_ClickHouseExporter_WritesEachCallAsOneInsert(t *testing
 	require.True(t, fake.wasClosed())
 }
 
+// A record that fails validation stops the write before the insert. The write must still count as
+// a failed write, or a batch that fails every cycle shows no errors.
 func TestInternetLatency_ClickHouseExporter_RejectsRecordWithoutCloudInfo(t *testing.T) {
-	t.Parallel()
-
+	// Not parallel: this test reads package-level Prometheus counters as deltas.
 	log := logger.With("test", t.Name())
 	fake := &fakeClickHouseInserter{}
 
@@ -182,6 +183,8 @@ func TestInternetLatency_ClickHouseExporter_RejectsRecordWithoutCloudInfo(t *tes
 		Inserter: fake,
 	})
 	require.NoError(t, err)
+
+	errorsBefore := testutil.ToFloat64(metrics.ExporterClickHouseInsertErrorsTotal)
 
 	err = e.WriteRecords(t.Context(), []exporter.Record{
 		cloudRecord("us-east-1", "eu-west-1", 1003385, time.Unix(1757462400, 0).UTC(), 70*time.Millisecond),
@@ -196,6 +199,8 @@ func TestInternetLatency_ClickHouseExporter_RejectsRecordWithoutCloudInfo(t *tes
 
 	require.ErrorContains(t, err, "no cloud info")
 	require.Empty(t, fake.inserted(), "one invalid record must stop the whole write")
+	require.Equal(t, float64(1), testutil.ToFloat64(metrics.ExporterClickHouseInsertErrorsTotal)-errorsBefore,
+		"a write that validation stops must count as a failed write")
 }
 
 // The caller keeps its read position when a write fails and reads the same results again. So the

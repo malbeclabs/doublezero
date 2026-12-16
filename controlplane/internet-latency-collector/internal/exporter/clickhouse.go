@@ -120,8 +120,10 @@ func NewClickHouseExporter(cfg ClickHouseExporterConfig) (*ClickHouseExporter, e
 	}, nil
 }
 
-// WriteRecords inserts the records as one batch. It returns an error when the insert fails, and
-// it keeps none of the records, so the caller must not advance past them.
+// WriteRecords inserts the records as one batch. It returns an error when a record fails
+// validation or the insert fails, and it keeps none of the records, so the caller must not advance
+// past them. Both failures count on ExporterClickHouseInsertErrorsTotal, because a write that a bad
+// record stops every cycle stalls the feed the same way as a failed insert.
 func (e *ClickHouseExporter) WriteRecords(ctx context.Context, records []Record) error {
 	if len(records) == 0 {
 		return nil
@@ -129,9 +131,11 @@ func (e *ClickHouseExporter) WriteRecords(ctx context.Context, records []Record)
 
 	for _, record := range records {
 		if err := record.Validate(); err != nil {
+			metrics.ExporterClickHouseInsertErrorsTotal.Inc()
 			return fmt.Errorf("invalid record: %w", err)
 		}
 		if err := record.Cloud.Validate(); err != nil {
+			metrics.ExporterClickHouseInsertErrorsTotal.Inc()
 			return fmt.Errorf("invalid record: %w", err)
 		}
 	}

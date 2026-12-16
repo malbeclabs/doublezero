@@ -43,14 +43,14 @@ func TestBuildCreateUserInstruction(t *testing.T) {
 		DevicePubkey:   solana.NewWallet().PublicKey(),
 	}
 
-	instr, userPDA, err := executor.buildCreateUserInstruction(args)
+	instr, userPDA, err := executor.buildCreateIbrlUserInstruction(args)
 	require.NoError(t, err)
 
 	// Variant byte + 11-byte borsh body matching Rust UserCreateIbrlArgs.
 	data, err := instr.Data()
 	require.NoError(t, err)
 	require.Len(t, data, 12, "opcode (1) + borsh UserCreateIbrlArgs (11) = 12 bytes")
-	assert.Equal(t, byte(instructionCreateUser), data[0])
+	assert.Equal(t, byte(instructionCreateIbrlUser), data[0])
 
 	// Rust's UserCreateIbrlArgs gained a trailing RFC-27 ip_proof (issue #4197), so the
 	// fixture is one byte longer: an Option discriminant of 0 for "no proof". This
@@ -100,7 +100,7 @@ func TestBuildCreateUserInstruction_WithTenant(t *testing.T) {
 		DevicePubkey:   solana.NewWallet().PublicKey(),
 		TenantPubkey:   tenant,
 	}
-	instr, _, err := executor.buildCreateUserInstruction(args)
+	instr, _, err := executor.buildCreateIbrlUserInstruction(args)
 	require.NoError(t, err)
 
 	accs := instr.Accounts()

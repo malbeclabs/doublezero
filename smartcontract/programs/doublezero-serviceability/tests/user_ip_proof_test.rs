@@ -303,7 +303,7 @@ impl Fixture {
     /// *wildcard* PDA whose stored `client_ip` names a specific address.
     ///
     /// `SetAccessPass` derives the PDA from `value.client_ip`, so the two cannot disagree for a
-    /// pass issued now. They can for one issued between #1608 and #3859, when `create_ibrl_user` wrote
+    /// pass issued now. They can for one issued between #1608 and #3859, when `create_user` wrote
     /// the first address a dynamic pass connected from into the field and serialized it back, and
     /// #3859 removed the lock-in without migrating the accounts. The address in that field is one
     /// the *user* chose, so it attests nothing, and the account is written directly here because

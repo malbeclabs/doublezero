@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	instructionCreateUser                = 36
+	instructionCreateIbrlUser            = 36
 	instructionSetDeviceHealth           = 83
 	instructionSetLinkHealth             = 84
 	instructionSetUserBGPStatus          = 106
@@ -259,7 +259,7 @@ func (e *Executor) CreateIbrlUser(ctx context.Context, args UserCreateIbrlArgs) 
 		return solana.Signature{}, solana.PublicKey{}, errors.New("UserCreateIbrlArgs.DevicePubkey is required")
 	}
 
-	instr, userPDA, err := e.buildCreateUserInstruction(args)
+	instr, userPDA, err := e.buildCreateIbrlUserInstruction(args)
 	if err != nil {
 		return solana.Signature{}, solana.PublicKey{}, fmt.Errorf("build CreateIbrlUser instruction: %w", err)
 	}
@@ -348,15 +348,15 @@ func (e *Executor) DeleteUser(ctx context.Context, userPubkey solana.PublicKey, 
 	return sig, nil
 }
 
-// buildCreateUserInstruction packs the variant-36 payload and assembles the account
+// buildCreateIbrlUserInstruction packs the variant-36 payload and assembles the account
 // list in the order the on-chain processor expects:
 //
 //	[user_pda, device, accesspass, globalstate,
 //	 user_tunnel_block, multicast_publisher_block, device_tunnel_ids,
 //	 dz_prefix_block[0..N], optional_tenant, payer, system]
-func (e *Executor) buildCreateUserInstruction(args UserCreateIbrlArgs) (*genericInstruction, solana.PublicKey, error) {
+func (e *Executor) buildCreateIbrlUserInstruction(args UserCreateIbrlArgs) (*genericInstruction, solana.PublicKey, error) {
 	data := make([]byte, 12)
-	data[0] = instructionCreateUser
+	data[0] = instructionCreateIbrlUser
 	data[1] = byte(args.UserType)
 	data[2] = byte(args.CyoaType)
 	copy(data[3:7], args.ClientIP[:])

@@ -1,8 +1,11 @@
 package services_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"syscall"
 	"testing"
@@ -800,18 +803,43 @@ func TestServices(t *testing.T) {
 	}
 }
 
+type logRecord struct {
+	Level  string `json:"level"`
+	Msg    string `json:"msg"`
+	Tunnel string `json:"tunnel"`
+	Error  string `json:"error"`
+}
+
 // The tunnel must come up even when GRO or the GRE drop cannot be set.
 func TestServices_TunnelSettingsAreBestEffort(t *testing.T) {
 	tests := []struct {
-		name string
-		nl   *MockNetlink
+		name     string
+		nl       *MockNetlink
+		wantLogs []logRecord
 	}{
-		{name: "gro_fails", nl: &MockNetlink{groErr: errors.New("gro")}},
-		{name: "gre_drop_fails", nl: &MockNetlink{greDropErr: errors.New("gre")}},
-		{name: "tunnel_exists", nl: &MockNetlink{tunAddErr: routing.ErrTunnelExists}},
+		{
+			name:     "gro_fails",
+			nl:       &MockNetlink{groErr: errors.New("gro")},
+			wantLogs: []logRecord{{Level: "WARN", Msg: "tunnel: could not turn off GRO", Tunnel: "doublezero0", Error: "gro"}},
+		},
+		{
+			name:     "gre_drop_fails",
+			nl:       &MockNetlink{greDropErr: errors.New("gre")},
+			wantLogs: []logRecord{{Level: "WARN", Msg: "tunnel: could not add filter to drop received GRE", Tunnel: "doublezero0", Error: "gre"}},
+		},
+		{
+			name:     "tunnel_exists",
+			nl:       &MockNetlink{tunAddErr: routing.ErrTunnelExists},
+			wantLogs: []logRecord{{Level: "ERROR", Msg: "tunnel: tunnel already exists", Tunnel: "doublezero0"}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
 			svc := services.NewIBRLService(&MockBgpServer{}, tt.nl)
 			err := svc.Setup(&api.ProvisionRequest{
 				UserType:     api.UserTypeIBRL,
@@ -833,6 +861,19 @@ func TestServices_TunnelSettingsAreBestEffort(t *testing.T) {
 			}
 			if diff := cmp.Diff([]string{"doublezero0"}, tt.nl.greDropped); diff != "" {
 				t.Errorf("unexpected GRE drop calls (-want +got):\n%s", diff)
+			}
+
+			var gotLogs []logRecord
+			dec := json.NewDecoder(&logs)
+			for dec.More() {
+				var r logRecord
+				if err := dec.Decode(&r); err != nil {
+					t.Fatalf("decode log: %v", err)
+				}
+				gotLogs = append(gotLogs, r)
+			}
+			if diff := cmp.Diff(tt.wantLogs, gotLogs); diff != "" {
+				t.Errorf("unexpected warning logs (-want +got):\n%s", diff)
 			}
 		})
 	}

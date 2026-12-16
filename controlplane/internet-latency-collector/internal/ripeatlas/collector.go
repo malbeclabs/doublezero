@@ -97,7 +97,7 @@ type Collector struct {
 	getLocationsFunc func(ctx context.Context) []collector.LocationMatch
 	env              string
 	probeToLocation  map[int]string    // Maps probe IDs to location codes
-	cloudByLocation  map[string]string // Maps location codes to cloud names; empty outside cloud export
+	cloudByLocation  map[string]string // Maps location codes to cloud names; empty outside cloud mode
 	mu               sync.RWMutex      // Protects probeToLocation, cloudByLocation, measurementState and measurementStateLoaded
 	measurementState *MeasurementState // Shared state; initialized in Run()
 	cloudMode        bool              // Measures cloud regions from cloudNodes instead of exchanges
@@ -746,7 +746,7 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 				RTT:                latency,
 			}
 
-			if c.cloudExportEnabled() {
+			if c.cloudMode {
 				// A reply from a probe the measurement does not list is dropped under the same
 				// reason as a lost result from that probe.
 				if !known {
@@ -770,7 +770,7 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 			records = append(records, record)
 
 			processedResults++
-		} else if c.cloudExportEnabled() {
+		} else if c.cloudMode {
 			// A result that got no reply is exported with a zero RTT, which keeps total loss
 			// distinguishable from a pair that was never measured.
 			sourceLocation, ok := probeToLocationLocal[probeID]

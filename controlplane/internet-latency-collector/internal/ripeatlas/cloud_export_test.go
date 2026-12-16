@@ -78,6 +78,14 @@ func cloudExportCollector(t *testing.T, results []any) (*Collector, *recordingEx
 	return c, e, measurementState
 }
 
+// asCloud turns the test collector into a cloud mode collector that maps each location code to
+// its cloud. Records then carry cloud identity, and a result that got no reply is exported at
+// zero RTT.
+func asCloud(c *Collector, clouds map[string]string) {
+	c.cloudMode = true
+	c.cloudByLocation = clouds
+}
+
 func TestInternetLatency_RIPEAtlas_CloudExport_TotalLossBecomesAZeroRTTRecord(t *testing.T) {
 	t.Parallel()
 
@@ -86,7 +94,7 @@ func TestInternetLatency_RIPEAtlas_CloudExport_TotalLossBecomesAZeroRTTRecord(t 
 		lostResult(cloudExportLossProbe, cloudExportLossTS),
 	}
 	c, e, measurementState := cloudExportCollector(t, results)
-	c.SetCloudExport(map[string]string{
+	asCloud(c, map[string]string{
 		"us-east-1": "aws",
 		"eu-west-1": "aws",
 		"eu-west-2": "aws",
@@ -139,7 +147,7 @@ func TestInternetLatency_RIPEAtlas_CloudExport_KeepsTheTrueDirection(t *testing.
 		lostResult(cloudExportLossProbe, cloudExportLossTS),
 	}
 	c, _, measurementState := cloudExportCollector(t, results)
-	c.SetCloudExport(map[string]string{
+	asCloud(c, map[string]string{
 		"us-east-1": "target-cloud",
 		"eu-west-1": "probe-cloud",
 		"eu-west-2": "probe-cloud",
@@ -157,7 +165,7 @@ func TestInternetLatency_RIPEAtlas_CloudExport_KeepsTheTrueDirection(t *testing.
 		require.Equal(t, "target-cloud", record.Cloud.TargetCloud)
 	}
 
-	// The exchange path keeps its swap: the same results without cloud export store the pinged
+	// The exchange path keeps its swap: the same results outside cloud mode store the pinged
 	// location as the source.
 	exchange, _, exchangeState := cloudExportCollector(t, results)
 	_, exchangeRecords, err := exchange.exportSingleMeasurementResults(t.Context(), Measurement{ID: 1}, exchangeState)
@@ -208,7 +216,7 @@ func TestInternetLatency_RIPEAtlas_CloudExport_FailedInsertKeepsTheCursor(t *tes
 		lostResult(cloudExportLossProbe, cloudExportLossTS),
 	}
 	c, _, measurementState := cloudExportCollector(t, results)
-	c.SetCloudExport(map[string]string{
+	asCloud(c, map[string]string{
 		"us-east-1": "aws",
 		"eu-west-1": "aws",
 		"eu-west-2": "aws",
@@ -291,7 +299,7 @@ func TestInternetLatency_RIPEAtlas_CloudExport_SkipsSampleFromLocationWithoutClo
 	}
 	c, e, measurementState := cloudExportCollector(t, results)
 	// eu-west-2 is deliberately absent.
-	c.SetCloudExport(map[string]string{
+	asCloud(c, map[string]string{
 		"us-east-1": "aws",
 		"eu-west-1": "aws",
 	})
@@ -343,7 +351,7 @@ func TestInternetLatency_RIPEAtlas_CloudExport_ResultsThatAreNotLoss(t *testing.
 			t.Parallel()
 
 			c, e, measurementState := cloudExportCollector(t, []any{tt.result})
-			c.SetCloudExport(map[string]string{
+			asCloud(c, map[string]string{
 				"us-east-1": "aws",
 				"eu-west-1": "aws",
 				"eu-west-2": "aws",
@@ -404,7 +412,7 @@ func TestInternetLatency_RIPEAtlas_CloudExport_CountsDroppedResults(t *testing.T
 		t.Run(tt.name, func(t *testing.T) {
 			c, e, measurementState := cloudExportCollector(t, []any{tt.result})
 			// eu-west-2 is deliberately absent.
-			c.SetCloudExport(map[string]string{
+			asCloud(c, map[string]string{
 				"us-east-1": "aws",
 				"eu-west-1": "aws",
 			})
@@ -428,7 +436,7 @@ func TestInternetLatency_RIPEAtlas_CloudExport_CountsDroppedResults(t *testing.T
 func TestInternetLatency_RIPEAtlas_CloudExport_ReplyFromUnlistedProbeCountsUnknownProbe(t *testing.T) {
 	// Not parallel: this test reads package-level Prometheus counters as deltas.
 	c, e, measurementState := cloudExportCollector(t, []any{answeredResult(999999, cloudExportSampleTS, 71.5)})
-	c.SetCloudExport(map[string]string{
+	asCloud(c, map[string]string{
 		"us-east-1": "aws",
 		"eu-west-1": "aws",
 		"eu-west-2": "aws",

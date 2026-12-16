@@ -86,20 +86,6 @@ func NewCloudCollector(logger *slog.Logger, exporter exporter.Exporter, env stri
 	}
 }
 
-// SetCloudExport turns on cloud export, mapping each location code to its cloud ("us-east-1" to
-// "aws"). Records then carry cloud identity, and a result that got no reply is exported at zero RTT.
-func (c *Collector) SetCloudExport(clouds map[string]string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cloudByLocation = clouds
-}
-
-func (c *Collector) cloudExportEnabled() bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return len(c.cloudByLocation) > 0
-}
-
 // originCode is the region whose probe sent the ping, and targetCode is the region that was pinged.
 func (c *Collector) cloudInfoFor(originCode, targetCode string, probeID, sent, received int) (*exporter.CloudInfo, bool) {
 	c.mu.RLock()

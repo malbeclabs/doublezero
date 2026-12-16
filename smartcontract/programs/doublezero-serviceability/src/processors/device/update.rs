@@ -358,7 +358,9 @@ pub fn process_update_device(
         );
 
         // Verify existing DzPrefixBlock accounts have no user IP allocations.
-        // Only the loopback reservation at index 0 should be present.
+        // Only the loopback reservation at index 0 should be present. A block past the new
+        // count is closed below and its rent goes to the payer, so the payer must be the
+        // owner stored in it, the account that funded it.
         for (i, resource_account) in resource_accounts
             .iter()
             .enumerate()
@@ -373,6 +375,16 @@ pub fn process_update_device(
                     "Cannot update dz_prefixes: DzPrefixBlock at index {} has allocated user IPs",
                     i - 1
                 );
+                if i > new_count && resource.owner != *payer_account.key {
+                    msg!(
+                        "Removing DzPrefixBlock {} refunds its owner {}, so {} must sign as payer, not {}",
+                        i - 1,
+                        resource.owner,
+                        resource.owner,
+                        payer_account.key
+                    );
+                    return Err(DoubleZeroError::InvalidOwnerPubkey.into());
+                }
             }
         }
 

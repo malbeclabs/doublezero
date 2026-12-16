@@ -434,11 +434,17 @@ func init() {
 
 	ripeatlasCreateMeasurementsCmd.Flags().IntVar(&ripeatlasProbesPerLocation, "probes-per-location", defaultAtlasProbesPerLocation, "Number of RIPE Atlas probes to associate with each DoubleZero location")
 
+	// The deployment keeps the node file, so this repository has no default copy to point at.
+	nodefileCmd.PersistentFlags().StringVar(&nodeFilePath, "node-file", "", "Path to the cloud region node file (required)")
+	_ = nodefileCmd.MarkPersistentFlagRequired("node-file")
+	nodefileCmd.PersistentFlags().BoolVar(&nodeFileSkipPing, "skip-ping", false, "Check only that each ping target is still published, without sending a ping")
+
 	cobra.EnableCommandSorting = false
 
 	rootCmd.AddCommand(ripeatlasCmd)
 	rootCmd.AddCommand(wheresitupCmd)
 	rootCmd.AddCommand(runCmd)
+	rootCmd.AddCommand(nodefileCmd)
 
 	ripeatlasCmd.AddCommand(ripeatlasListProbesCmd)
 	ripeatlasCmd.AddCommand(ripeatlasListMeasurementsCmd)
@@ -447,6 +453,9 @@ func init() {
 
 	wheresitupCmd.AddCommand(wheresitupListSourcesCmd)
 	wheresitupCmd.AddCommand(wheresitupListJobsCmd)
+
+	nodefileCmd.AddCommand(nodefileGenerateCmd)
+	nodefileCmd.AddCommand(nodefileVerifyCmd)
 }
 
 func main() {

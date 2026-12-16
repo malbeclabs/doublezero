@@ -11,6 +11,23 @@ import (
 // LoadNodesFromJSON reads the cloud mode node file. The file has the location file format, and
 // each entry must also set the Cloud, AtlasProbeIDs and PingTarget fields.
 func LoadNodesFromJSON(logger *slog.Logger, filename string) ([]JSONLocation, error) {
+	return loadNodes(logger, filename, true)
+}
+
+// LoadNodeDraftFromJSON reads a node file whose ping targets are not set yet. It runs every check
+// of LoadNodesFromJSON except the ping target check, so a new region can be added with no ping
+// target. nodefile generate uses it, sets the ping targets, and runs ValidateNodes before it
+// writes the file.
+func LoadNodeDraftFromJSON(logger *slog.Logger, filename string) ([]JSONLocation, error) {
+	return loadNodes(logger, filename, false)
+}
+
+// ValidateNodes runs every check that LoadNodesFromJSON runs.
+func ValidateNodes(nodes []JSONLocation) error {
+	return validateNodes(nodes, true)
+}
+
+func loadNodes(logger *slog.Logger, filename string, checkPingTargets bool) ([]JSONLocation, error) {
 	file, err := os.Open(filename)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open JSON file: %w", err)
@@ -23,7 +40,7 @@ func LoadNodesFromJSON(logger *slog.Logger, filename string) ([]JSONLocation, er
 		return nil, fmt.Errorf("invalid JSON format: %w", err)
 	}
 
-	if err := validateNodes(nodes); err != nil {
+	if err := validateNodes(nodes, checkPingTargets); err != nil {
 		return nil, err
 	}
 
@@ -34,7 +51,7 @@ func LoadNodesFromJSON(logger *slog.Logger, filename string) ([]JSONLocation, er
 	return nodes, nil
 }
 
-func validateNodes(nodes []JSONLocation) error {
+func validateNodes(nodes []JSONLocation, checkPingTargets bool) error {
 	if len(nodes) == 0 {
 		return NewValidationError(ErrInvalidNodeFile.Operation, ErrInvalidNodeFile.Message+": node file contains empty array", nil).
 			WithContext("reason", "node file contains empty array")
@@ -57,14 +74,16 @@ func validateNodes(nodes []JSONLocation) error {
 		if len(node.AtlasProbeIDs) == 0 {
 			return invalidNode(i, node.Code, "no atlas probe ids", "")
 		}
-		ip := net.ParseIP(node.PingTarget)
-		if ip == nil || ip.To4() == nil {
-			return invalidNode(i, node.Code, "ping target is not an IPv4 address", fmt.Sprintf("ping target %q", node.PingTarget)).
-				WithContext("ping_target", node.PingTarget)
-		}
-		if isPlaceholderTarget(ip) || !IsInternetRoutable(node.PingTarget) {
-			return invalidNode(i, node.Code, "ping target is not a routable address", fmt.Sprintf("ping target %q", node.PingTarget)).
-				WithContext("ping_target", node.PingTarget)
+		if checkPingTargets {
+			ip := net.ParseIP(node.PingTarget)
+			if ip == nil || ip.To4() == nil {
+				return invalidNode(i, node.Code, "ping target is not an IPv4 address", fmt.Sprintf("ping target %q", node.PingTarget)).
+					WithContext("ping_target", node.PingTarget)
+			}
+			if isPlaceholderTarget(ip) || !IsInternetRoutable(node.PingTarget) {
+				return invalidNode(i, node.Code, "ping target is not a routable address", fmt.Sprintf("ping target %q", node.PingTarget)).
+					WithContext("ping_target", node.PingTarget)
+			}
 		}
 		if seen[node.Code] {
 			return invalidNode(i, node.Code, "duplicate code", "")

@@ -95,6 +95,8 @@ func (m *mockNetlinker) RouteGet(net.IP) ([]*routing.Route, error)        { retu
 func (m *mockNetlinker) RuleAdd(*routing.IPRule) error                    { return nil }
 func (m *mockNetlinker) RuleDel(*routing.IPRule) error                    { return nil }
 func (m *mockNetlinker) LinkSetRPFilter(string, int) error                { return nil }
+func (m *mockNetlinker) LinkDisableGRO(string) error                      { return nil }
+func (m *mockNetlinker) LinkDropGRE(string) error                         { return nil }
 
 func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))

@@ -334,3 +334,5 @@ func (m *MockNetlinker) RouteByProtocol(protocol int) ([]*Route, error) {
 	return m.RouteByProtocolFunc(protocol)
 }
 func (m *MockNetlinker) LinkSetRPFilter(string, int) error { return nil }
+func (m *MockNetlinker) LinkDisableGRO(string) error       { return nil }
+func (m *MockNetlinker) LinkDropGRE(string) error          { return nil }

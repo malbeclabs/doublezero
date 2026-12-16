@@ -8,7 +8,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 FROM mirror.gcr.io/library/ubuntu:22.04
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates iproute2
+    apt-get install -y --no-install-recommends ca-certificates iproute2 ethtool
 WORKDIR /work
 COPY --from=builder /bin/runtime.test /bin/
 COPY --from=builder /work/client/doublezerod/internal/runtime .

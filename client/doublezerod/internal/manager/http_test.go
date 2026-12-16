@@ -557,6 +557,8 @@ func (m *MockNetlink) RouteByProtocol(protocol int) ([]*routing.Route, error) {
 }
 
 func (m *MockNetlink) LinkSetRPFilter(string, int) error { return nil }
+func (m *MockNetlink) LinkDisableGRO(string) error       { return nil }
+func (m *MockNetlink) LinkDropGRE(string) error          { return nil }
 
 type MockRegisterSender struct{}
 

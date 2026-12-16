@@ -76,6 +76,13 @@ func createBaseTunnel(nl routing.Netlinker, tun *routing.Tunnel) error {
 			return fmt.Errorf("tunnel: could not add tunnel interface: %v", err)
 		}
 	}
+	// Best effort: a failure here must not keep the tunnel down.
+	if err := nl.LinkDisableGRO(tun.Name); err != nil {
+		slog.Warn("tunnel: could not turn off GRO", "tunnel", tun.Name, "error", err)
+	}
+	if err := nl.LinkDropGRE(tun.Name); err != nil {
+		slog.Warn("tunnel: could not add filter to drop received GRE", "tunnel", tun.Name, "error", err)
+	}
 	slog.Info("tunnel: adding address to tunnel interface", "address", tun.LocalOverlay)
 	err = nl.TunnelAddrAdd(tun, tun.LocalOverlay.String()+"/31", syscall.RT_SCOPE_LINK)
 	if err != nil {

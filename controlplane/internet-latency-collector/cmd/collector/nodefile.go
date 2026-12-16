@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	defaultNodeFilePath  = "config/nodes-aws.json"
 	nodeFileHTTPTimeout  = 30 * time.Second
 	nodeFilePingAttempts = 8
 
@@ -155,7 +154,7 @@ var nodefileVerifyCmd = &cobra.Command{
 	},
 }
 
-func loadNodesAndTargets(ctx context.Context, log *slog.Logger) ([]collector.JSONNode, awsreach.RegionTargets, bool) {
+func loadNodesAndTargets(ctx context.Context, log *slog.Logger) ([]collector.JSONLocation, awsreach.RegionTargets, bool) {
 	if !nodeFileSkipPing {
 		if _, err := exec.LookPath("ping"); err != nil {
 			log.Error("Operation failed: ping_binary_missing", slog.String("error", err.Error()))
@@ -204,7 +203,7 @@ func targetAnswers(ctx context.Context, address string, ping awsreach.PingFunc, 
 }
 
 // writeNodeFile sorts nodes by code so a regenerated file differs only where a value changed.
-func writeNodeFile(path string, nodes []collector.JSONNode) error {
+func writeNodeFile(path string, nodes []collector.JSONLocation) error {
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Code < nodes[j].Code })
 
 	data, err := json.MarshalIndent(nodes, "", "  ")

@@ -1,0 +1,44 @@
+[
+  {
+    "Name": "AWS ap-east-1",
+    "Code": "ap-east-1",
+    "Latitude": 22.3193,
+    "Longitude": 114.1694,
+    "Cloud": "aws",
+    "AtlasProbeIDs": [
+      1012347,
+      1012349,
+      1012350,
+      1012351
+    ],
+    "PingTarget": "16.162.0.253"
+  },
+  {
+    "Name": "AWS eu-central-1",
+    "Code": "eu-central-1",
+    "Latitude": 50.1109,
+    "Longitude": 8.6821,
+    "Cloud": "aws",
+    "AtlasProbeIDs": [
+      1000566,
+      1005334,
+      1015777,
+      1016525
+    ],
+    "PingTarget": "3.64.0.0"
+  },
+  {
+    "Name": "AWS us-east-1",
+    "Code": "us-east-1",
+    "Latitude": 39.0438,
+    "Longitude": -77.4874,
+    "Cloud": "aws",
+    "AtlasProbeIDs": [
+      1003385,
+      1009925,
+      1010723,
+      1012092
+    ],
+    "PingTarget": "34.192.0.54"
+  }
+]

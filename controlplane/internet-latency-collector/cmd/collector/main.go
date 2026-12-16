@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/malbeclabs/doublezero/config"
+	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/db/clickhouse/migrations"
 	collector "github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/collector"
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/exporter"
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/metrics"
@@ -23,7 +24,6 @@ import (
 	wheresitup "github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/wheresitup"
 	"github.com/malbeclabs/doublezero/smartcontract/sdk/go/serviceability"
 	"github.com/malbeclabs/doublezero/smartcontract/sdk/go/telemetry"
-	"github.com/malbeclabs/doublezero/telemetry/migrations"
 	"github.com/malbeclabs/doublezero/tools/solana/pkg/epoch"
 	dzrpc "github.com/malbeclabs/doublezero/tools/solana/pkg/rpc"
 )
@@ -39,13 +39,10 @@ const (
 	defaultWheresitupStateFile          = "wheresitup_jobs_to_process.json"
 	defaultLogLevel                     = "info"
 	cloudNodeFileEnvVar                 = "DZ_ILC_CLOUD_NODE_FILE"
-	cloudNodeFileUsage                  = "JSON file of cloud regions to measure (code, cloud, lat, lng, atlas_probe_ids, ping_target); enables cloud mode. Falls back to " + cloudNodeFileEnvVar
+	cloudNodeFileUsage                  = "JSON file of cloud regions to measure (Name, Code, Latitude, Longitude, Cloud, AtlasProbeIDs, PingTarget); enables cloud mode. Falls back to " + cloudNodeFileEnvVar
 	defaultClickhouseAddr               = "localhost:9440"
 	defaultClickhouseDB                 = "default"
 	defaultClickhouseUser               = "default"
-
-	// A partial ClickHouse batch needs an external tick: the exporter has no timer of its own.
-	defaultCloudFlushInterval = 30 * time.Second
 
 	// defaultLedgerRPCTimeout bounds each individual ledger RPC request. The default solana-go
 	// client uses a 5-minute timeout, which lets a request block long enough for a fetched
@@ -209,20 +206,19 @@ RIPE Atlas measurements hourly, and exports RIPE Atlas results periodically.`,
 		var wg sync.WaitGroup
 		var errCh = make(chan error, 2)
 
-		// Start the record sink: the ledger submission loop, or the ClickHouse flush ticker.
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if cloudMode {
-				runCloudFlushLoop(ctx, log, cloudExporter, defaultCloudFlushInterval)
-				return
-			}
-			if err := ledgerExporter.Run(ctx); err != nil {
-				log.Error("failed to run exporter", "error", err)
-				cancel()
-				errCh <- err
-			}
-		}()
+		// Start the ledger submission loop. The ClickHouse exporter needs no loop, because each
+		// write goes to ClickHouse before it returns.
+		if !cloudMode {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := ledgerExporter.Run(ctx); err != nil {
+					log.Error("failed to run exporter", "error", err)
+					cancel()
+					errCh <- err
+				}
+			}()
+		}
 
 		// Start the collector.
 		wg.Add(1)
@@ -238,12 +234,10 @@ RIPE Atlas measurements hourly, and exports RIPE Atlas results periodically.`,
 
 		wg.Wait()
 
-		// Both goroutines can hand records to the exporter, so it closes only after both stop.
+		// The collector can write until it stops, so the exporter closes only after that.
 		if cloudExporter != nil {
 			if err := cloudExporter.Close(); err != nil {
-				log.Warn("failed to close clickhouse exporter",
-					slog.String("error", err.Error()),
-					slog.Int("buffered", cloudExporter.Buffered()))
+				log.Warn("failed to close clickhouse exporter", slog.String("error", err.Error()))
 			}
 		}
 
@@ -493,13 +487,12 @@ func newCollectorConfig(log *slog.Logger, exp exporter.Exporter, nodeFile string
 }
 
 type clickhouseConfig struct {
-	Addr          string
-	Database      string
-	Username      string
-	Password      string
-	Table         string
-	TLSDisabled   bool
-	RunMigrations bool
+	Addr        string
+	Database    string
+	Username    string
+	Password    string
+	Table       string
+	TLSDisabled bool
 }
 
 func getenv(key, def string) string {
@@ -511,13 +504,12 @@ func getenv(key, def string) string {
 
 func loadClickHouseConfig() clickhouseConfig {
 	return clickhouseConfig{
-		Addr:          getenv("CLICKHOUSE_ADDR", defaultClickhouseAddr),
-		Database:      getenv("CLICKHOUSE_DB", defaultClickhouseDB),
-		Username:      getenv("CLICKHOUSE_USER", defaultClickhouseUser),
-		Password:      getenv("CLICKHOUSE_PASS", ""),
-		Table:         getenv("CLICKHOUSE_TABLE", exporter.DefaultClickHouseTable),
-		TLSDisabled:   getenv("CLICKHOUSE_TLS_DISABLED", "") == "true",
-		RunMigrations: getenv("CLICKHOUSE_RUN_MIGRATIONS", "") == "true",
+		Addr:        getenv("CLICKHOUSE_ADDR", defaultClickhouseAddr),
+		Database:    getenv("CLICKHOUSE_DB", defaultClickhouseDB),
+		Username:    getenv("CLICKHOUSE_USER", defaultClickhouseUser),
+		Password:    getenv("CLICKHOUSE_PASS", ""),
+		Table:       getenv("CLICKHOUSE_TABLE", exporter.DefaultClickHouseTable),
+		TLSDisabled: getenv("CLICKHOUSE_TLS_DISABLED", "") == "true",
 	}
 }
 
@@ -528,13 +520,12 @@ func newCloudExporter(log *slog.Logger) (*exporter.ClickHouseExporter, error) {
 		slog.String("addr", cfg.Addr),
 		slog.String("database", cfg.Database),
 		slog.String("table", cfg.Table),
-		slog.Bool("tls_disabled", cfg.TLSDisabled),
-		slog.Bool("run_migrations", cfg.RunMigrations))
+		slog.Bool("tls_disabled", cfg.TLSDisabled))
 
-	if cfg.RunMigrations {
-		if err := migrations.RunMigrations(cfg.Addr, cfg.Database, cfg.Username, cfg.Password, !cfg.TLSDisabled, log); err != nil {
-			return nil, fmt.Errorf("failed to run clickhouse migrations: %w", err)
-		}
+	// The collector owns its migration set, and no other service applies it. So cloud mode
+	// applies it at every start, before the first write.
+	if err := migrations.RunMigrations(cfg.Addr, cfg.Database, cfg.Username, cfg.Password, !cfg.TLSDisabled, log); err != nil {
+		return nil, fmt.Errorf("failed to run clickhouse migrations: %w", err)
 	}
 
 	return exporter.NewClickHouseExporter(exporter.ClickHouseExporterConfig{
@@ -546,24 +537,6 @@ func newCloudExporter(log *slog.Logger) (*exporter.ClickHouseExporter, error) {
 		TLSDisabled: cfg.TLSDisabled,
 		Table:       cfg.Table,
 	})
-}
-
-func runCloudFlushLoop(ctx context.Context, log *slog.Logger, exp *exporter.ClickHouseExporter, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := exp.Flush(ctx); err != nil {
-				log.Warn("failed to flush clickhouse exporter",
-					slog.String("error", err.Error()),
-					slog.Int("buffered", exp.Buffered()))
-			}
-		}
-	}
 }
 
 func loadLocations(ctx context.Context, logger *slog.Logger, serviceabilityClient *serviceability.Client) []collector.LocationMatch {

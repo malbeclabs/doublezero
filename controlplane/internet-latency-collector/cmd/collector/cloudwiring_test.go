@@ -4,16 +4,17 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
+	ch "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/db/clickhouse/migrations"
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/exporter"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/modules/clickhouse"
 )
-
-const testNodeFile = "../../config/nodes-aws.json"
 
 var clickhouseEnvKeys = []string{
 	"CLICKHOUSE_ADDR",
@@ -22,7 +23,6 @@ var clickhouseEnvKeys = []string{
 	"CLICKHOUSE_PASS",
 	"CLICKHOUSE_TABLE",
 	"CLICKHOUSE_TLS_DISABLED",
-	"CLICKHOUSE_RUN_MIGRATIONS",
 }
 
 func chDefaults() clickhouseConfig {
@@ -49,22 +49,20 @@ func TestInternetLatency_Main_LoadClickHouseConfig(t *testing.T) {
 		{
 			name: "env overrides every field",
 			env: map[string]string{
-				"CLICKHOUSE_ADDR":           "clickhouse.internal:9440",
-				"CLICKHOUSE_DB":             "telemetry_mainnet_beta",
-				"CLICKHOUSE_USER":           "collector",
-				"CLICKHOUSE_PASS":           "secret",
-				"CLICKHOUSE_TABLE":          "cloud_region_latency",
-				"CLICKHOUSE_TLS_DISABLED":   "true",
-				"CLICKHOUSE_RUN_MIGRATIONS": "true",
+				"CLICKHOUSE_ADDR":         "clickhouse.internal:9440",
+				"CLICKHOUSE_DB":           "telemetry_mainnet_beta",
+				"CLICKHOUSE_USER":         "collector",
+				"CLICKHOUSE_PASS":         "secret",
+				"CLICKHOUSE_TABLE":        "cloud_region_latency",
+				"CLICKHOUSE_TLS_DISABLED": "true",
 			},
 			want: clickhouseConfig{
-				Addr:          "clickhouse.internal:9440",
-				Database:      "telemetry_mainnet_beta",
-				Username:      "collector",
-				Password:      "secret",
-				Table:         "cloud_region_latency",
-				TLSDisabled:   true,
-				RunMigrations: true,
+				Addr:        "clickhouse.internal:9440",
+				Database:    "telemetry_mainnet_beta",
+				Username:    "collector",
+				Password:    "secret",
+				Table:       "cloud_region_latency",
+				TLSDisabled: true,
 			},
 		},
 		{
@@ -76,10 +74,9 @@ func TestInternetLatency_Main_LoadClickHouseConfig(t *testing.T) {
 			want: chDefaults(),
 		},
 		{
-			name: "toggles are true only for the literal string true",
+			name: "the TLS toggle is true only for the literal string true",
 			env: map[string]string{
-				"CLICKHOUSE_TLS_DISABLED":   "1",
-				"CLICKHOUSE_RUN_MIGRATIONS": "yes",
+				"CLICKHOUSE_TLS_DISABLED": "1",
 			},
 			want: chDefaults(),
 		},
@@ -195,70 +192,49 @@ func TestInternetLatency_Main_NewCollectorConfig(t *testing.T) {
 	}
 }
 
-func TestInternetLatency_Main_RunCloudFlushLoop(t *testing.T) {
-	t.Parallel()
+// Cloud mode applies the migration set of the collector before it opens the exporter, so a
+// ClickHouse that cannot be reached stops the start at the migration step.
+func TestInternetLatency_Main_NewCloudExporterRunsTheMigrationsFirst(t *testing.T) {
+	for _, key := range clickhouseEnvKeys {
+		t.Setenv(key, "")
+	}
+	t.Setenv("CLICKHOUSE_ADDR", "127.0.0.1:1")
+	t.Setenv("CLICKHOUSE_TLS_DISABLED", "true")
 
-	t.Run("a partial batch leaves memory on a tick", func(t *testing.T) {
-		t.Parallel()
-
-		inserter := &countingInserter{}
-		exp := newTestCloudExporter(t, inserter)
-		require.NoError(t, exp.WriteRecords(context.Background(), []exporter.Record{testCloudRecord()}))
-		require.Equal(t, 1, exp.Buffered())
-
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			runCloudFlushLoop(ctx, slog.New(slog.DiscardHandler), exp, 5*time.Millisecond)
-		}()
-
-		require.Eventually(t, func() bool { return inserter.count() == 1 }, 5*time.Second, 5*time.Millisecond)
-		cancel()
-		<-done
-	})
-
-	t.Run("shutdown leaves the exporter open for the caller to close", func(t *testing.T) {
-		t.Parallel()
-
-		inserter := &countingInserter{}
-		exp := newTestCloudExporter(t, inserter)
-		require.NoError(t, exp.WriteRecords(context.Background(), []exporter.Record{testCloudRecord()}))
-
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		runCloudFlushLoop(ctx, slog.New(slog.DiscardHandler), exp, time.Hour)
-
-		require.False(t, inserter.isClosed(), "the collector may still be exporting when the flush loop returns")
-		require.Equal(t, 1, exp.Buffered())
-
-		require.NoError(t, exp.Close())
-		require.Equal(t, 1, inserter.count(), "the last partial batch is sent when the caller closes")
-		require.Equal(t, 0, exp.Buffered())
-	})
+	_, err := newCloudExporter(slog.New(slog.DiscardHandler))
+	require.ErrorContains(t, err, "failed to run clickhouse migrations")
 }
 
-func newTestCloudExporter(t *testing.T, inserter exporter.ClickHouseBatchInserter) *exporter.ClickHouseExporter {
-	t.Helper()
+// No other service applies the migration set of the collector. Cloud mode must create the table
+// in an empty database, and must start again when the table already exists.
+func TestInternetLatency_Main_NewCloudExporterCreatesTheTable(t *testing.T) {
+	ctx := context.Background()
 
-	exp, err := exporter.NewClickHouseExporter(exporter.ClickHouseExporterConfig{
-		Logger:        slog.New(slog.DiscardHandler),
-		Inserter:      inserter,
-		BatchSize:     500,
-		FlushInterval: time.Hour,
-	})
+	container, err := clickhouse.Run(ctx,
+		"clickhouse/clickhouse-server:23.3.8.21-alpine",
+		clickhouse.WithUsername("default"),
+		clickhouse.WithPassword(""),
+		clickhouse.WithDatabase("default"),
+	)
 	require.NoError(t, err)
-	return exp
-}
+	testcontainers.CleanupContainer(t, container)
 
-func testCloudRecord() exporter.Record {
-	return exporter.Record{
+	host, err := container.ConnectionHost(ctx)
+	require.NoError(t, err)
+
+	for _, key := range clickhouseEnvKeys {
+		t.Setenv(key, "")
+	}
+	t.Setenv("CLICKHOUSE_ADDR", host)
+	t.Setenv("CLICKHOUSE_DB", "default")
+	t.Setenv("CLICKHOUSE_TLS_DISABLED", "true")
+
+	log := slog.New(slog.DiscardHandler)
+	record := exporter.Record{
 		DataProvider:       exporter.DataProviderNameRIPEAtlas,
 		SourceExchangeCode: "us-east-1",
 		TargetExchangeCode: "eu-west-1",
-		Timestamp:          time.Now().UTC(),
+		Timestamp:          time.Now().UTC().Truncate(time.Second),
 		RTT:                70 * time.Millisecond,
 		Cloud: &exporter.CloudInfo{
 			SourceCloud:     "aws",
@@ -268,36 +244,23 @@ func testCloudRecord() exporter.Record {
 			PacketsReceived: 3,
 		},
 	}
-}
 
-type countingInserter struct {
-	mu       sync.Mutex
-	inserted int
-	closed   bool
-}
+	// The second start is a restart against the table that the first start created.
+	for start := range 2 {
+		exp, err := newCloudExporter(log)
+		require.NoError(t, err, "start %d", start+1)
+		require.NoError(t, exp.WriteRecords(ctx, []exporter.Record{record}), "start %d", start+1)
+		require.NoError(t, exp.Close())
+	}
 
-func (i *countingInserter) Insert(_ context.Context, records []exporter.Record) error {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.inserted += len(records)
-	return nil
-}
+	db := ch.OpenDB(&ch.Options{
+		Addr: []string{host},
+		Auth: ch.Auth{Database: "default", Username: "default", Password: ""},
+	})
+	defer db.Close()
 
-func (i *countingInserter) Close() error {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.closed = true
-	return nil
-}
-
-func (i *countingInserter) count() int {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	return i.inserted
-}
-
-func (i *countingInserter) isClosed() bool {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	return i.closed
+	var applied uint64
+	require.NoError(t, db.QueryRowContext(ctx,
+		"SELECT count() FROM "+migrations.VersionTable+" WHERE version_id > 0 AND is_applied").Scan(&applied))
+	require.Equal(t, uint64(1), applied, "the restart must not apply the migration again")
 }

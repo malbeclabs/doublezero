@@ -41,6 +41,9 @@ func validateNodes(nodes []JSONLocation) error {
 	}
 
 	seen := make(map[string]bool, len(nodes))
+	// A probe sits in one region. One listed under two codes would send samples for one
+	// region under the code of the other.
+	probeCodes := make(map[int]string)
 	for i, node := range nodes {
 		if node.Code == "" {
 			return invalidNode(i, node.Code, "missing code", "")
@@ -67,6 +70,15 @@ func validateNodes(nodes []JSONLocation) error {
 			return invalidNode(i, node.Code, "duplicate code", "")
 		}
 		seen[node.Code] = true
+		for _, probeID := range node.AtlasProbeIDs {
+			if other, listed := probeCodes[probeID]; listed && other != node.Code {
+				return invalidNode(i, node.Code, "atlas probe id listed under more than one code",
+					fmt.Sprintf("probe %d is also listed under %q", probeID, other)).
+					WithContext("probe_id", probeID).
+					WithContext("other_code", other)
+			}
+			probeCodes[probeID] = node.Code
+		}
 	}
 
 	return nil

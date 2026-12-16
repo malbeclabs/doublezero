@@ -105,6 +105,14 @@ func TestInternetLatency_NodeFile_LoadNodesFromJSON_Invalid(t *testing.T) {
 ]`,
 			wantReason: "duplicate code",
 		},
+		{
+			name: "One probe listed under two codes",
+			jsonContent: `[
+  {"Code": "us-east-1", "Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [1, 2], "PingTarget": "1.2.3.4"},
+  {"Code": "us-east-2", "Cloud": "aws", "Latitude": 3.0, "Longitude": 4.0, "AtlasProbeIDs": [3, 2], "PingTarget": "5.6.7.8"}
+]`,
+			wantReason: "atlas probe id listed under more than one code",
+		},
 	}
 
 	for _, tt := range tests {
@@ -127,6 +135,43 @@ func TestInternetLatency_NodeFile_LoadNodesFromJSON_Invalid(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantReason, "the error text must give the reason")
 		})
 	}
+}
+
+// A region may list the same probe twice. That is not a probe shared by two regions.
+func TestInternetLatency_NodeFile_RepeatedProbeInOneRegion(t *testing.T) {
+	t.Parallel()
+
+	log := logger.With("test", t.Name())
+
+	content := `[{"Code": "us-east-1", "Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [1, 1], "PingTarget": "1.2.3.4"}]`
+	testFile := filepath.Join(t.TempDir(), "nodes.json")
+	require.NoError(t, os.WriteFile(testFile, []byte(content), 0644))
+
+	_, err := LoadNodesFromJSON(log, testFile)
+	require.NoError(t, err)
+}
+
+func TestInternetLatency_NodeFile_SharedProbeNamesBothCodes(t *testing.T) {
+	t.Parallel()
+
+	log := logger.With("test", t.Name())
+
+	content := `[
+  {"Code": "us-east-1", "Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [7], "PingTarget": "1.2.3.4"},
+  {"Code": "us-east-2", "Cloud": "aws", "Latitude": 3.0, "Longitude": 4.0, "AtlasProbeIDs": [7], "PingTarget": "5.6.7.8"}
+]`
+	testFile := filepath.Join(t.TempDir(), "nodes.json")
+	require.NoError(t, os.WriteFile(testFile, []byte(content), 0644))
+
+	_, err := LoadNodesFromJSON(log, testFile)
+	require.Error(t, err)
+	require.ErrorContains(t, err, `entry 1 (code "us-east-2")`)
+	require.ErrorContains(t, err, `probe 7 is also listed under "us-east-1"`)
+
+	var collectorErr *CollectorError
+	require.True(t, isCollectorErrorLocation(err, &collectorErr), "error should be CollectorError, got %T", err)
+	require.Equal(t, 7, collectorErr.GetContext("probe_id"))
+	require.Equal(t, "us-east-1", collectorErr.GetContext("other_code"))
 }
 
 // The error text is what an operator sees in the log, so it must name the entry that failed, its

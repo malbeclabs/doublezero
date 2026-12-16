@@ -94,9 +94,10 @@ func TestInternetLatency_RIPEAtlas_CloudExport_TotalLossBecomesAZeroRTTRecord(t 
 	require.Len(t, records, 2)
 	require.Equal(t, records, e.written())
 
+	// A cloud record keeps the true direction: the region of the probe sent the ping.
 	sample := records[0]
-	require.Equal(t, "us-east-1", sample.SourceExchangeCode)
-	require.Equal(t, "eu-west-1", sample.TargetExchangeCode)
+	require.Equal(t, "eu-west-1", sample.SourceExchangeCode)
+	require.Equal(t, "us-east-1", sample.TargetExchangeCode)
 	require.Equal(t, 70500*time.Microsecond, sample.RTT)
 	require.Equal(t, &exporter.CloudInfo{
 		SourceCloud:     "aws",
@@ -107,8 +108,8 @@ func TestInternetLatency_RIPEAtlas_CloudExport_TotalLossBecomesAZeroRTTRecord(t 
 	}, sample.Cloud)
 
 	loss := records[1]
-	require.Equal(t, "us-east-1", loss.SourceExchangeCode)
-	require.Equal(t, "eu-west-2", loss.TargetExchangeCode)
+	require.Equal(t, "eu-west-2", loss.SourceExchangeCode)
+	require.Equal(t, "us-east-1", loss.TargetExchangeCode)
 	require.Equal(t, time.Duration(0), loss.RTT)
 	require.True(t, loss.Timestamp.Equal(time.Unix(cloudExportLossTS, 0).UTC()))
 	require.Equal(t, &exporter.CloudInfo{
@@ -122,6 +123,44 @@ func TestInternetLatency_RIPEAtlas_CloudExport_TotalLossBecomesAZeroRTTRecord(t 
 	cursor, ok := measurementState.GetLastTimestamp(1)
 	require.True(t, ok)
 	require.Equal(t, int64(cloudExportLossTS), cursor, "a loss row is a sample and advances the cursor")
+}
+
+// The table stores origin as the region that sent the ping and target as the region that was
+// pinged. Two cloud names show that the clouds follow the same direction as the region codes.
+func TestInternetLatency_RIPEAtlas_CloudExport_KeepsTheTrueDirection(t *testing.T) {
+	t.Parallel()
+
+	results := []any{
+		answeredResult(cloudExportSampleProbe, cloudExportSampleTS, 70.5),
+		lostResult(cloudExportLossProbe, cloudExportLossTS),
+	}
+	c, _, measurementState := cloudExportCollector(t, results)
+	c.SetCloudExport(map[string]string{
+		"us-east-1": "target-cloud",
+		"eu-west-1": "probe-cloud",
+		"eu-west-2": "probe-cloud",
+	})
+
+	_, records, err := c.exportSingleMeasurementResults(t.Context(), Measurement{ID: 1}, measurementState)
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+
+	for _, record := range records {
+		require.Contains(t, []string{"eu-west-1", "eu-west-2"}, record.SourceExchangeCode,
+			"the source is the region of the probe that sent the ping")
+		require.Equal(t, "us-east-1", record.TargetExchangeCode, "the target is the region that was pinged")
+		require.Equal(t, "probe-cloud", record.Cloud.SourceCloud)
+		require.Equal(t, "target-cloud", record.Cloud.TargetCloud)
+	}
+
+	// The exchange path keeps its swap: the same results without cloud export store the pinged
+	// location as the source.
+	exchange, _, exchangeState := cloudExportCollector(t, results)
+	_, exchangeRecords, err := exchange.exportSingleMeasurementResults(t.Context(), Measurement{ID: 1}, exchangeState)
+	require.NoError(t, err)
+	require.Len(t, exchangeRecords, 1)
+	require.Equal(t, "us-east-1", exchangeRecords[0].SourceExchangeCode)
+	require.Equal(t, "eu-west-1", exchangeRecords[0].TargetExchangeCode)
 }
 
 func TestInternetLatency_RIPEAtlas_CloudExport_ExchangePathDropsTotalLoss(t *testing.T) {
@@ -164,7 +203,7 @@ func TestInternetLatency_RIPEAtlas_CloudExport_SkipsSampleFromLocationWithoutClo
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 	require.Len(t, records, 1)
-	require.Equal(t, "eu-west-1", records[0].TargetExchangeCode)
+	require.Equal(t, "eu-west-1", records[0].SourceExchangeCode)
 	require.NotNil(t, records[0].Cloud)
 	require.Equal(t, records, e.written())
 

@@ -747,8 +747,12 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 			}
 
 			if c.cloudExportEnabled() {
+				// A cloud record keeps the true direction, so the swap above does not apply to it.
+				// The region of the probe sent the ping, and the target region received it.
+				record.SourceExchangeCode, record.TargetExchangeCode = sourceLocation, targetLocation
+
 				sent, received := parsePacketCountsFromResult(result)
-				cloudInfo, ok := c.cloudInfoFor(targetLocation, sourceLocation, probeID, sent, received)
+				cloudInfo, ok := c.cloudInfoFor(sourceLocation, targetLocation, probeID, sent, received)
 				if !ok {
 					continue
 				}
@@ -771,7 +775,7 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 				continue
 			}
 
-			cloudInfo, ok := c.cloudInfoFor(targetLocation, sourceLocation, probeID, sent, received)
+			cloudInfo, ok := c.cloudInfoFor(sourceLocation, targetLocation, probeID, sent, received)
 			if !ok {
 				continue
 			}
@@ -780,10 +784,11 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 				maxTimestamp = timestamp
 			}
 
+			// Like a sample, a loss record keeps the true direction of the ping.
 			records = append(records, exporter.Record{
 				DataProvider:       exporter.DataProviderNameRIPEAtlas,
-				SourceExchangeCode: targetLocation,
-				TargetExchangeCode: sourceLocation,
+				SourceExchangeCode: sourceLocation,
+				TargetExchangeCode: targetLocation,
 				Timestamp:          timestamp,
 				RTT:                0,
 				Cloud:              cloudInfo,

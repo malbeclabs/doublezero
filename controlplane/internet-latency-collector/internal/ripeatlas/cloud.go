@@ -75,7 +75,7 @@ func (c *Collector) cloudExportEnabled() bool {
 	return len(c.cloudByLocation) > 0
 }
 
-// originCode is the location that was pinged, targetCode the location it was pinged from.
+// originCode is the region whose probe sent the ping, and targetCode is the region that was pinged.
 func (c *Collector) cloudInfoFor(originCode, targetCode string, probeID, sent, received int) (*exporter.CloudInfo, bool) {
 	c.mu.RLock()
 	originCloud := c.cloudByLocation[originCode]

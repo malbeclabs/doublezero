@@ -201,7 +201,7 @@ pub enum DoubleZeroInstruction {
         0,
         writable,
         name = "accesspass",
-        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+        desc = "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
     )]
     #[account(1, name = "globalstate", desc = "GlobalState PDA")]
     #[account(
@@ -213,16 +213,14 @@ pub enum DoubleZeroInstruction {
     #[account(
         3,
         writable,
-        optional,
         name = "tenant_remove",
-        desc = "Tenant currently on the pass; sent together with tenant_add, or neither"
+        desc = "Tenant currently on the pass, or the default pubkey (all zeros) for none"
     )]
     #[account(
         4,
         writable,
-        optional,
         name = "tenant_add",
-        desc = "Tenant to set on the pass; sent together with tenant_remove, or neither"
+        desc = "Tenant to set on the pass, or the default pubkey (all zeros) for none"
     )]
     #[account(
         5,
@@ -234,9 +232,8 @@ pub enum DoubleZeroInstruction {
     #[account(6, name = "system_program", desc = "System program")]
     #[account(
         7,
-        optional,
         name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+        desc = "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
     )]
     SetAccessPass(SetAccessPassArgs), // variant 67
     SetAirdrop(SetAirdropArgs),               // variant 68
@@ -247,7 +244,7 @@ pub enum DoubleZeroInstruction {
         0,
         writable,
         name = "accesspass",
-        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+        desc = "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
     )]
     #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
     #[account(
@@ -260,16 +257,15 @@ pub enum DoubleZeroInstruction {
     #[account(3, name = "system_program", desc = "System program")]
     #[account(
         4,
-        optional,
         name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+        desc = "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
     )]
     CloseAccessPass(CloseAccessPassArgs), // variant 69
     #[account(
         0,
         writable,
         name = "accesspass",
-        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+        desc = "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
     )]
     #[account(1, name = "globalstate", desc = "GlobalState PDA")]
     #[account(
@@ -282,9 +278,8 @@ pub enum DoubleZeroInstruction {
     #[account(3, name = "system_program", desc = "System program")]
     #[account(
         4,
-        optional,
         name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+        desc = "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
     )]
     CheckStatusAccessPass(CheckStatusAccessPassArgs), // variant 70
     #[account(0, writable, name = "user", desc = "User account to check")]
@@ -292,7 +287,7 @@ pub enum DoubleZeroInstruction {
         1,
         writable,
         name = "accesspass",
-        desc = "AccessPass PDA of the user, seeds [\"accesspass\", user.client_ip, user.owner]"
+        desc = "AccessPass PDA of the user, seeds [\"doublezero\", \"accesspass\", user.client_ip, user.owner]"
     )]
     #[account(2, writable, name = "globalstate", desc = "GlobalState PDA")]
     #[account(
@@ -305,9 +300,8 @@ pub enum DoubleZeroInstruction {
     #[account(4, name = "system_program", desc = "System program")]
     #[account(
         5,
-        optional,
         name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+        desc = "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
     )]
     CheckUserAccessPass(CheckUserAccessPassArgs), // variant 71
 
@@ -371,33 +365,14 @@ pub enum DoubleZeroInstruction {
     CreateFeed(FeedCreateArgs), // variant 112
     UpdateFeed(FeedUpdateArgs), // variant 113
     DeleteFeed(FeedDeleteArgs), // variant 114
-    #[account(
-        0,
-        writable,
-        name = "accesspass",
-        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
-    )]
-    #[account(1, name = "globalstate", desc = "GlobalState PDA")]
-    #[account(
-        2,
-        writable,
-        signer,
-        name = "payer",
-        desc = "Transaction fee payer. One readonly Feed account per entry in args.feeds comes before it, in the same order"
-    )]
-    #[account(3, name = "system_program", desc = "System program")]
-    #[account(
-        4,
-        optional,
-        name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
-    )]
+    /// Not in the IDL: the processor reads one Feed account per entry in `args.feeds` between
+    /// `globalstate` and `payer`, and a fixed IDL account list cannot place them.
     SetAccessPassFeeds(SetAccessPassFeedsArgs), // variant 115
     #[account(
         0,
         writable,
         name = "accesspass",
-        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+        desc = "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
     )]
     #[account(1, name = "globalstate", desc = "GlobalState PDA")]
     #[account(
@@ -410,9 +385,8 @@ pub enum DoubleZeroInstruction {
     #[account(3, name = "system_program", desc = "System program")]
     #[account(
         4,
-        optional,
         name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+        desc = "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
     )]
     SetAccessPassFlags(SetAccessPassFlagsArgs), // variant 116
 
@@ -433,7 +407,7 @@ pub enum DoubleZeroInstruction {
         0,
         writable,
         name = "accesspass",
-        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+        desc = "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
     )]
     #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
     #[account(
@@ -446,16 +420,15 @@ pub enum DoubleZeroInstruction {
     #[account(3, name = "system_program", desc = "System program")]
     #[account(
         4,
-        optional,
         name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+        desc = "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
     )]
     ClosePrepaidAccessPass(CloseAccessPassArgs), // variant 125
     #[account(
         0,
         writable,
         name = "accesspass",
-        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+        desc = "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
     )]
     #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
     #[account(
@@ -468,16 +441,15 @@ pub enum DoubleZeroInstruction {
     #[account(3, name = "system_program", desc = "System program")]
     #[account(
         4,
-        optional,
         name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+        desc = "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
     )]
     CloseSolanaValidatorAccessPass(CloseAccessPassArgs), // variant 126
     #[account(
         0,
         writable,
         name = "accesspass",
-        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+        desc = "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
     )]
     #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
     #[account(
@@ -490,16 +462,15 @@ pub enum DoubleZeroInstruction {
     #[account(3, name = "system_program", desc = "System program")]
     #[account(
         4,
-        optional,
         name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+        desc = "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
     )]
     CloseSolanaRPCAccessPass(CloseAccessPassArgs), // variant 127
     #[account(
         0,
         writable,
         name = "accesspass",
-        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+        desc = "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
     )]
     #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
     #[account(
@@ -512,16 +483,15 @@ pub enum DoubleZeroInstruction {
     #[account(3, name = "system_program", desc = "System program")]
     #[account(
         4,
-        optional,
         name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+        desc = "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
     )]
     CloseOthersAccessPass(CloseAccessPassArgs), // variant 128
     #[account(
         0,
         writable,
         name = "accesspass",
-        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+        desc = "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
     )]
     #[account(1, writable, name = "globalstate", desc = "GlobalState PDA")]
     #[account(
@@ -534,9 +504,8 @@ pub enum DoubleZeroInstruction {
     #[account(3, name = "system_program", desc = "System program")]
     #[account(
         4,
-        optional,
         name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+        desc = "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
     )]
     CloseEdgeSeatAccessPass(CloseAccessPassArgs), // variant 129
 
@@ -553,7 +522,7 @@ pub enum DoubleZeroInstruction {
         0,
         writable,
         name = "accesspass",
-        desc = "AccessPass PDA, seeds [\"accesspass\", client_ip, user_payer]"
+        desc = "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
     )]
     #[account(1, name = "globalstate", desc = "GlobalState PDA")]
     #[account(
@@ -566,9 +535,8 @@ pub enum DoubleZeroInstruction {
     #[account(3, name = "system_program", desc = "System program")]
     #[account(
         4,
-        optional,
         name = "permission",
-        desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
+        desc = "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
     )]
     SetAccessPassCounts(SetAccessPassCountsArgs), // variant 135
     AddAccessPassFeed(AddAccessPassFeedArgs), // variant 136

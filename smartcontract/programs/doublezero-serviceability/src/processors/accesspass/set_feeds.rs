@@ -12,7 +12,6 @@ use crate::{
 };
 use borsh::{BorshDeserialize, BorshSerialize};
 use borsh_incremental::BorshDeserializeIncremental;
-use shank::ShankType;
 use solana_program::{
     account_info::{next_account_info, AccountInfo},
     clock::Clock,
@@ -49,10 +48,9 @@ pub struct FeedSeatConfig {
 ///
 /// Each entry in `feeds` is paired by position with a `Feed` account (see
 /// `process_set_access_pass_feeds` for the account layout).
-#[derive(BorshSerialize, BorshDeserializeIncremental, Debug, PartialEq, Clone, ShankType)]
+#[derive(BorshSerialize, BorshDeserializeIncremental, Debug, PartialEq, Clone)]
 pub struct SetAccessPassFeedsArgs {
     #[incremental(default = Ipv4Addr::UNSPECIFIED)]
-    #[idl_type("[u8; 4]")]
     pub client_ip: Ipv4Addr,
     pub user_payer: Pubkey,
     pub feeds: Vec<FeedSeatConfig>,

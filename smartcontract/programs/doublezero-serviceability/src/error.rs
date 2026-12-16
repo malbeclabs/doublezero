@@ -724,4 +724,35 @@ mod tests {
             assert_eq!(err, err2, "Error conversion failed for Custom({code})");
         }
     }
+
+    /// The IDL lists every error except `Custom`, with the code and message that the program
+    /// returns, so a client generated from it names each code correctly.
+    #[test]
+    fn test_idl_errors_match_program_codes() {
+        let idl: serde_json::Value =
+            serde_json::from_str(include_str!("../idl/doublezero_serviceability.json")).unwrap();
+        let listed: Vec<(u64, String, String)> = idl["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (
+                    e["code"].as_u64().unwrap(),
+                    e["name"].as_str().unwrap().to_string(),
+                    e["msg"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        let mut expected: Vec<(u64, String, String)> = DoubleZeroError::iter()
+            .filter(|err| !matches!(err, DoubleZeroError::Custom(_)))
+            .map(|err| {
+                let ProgramError::Custom(code) = ProgramError::from(err.clone()) else {
+                    panic!("{err:?} is not a custom program error");
+                };
+                (code as u64, format!("{err:?}"), err.to_string())
+            })
+            .collect();
+        expected.sort();
+        assert_eq!(listed, expected);
+    }
 }

@@ -95,18 +95,22 @@ build-programs: sbf-tools
 	cd programs/doublezero-geolocation && cargo build-sbf --tools-version $(SBF_TOOLS_VERSION) --features $(env)
 
 # Serviceability IDL, extracted by shank-cli from the #[account] and ShankType/ShankAccount
-# annotations. Install the CLI with `cargo install shank-cli --version 0.4.9 --locked`.
+# annotations, then reduced by scripts/prune_shank_idl.py to the annotated instructions and the
+# types they reach. Install the CLI with `cargo install shank-cli --version 0.4.9 --locked`.
 # The IDL names the mainnet program; clients override the address for other environments.
 SERVICEABILITY_DIR := programs/doublezero-serviceability
 SERVICEABILITY_MAINNET_ID := ser2VaTMAcYTaauMrTSfSrxBaUDq7BLNs2xfUugTAGv
-IDL_CHECK_DIR := $(ROOT_DIR)/target/idl-check
+SERVICEABILITY_IDL := $(SERVICEABILITY_DIR)/idl/doublezero_serviceability.json
+IDL_RAW_DIR := $(ROOT_DIR)/target/idl-raw
 
 .PHONY: generate-idl
 generate-idl:
-	shank idl -r $(SERVICEABILITY_DIR) -o $(SERVICEABILITY_DIR)/idl -p $(SERVICEABILITY_MAINNET_ID)
+	@shank idl -r $(SERVICEABILITY_DIR) -o $(IDL_RAW_DIR) -p $(SERVICEABILITY_MAINNET_ID) >/dev/null
+	python3 scripts/prune_shank_idl.py $(IDL_RAW_DIR)/doublezero_serviceability.json $(SERVICEABILITY_DIR) $(SERVICEABILITY_IDL)
 
 .PHONY: check-idl
 check-idl:
-	@shank idl -r $(SERVICEABILITY_DIR) -o $(IDL_CHECK_DIR) -p $(SERVICEABILITY_MAINNET_ID) >/dev/null
-	@diff -u $(SERVICEABILITY_DIR)/idl/doublezero_serviceability.json $(IDL_CHECK_DIR)/doublezero_serviceability.json \
+	@shank idl -r $(SERVICEABILITY_DIR) -o $(IDL_RAW_DIR) -p $(SERVICEABILITY_MAINNET_ID) >/dev/null
+	@python3 scripts/prune_shank_idl.py $(IDL_RAW_DIR)/doublezero_serviceability.json $(SERVICEABILITY_DIR) $(IDL_RAW_DIR)/pruned.json
+	@diff -u $(SERVICEABILITY_IDL) $(IDL_RAW_DIR)/pruned.json \
 		|| (echo "IDL is stale: run 'make -C smartcontract generate-idl'" && exit 1)

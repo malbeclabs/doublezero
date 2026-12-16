@@ -216,10 +216,10 @@ pub fn process_set_access_pass(
             owner: *payer_account.key,
             mgroup_pub_allowlist: vec![],
             mgroup_sub_allowlist: vec![],
-            tenant_allowlist: if let Some(acc) = tenant_add_account {
-                vec![*acc.key]
-            } else {
-                vec![]
+            // The default pubkey in the tenant_add slot means no tenant, as on the update path.
+            tenant_allowlist: match tenant_add_account {
+                Some(acc) if acc.key != &Pubkey::default() => vec![*acc.key],
+                _ => vec![],
             },
             flags,
             unicast_user_count: 0,

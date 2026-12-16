@@ -19,7 +19,7 @@ import (
 
 const cloudRegionLatencyVersion = int64(20260910000000)
 
-// The collector writes to the database of the telemetry migration set, so the two sets must
+// The collector writes to the database of the telemetry/migrations set, so the two sets must
 // apply in either order and again on every start, each with its own version table.
 func TestCloudRegionLatencyMigrations_ShareADatabaseWithTelemetry(t *testing.T) {
 	t.Parallel()

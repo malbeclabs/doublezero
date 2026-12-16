@@ -11,9 +11,10 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// VersionTable is the goose version table of this migration set. The telemetry migration set
-// uses the goose default table in the same database. If the two sets share one table, each set
-// reads the versions of the other set and goose stops on the versions that it does not have.
+// VersionTable is the goose version table of this migration set. The migration set in
+// telemetry/migrations, which gnmi-writer and flow-enricher apply, uses the goose default table in
+// the same database. If the two sets share one table, each set reads the versions of the other
+// set and goose stops on the versions that it does not have.
 const VersionTable = "goose_db_version_internet_latency_collector"
 
 // RunMigrations applies the pending migrations of this set against ClickHouse.

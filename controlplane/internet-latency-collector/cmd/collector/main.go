@@ -486,12 +486,14 @@ func newCollectorConfig(log *slog.Logger, exp exporter.Exporter, nodeFile string
 	return cfg, nil
 }
 
+// clickhouseConfig has no table setting. The migration of the collector creates
+// cloud_region_latency, so the exporter always writes there. flow-enricher reads CLICKHOUSE_TABLE
+// for a table of its own, so the collector does not read that variable.
 type clickhouseConfig struct {
 	Addr        string
 	Database    string
 	Username    string
 	Password    string
-	Table       string
 	TLSDisabled bool
 }
 
@@ -508,7 +510,6 @@ func loadClickHouseConfig() clickhouseConfig {
 		Database:    getenv("CLICKHOUSE_DB", defaultClickhouseDB),
 		Username:    getenv("CLICKHOUSE_USER", defaultClickhouseUser),
 		Password:    getenv("CLICKHOUSE_PASS", ""),
-		Table:       getenv("CLICKHOUSE_TABLE", exporter.DefaultClickHouseTable),
 		TLSDisabled: getenv("CLICKHOUSE_TLS_DISABLED", "") == "true",
 	}
 }
@@ -519,7 +520,7 @@ func newCloudExporter(log *slog.Logger) (*exporter.ClickHouseExporter, error) {
 	log.Info("Creating cloud exporter",
 		slog.String("addr", cfg.Addr),
 		slog.String("database", cfg.Database),
-		slog.String("table", cfg.Table),
+		slog.String("table", exporter.DefaultClickHouseTable),
 		slog.Bool("tls_disabled", cfg.TLSDisabled))
 
 	// The collector owns its migration set, and no other service applies it. So cloud mode
@@ -535,7 +536,7 @@ func newCloudExporter(log *slog.Logger) (*exporter.ClickHouseExporter, error) {
 		Username:    cfg.Username,
 		Password:    cfg.Password,
 		TLSDisabled: cfg.TLSDisabled,
-		Table:       cfg.Table,
+		Table:       exporter.DefaultClickHouseTable,
 	})
 }
 

@@ -21,7 +21,6 @@ var clickhouseEnvKeys = []string{
 	"CLICKHOUSE_DB",
 	"CLICKHOUSE_USER",
 	"CLICKHOUSE_PASS",
-	"CLICKHOUSE_TABLE",
 	"CLICKHOUSE_TLS_DISABLED",
 }
 
@@ -31,7 +30,6 @@ func chDefaults() clickhouseConfig {
 		Database: "default",
 		Username: "default",
 		Password: "",
-		Table:    "cloud_region_latency",
 	}
 }
 
@@ -53,7 +51,6 @@ func TestInternetLatency_Main_LoadClickHouseConfig(t *testing.T) {
 				"CLICKHOUSE_DB":           "telemetry_mainnet_beta",
 				"CLICKHOUSE_USER":         "collector",
 				"CLICKHOUSE_PASS":         "secret",
-				"CLICKHOUSE_TABLE":        "cloud_region_latency",
 				"CLICKHOUSE_TLS_DISABLED": "true",
 			},
 			want: clickhouseConfig{
@@ -61,7 +58,6 @@ func TestInternetLatency_Main_LoadClickHouseConfig(t *testing.T) {
 				Database:    "telemetry_mainnet_beta",
 				Username:    "collector",
 				Password:    "secret",
-				Table:       "cloud_region_latency",
 				TLSDisabled: true,
 			},
 		},
@@ -228,6 +224,9 @@ func TestInternetLatency_Main_NewCloudExporterCreatesTheTable(t *testing.T) {
 	t.Setenv("CLICKHOUSE_ADDR", host)
 	t.Setenv("CLICKHOUSE_DB", "default")
 	t.Setenv("CLICKHOUSE_TLS_DISABLED", "true")
+	// flow-enricher reads CLICKHOUSE_TABLE for a table of its own. The collector must not follow
+	// it: this database has no flows table, so a write there fails.
+	t.Setenv("CLICKHOUSE_TABLE", "flows")
 
 	log := slog.New(slog.DiscardHandler)
 	record := exporter.Record{
@@ -263,4 +262,8 @@ func TestInternetLatency_Main_NewCloudExporterCreatesTheTable(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx,
 		"SELECT count() FROM "+migrations.VersionTable+" WHERE version_id > 0 AND is_applied").Scan(&applied))
 	require.Equal(t, uint64(1), applied, "the restart must not apply the migration again")
+
+	var rows uint64
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count() FROM cloud_region_latency").Scan(&rows))
+	require.NotZero(t, rows, "the records must be in the table that the migration created")
 }

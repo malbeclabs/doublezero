@@ -906,7 +906,7 @@ mod tests {
         let ctx = cli_context_for_tests()
             .with_address_labels(HashMap::from([(
                 access1_pubkey.to_string(),
-                "Jared".to_string(),
+                "Vault".to_string(),
             )]))
             .build()
             .unwrap();
@@ -925,8 +925,8 @@ mod tests {
         };
 
         let table = list(false);
-        assert_eq!(cell(&table, "owner"), "Jared (1111..zzPB)");
-        assert_eq!(cell(&table, "user_payer"), "Jared (1111..zzPB)");
+        assert_eq!(cell(&table, "owner"), "Vault (1111..zzPB)");
+        assert_eq!(cell(&table, "user_payer"), "Vault (1111..zzPB)");
         assert!(!table.contains(&access1_pubkey.to_string()));
 
         let json: serde_json::Value = serde_json::from_str(&list(true)).unwrap();

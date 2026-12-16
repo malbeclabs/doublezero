@@ -1815,6 +1815,11 @@
       "code": 154,
       "name": "MulticastGroupCodeClaimMissing",
       "msg": "A group's builder must pass the Index accounts of the current and the new code, and the code it read"
+    },
+    {
+      "code": 155,
+      "name": "MulticastUserNeedsCreateSubscribe",
+      "msg": "The CreateIbrlUser instruction does not create a multicast user. Use CreateSubscribeUser"
     }
   ],
   "metadata": {

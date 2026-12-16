@@ -97,7 +97,8 @@ type Collector struct {
 	getLocationsFunc func(ctx context.Context) []collector.LocationMatch
 	env              string
 	probeToLocation  map[int]string    // Maps probe IDs to location codes
-	mu               sync.RWMutex      // Protects probeToLocation, measurementState and measurementStateLoaded
+	cloudByLocation  map[string]string // Maps location codes to cloud names; empty outside cloud mode
+	mu               sync.RWMutex      // Protects probeToLocation, cloudByLocation, measurementState and measurementStateLoaded
 	measurementState *MeasurementState // Shared state; initialized in Run()
 	cloudMode        bool              // Measures cloud regions from cloudNodes instead of exchanges
 	cloudNodes       map[string]CloudNode
@@ -729,12 +730,12 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 				maxTimestamp = timestamp
 			}
 
-			sourceLocation := "Unknown"
-			if loc, ok := probeToLocationLocal[probeID]; ok {
-				sourceLocation = loc
+			sourceLocation, known := probeToLocationLocal[probeID]
+			if !known {
+				sourceLocation = "Unknown"
 			}
 
-			records = append(records, exporter.Record{
+			record := exporter.Record{
 				DataProvider: exporter.DataProviderNameRIPEAtlas,
 				// Source and target are swapped here to match alphabetical ordering expected by downstream systems.
 				// We alphabetically sort the measurements by exchange code, but from the perspective of the measurement
@@ -743,9 +744,66 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 				TargetExchangeCode: sourceLocation,
 				Timestamp:          timestamp,
 				RTT:                latency,
-			})
+			}
+
+			if c.cloudMode {
+				// A reply from a probe the measurement does not list is dropped under the same
+				// reason as a lost result from that probe.
+				if !known {
+					c.dropCloudResult(measurement.ID, probeID, cloudDropUnknownProbe)
+					continue
+				}
+
+				// A cloud record keeps the true direction, so the swap above does not apply to it.
+				// The region of the probe sent the ping, and the target region received it.
+				record.SourceExchangeCode, record.TargetExchangeCode = sourceLocation, targetLocation
+
+				sent, received := parsePacketCountsFromResult(result)
+				cloudInfo, ok := c.cloudInfoFor(sourceLocation, targetLocation, probeID, sent, received)
+				if !ok {
+					c.dropCloudResult(measurement.ID, probeID, cloudDropIdentity)
+					continue
+				}
+				record.Cloud = cloudInfo
+			}
+
+			records = append(records, record)
 
 			processedResults++
+		} else if c.cloudMode {
+			// A result that got no reply is exported with a zero RTT, which keeps total loss
+			// distinguishable from a pair that was never measured.
+			sourceLocation, ok := probeToLocationLocal[probeID]
+			if !ok {
+				c.dropCloudResult(measurement.ID, probeID, cloudDropUnknownProbe)
+				continue
+			}
+
+			sent, received := parsePacketCountsFromResult(result)
+			if reason := lossResultProblem(sent, received, timestamp); reason != "" {
+				c.dropCloudResult(measurement.ID, probeID, reason)
+				continue
+			}
+
+			cloudInfo, ok := c.cloudInfoFor(sourceLocation, targetLocation, probeID, sent, received)
+			if !ok {
+				c.dropCloudResult(measurement.ID, probeID, cloudDropIdentity)
+				continue
+			}
+
+			if timestamp.After(maxTimestamp) {
+				maxTimestamp = timestamp
+			}
+
+			// Like a sample, a loss record keeps the true direction of the ping.
+			records = append(records, exporter.Record{
+				DataProvider:       exporter.DataProviderNameRIPEAtlas,
+				SourceExchangeCode: sourceLocation,
+				TargetExchangeCode: targetLocation,
+				Timestamp:          timestamp,
+				RTT:                0,
+				Cloud:              cloudInfo,
+			})
 		}
 	}
 

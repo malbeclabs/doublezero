@@ -3,6 +3,7 @@ use crate::{
     error::DoubleZeroError,
     pda::get_resource_extension_pda,
     processors::{
+        bond_mirror::split_bond_mirror,
         index::{create::create_index_account, release_index},
         multicastgroup::{check_code_len, split_code_index},
         resource::{allocate_specific_ip, deallocate_ip},
@@ -12,7 +13,12 @@ use crate::{
     seeds::SEED_MULTICAST_GROUP,
     serializer::try_acc_write,
     state::{
-        globalstate::GlobalState, index::Index, multicastgroup::*, permission::permission_flags,
+        bond_mirror::BondMirror,
+        feature_flags::{is_feature_enabled, FeatureFlag},
+        globalstate::GlobalState,
+        index::Index,
+        multicastgroup::*,
+        permission::permission_flags,
     },
 };
 use borsh::{BorshDeserialize, BorshSerialize};
@@ -133,13 +139,25 @@ pub fn process_update_multicastgroup(
     let globalstate = GlobalState::load(program_id, globalstate_account)?;
     let mut multicastgroup: MulticastGroup = MulticastGroup::try_from(multicastgroup_account)?;
 
+    let tail: Vec<&AccountInfo> = accounts_iter.collect();
+    // A group created on a bond records the bond, and its builder owns it. The bond's mirror, found
+    // by address, names the builder. The program looks for the mirror only when the payer can be
+    // the builder, so other updates derive no address.
+    let may_be_builder =
+        is_feature_enabled(globalstate.feature_flags, FeatureFlag::AllowBondedFeeds)
+            && multicastgroup.bond_ref != Pubkey::default()
+            && multicastgroup.owner == *payer_account.key;
+    let (mirror_account, tail) = split_bond_mirror(
+        program_id,
+        may_be_builder.then_some(&multicastgroup.bond_ref),
+        &mut tail.into_iter(),
+    );
     // A code change takes the Index accounts of the current and the new code, after the payer's
     // Permission account, where a program from before codes were claimed ignores them. The group
     // claims the new code and gives back the current one. Two codes that differ only in ASCII case
-    // share one account, and the group then claims the code if it has no claim yet. The accounts
-    // are optional, so an older client still renames a group, but without them the group neither
-    // claims nor gives back a code.
-    let tail: Vec<&AccountInfo> = accounts_iter.collect();
+    // share one account, and the group then claims the code if it has no claim yet. On the admin
+    // path the accounts are optional, so an older client still renames a group, but without them
+    // the group neither claims nor gives back a code. The builder path requires them.
     let (current_index, new_index, rest) = match &value.code {
         Some(code) if !multicastgroup.code.eq_ignore_ascii_case(code) => {
             let (current, rest) = split_code_index(program_id, &multicastgroup.code, tail)?;
@@ -152,14 +170,45 @@ pub fn process_update_multicastgroup(
         }
         None => (None, None, tail),
     };
-    // Authorization: MULTICAST_ADMIN (Permission account) or foundation/sentinel (legacy).
-    authorize(
-        program_id,
-        &mut rest.into_iter(),
-        payer_account.key,
-        &globalstate,
-        permission_flags::MULTICAST_ADMIN,
-    )?;
+    // The builder of a group created on its bond may change the group's code, and nothing else.
+    // The same checks as `CreateMulticastGroup`'s bond path: the cluster allows bonded feeds, the
+    // bond's mirror names the payer as its builder, and the payer owns the group. An admin who
+    // gives the group to another owner stops the builder. The path checks who the builder is, not
+    // the bond's tier, as `UpdateFeed`'s builder path does. Anyone else needs MULTICAST_ADMIN, as
+    // before.
+    let builder_signs = may_be_builder
+        && mirror_account.is_some_and(|mirror| {
+            mirror_names_builder(program_id, mirror, &multicastgroup, payer_account.key)
+        });
+    if builder_signs {
+        if multicastgroup.status != MulticastGroupStatus::Activated {
+            msg!(
+                "Multicast group {} is {}, so its builder cannot change it",
+                multicastgroup.code,
+                multicastgroup.status
+            );
+            return Err(DoubleZeroError::NotAllowed.into());
+        }
+        check_builder_rename(value)?;
+        if let Some(code) = &value.code {
+            check_code_len(code)?;
+        }
+        // The builder path is new, so no older client depends on a rename without the claims.
+        // The pair check below makes the new code's account imply the current one.
+        if new_index.is_none() || value.expected_code.is_none() {
+            msg!("A builder's rename must pass the Index accounts of the current and the new code, and the code it read");
+            return Err(DoubleZeroError::MulticastGroupCodeClaimMissing.into());
+        }
+    } else {
+        // Authorization: MULTICAST_ADMIN (Permission account) or foundation/sentinel (legacy).
+        authorize(
+            program_id,
+            &mut rest.into_iter(),
+            payer_account.key,
+            &globalstate,
+            permission_flags::MULTICAST_ADMIN,
+        )?;
+    }
 
     if let Some(code) = &value.code {
         check_code_len(code)?;
@@ -345,4 +394,61 @@ fn claim_code<'a>(
         SEED_MULTICAST_GROUP,
         code,
     )
+}
+
+/// Whether `mirror_account` is the mirror of the bond the group was created on, and names `payer`
+/// as its builder.
+fn mirror_names_builder(
+    program_id: &Pubkey,
+    mirror_account: &AccountInfo,
+    group: &MulticastGroup,
+    payer: &Pubkey,
+) -> bool {
+    if mirror_account.owner != program_id || mirror_account.data_is_empty() {
+        return false;
+    }
+    BondMirror::try_from(mirror_account)
+        .is_ok_and(|mirror| mirror.bond_ref == group.bond_ref && &mirror.builder == payer)
+}
+
+/// Refuse a builder's update that sets anything but the code. The other fields set what an admin
+/// decides: the address, the counts, the owner and the caps.
+///
+/// No `..` below: a new field does not compile until someone decides whether a builder may set it.
+fn check_builder_rename(value: &MulticastGroupUpdateArgs) -> Result<(), DoubleZeroError> {
+    let MulticastGroupUpdateArgs {
+        code,
+        multicast_ip,
+        max_bandwidth,
+        publisher_count,
+        subscriber_count,
+        use_onchain_allocation,
+        owner,
+        private,
+        max_publishers,
+        max_subscribers,
+        feed_count,
+        expected_private_caps_hash,
+        autosubscribe,
+        // The builder path requires the code it read.
+        expected_code: _,
+    } = value;
+    let only_code = code.is_some()
+        && multicast_ip.is_none()
+        && max_bandwidth.is_none()
+        && publisher_count.is_none()
+        && subscriber_count.is_none()
+        && !use_onchain_allocation
+        && owner.is_none()
+        && private.is_none()
+        && max_publishers.is_none()
+        && max_subscribers.is_none()
+        && feed_count.is_none()
+        && expected_private_caps_hash.is_none()
+        && autosubscribe.is_none();
+    if !only_code {
+        msg!("A group's builder can change its code and nothing else");
+        return Err(DoubleZeroError::NotAllowed);
+    }
+    Ok(())
 }

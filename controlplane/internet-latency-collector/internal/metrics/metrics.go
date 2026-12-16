@@ -183,6 +183,25 @@ var (
 	})
 )
 
+// WheresitupMetrics lists the metrics that only the WheresItUp collector sets.
+var WheresitupMetrics = []prometheus.Collector{
+	WheresitupJobCreationRunsTotal,
+	WheresitupJobCreationFailuresTotal,
+	WheresitupCreditBalance,
+	WheresitupPendingJobs,
+	WheresitupExpiredJobsTotal,
+	WheresitupAPIResponseDuration,
+}
+
+// UnregisterWheresitup removes the WheresItUp metrics from the default registry. Cloud mode runs
+// no WheresItUp collector, so these metrics would stay at zero, and an alert on the credit balance
+// would fire.
+func UnregisterWheresitup() {
+	for _, collector := range WheresitupMetrics {
+		prometheus.Unregister(collector)
+	}
+}
+
 func init() {
 	// Register the metrics that we don't want to auto-initialize with zero values
 	prometheus.MustRegister(LatencySamplesPerCollectionIntervalExpected)

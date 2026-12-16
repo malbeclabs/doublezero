@@ -1512,6 +1512,13 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 	}
 
 	// Step 7: Remove unwanted measurements
+	//
+	// In cloud mode a removal waits for its last export. The ClickHouse exporter keeps no
+	// buffer, so the results that a failed export leaves are lost when the measurement stops
+	// and its metadata goes. The measurement keeps running and keeps its metadata, the next
+	// cycle tries again, and its target gets no replacement in this cycle, so the target never
+	// has two measurements.
+	heldTargets := make(map[string]bool)
 	if len(toRemove) > 0 {
 
 		for _, measurement := range toRemove {
@@ -1523,6 +1530,16 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 				// Export results before removing (only if exporter is available)
 				if c.exporter != nil {
 					if _, _, err := c.exportSingleMeasurementResults(ctx, measurement, measurementState); err != nil {
+						if c.cloudMode {
+							c.log.Warn("Keeping measurement until its results are exported, removal retries next cycle",
+								slog.Int("measurement_id", measurement.ID),
+								slog.String("description", measurement.Description),
+								slog.String("error", err.Error()))
+							if targetLocation, ok := c.targetLocationFromDescription(measurement.Description); ok {
+								heldTargets[targetLocation] = true
+							}
+							continue
+						}
 						c.log.Warn("Failed to export measurement results before removal",
 							slog.Int("measurement_id", measurement.ID),
 							slog.String("error", err.Error()))
@@ -1590,6 +1607,11 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 
 	// Step 8: Create new measurements
 	for _, spec := range toCreate {
+		if heldTargets[spec.TargetLocationCode] {
+			c.log.Info("Not creating measurement, the measurement it replaces is still running",
+				slog.String("target_location", spec.TargetLocation))
+			continue
+		}
 		if dryRun {
 			c.log.Info("Would create measurement (dry run)",
 				slog.String("target_location", spec.TargetLocation),

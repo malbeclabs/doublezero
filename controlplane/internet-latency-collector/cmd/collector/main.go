@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/malbeclabs/doublezero/config"
+	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/db/clickhouse/migrations"
 	collector "github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/collector"
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/exporter"
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/metrics"
@@ -37,6 +38,11 @@ const (
 	defaultLedgerSubmissionInterval     = 1 * time.Minute
 	defaultWheresitupStateFile          = "wheresitup_jobs_to_process.json"
 	defaultLogLevel                     = "info"
+	cloudNodeFileEnvVar                 = "DZ_ILC_CLOUD_NODE_FILE"
+	cloudNodeFileUsage                  = "JSON file of cloud regions to measure (Name, Code, Latitude, Longitude, Cloud, AtlasProbeIDs, PingTarget); enables cloud mode. Falls back to " + cloudNodeFileEnvVar
+	defaultClickhouseAddr               = "localhost:9440"
+	defaultClickhouseDB                 = "default"
+	defaultClickhouseUser               = "default"
 
 	// defaultLedgerRPCTimeout bounds each individual ledger RPC request. The default solana-go
 	// client uses a 5-minute timeout, which lets a request block long enough for a fetched
@@ -84,7 +90,10 @@ var rootCmd = &cobra.Command{
 	Use:   "doublezero-internet-latency-collector",
 	Short: "DoubleZero internet latency collector",
 	Long: `DoubleZero collector gathers internet latency data from RIPE Atlas
-and Wheresitup services for the DoubleZero network.`,
+and Wheresitup services for the DoubleZero network.
+
+In cloud mode, selected by --cloud-node-file, it measures cloud regions with
+RIPE Atlas only and writes the results to ClickHouse.`,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		log := collector.NewLogger(collector.LogLevel(logLevel))
 
@@ -112,7 +121,11 @@ var runCmd = &cobra.Command{
 	Use:   "run",
 	Short: "Run ongoing data collection operations (service mode)",
 	Long: `Run continuous collector that creates WhereItUp jobs every interval,
-RIPE Atlas measurements hourly, and exports RIPE Atlas results periodically.`,
+RIPE Atlas measurements hourly, and exports RIPE Atlas results periodically.
+
+With --cloud-node-file, it measures the cloud regions in that file with RIPE
+Atlas only, writes the results to the ClickHouse table cloud_region_latency,
+and needs no keypair.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		log := collector.NewLogger(collector.LogLevel(logLevel))
 
@@ -123,84 +136,69 @@ RIPE Atlas measurements hourly, and exports RIPE Atlas results periodically.`,
 			slog.String("serviceability_program_id", networkConfig.ServiceabilityProgramID.String()),
 		)
 
-		// Validate oracle agent keypair path.
-		if keypairPath == "" {
-			log.Error("keypair path is required")
-			os.Exit(1)
-		}
-		if _, err := os.Stat(keypairPath); os.IsNotExist(err) {
-			log.Error("oracle agent keypair does not exist", "path", keypairPath)
-			os.Exit(1)
-		}
-		keypair, err := solana.PrivateKeyFromSolanaKeygenFile(keypairPath)
-		if err != nil {
-			log.Error("Failed to load oracle agent keypair", "error", err)
-			os.Exit(1)
-		}
-
-		// Create exporter.
-		telemetryClient := telemetry.New(log, solanaRPCClient, &keypair, networkConfig.TelemetryProgramID)
-		epochFinder, err := epoch.NewFinder(log, solanaRPCClient)
-		if err != nil {
-			log.Error("failed to create epoch finder", "error", err)
-			os.Exit(1)
-		}
-		exporter, err := exporter.NewBufferedLedgerExporter(exporter.BufferedLedgerExporterConfig{
-			Logger:             log,
-			Serviceability:     serviceabilityClient,
-			Telemetry:          telemetryClient,
-			SubmissionInterval: ledgerSubmissionInterval,
-			OracleAgentPK:      keypair.PublicKey(),
-			DataProviderSamplingIntervals: map[exporter.DataProviderName]time.Duration{
-				exporter.DataProviderNameWheresitup: defaultWheresitupSamplingInterval,
-				exporter.DataProviderNameRIPEAtlas:  defaultRipeAtlasSamplingInterval,
-			},
-			EpochFinder:    epochFinder,
-			AttemptTimeout: 2 * ledgerRPCTimeout,
-		})
-		if err != nil {
-			log.Error("failed to create exporter", "error", err)
-			os.Exit(1)
-		}
-
-		// Create data provider collectors. A cloud node file selects cloud mode: RIPE Atlas alone.
+		// A cloud node file selects cloud mode: RIPE Atlas alone, to ClickHouse, no keypair.
 		nodeFile := cloudNodeFilePath()
-		var ripeatlasCollector collector.RipeAtlasCollectorInterface
-		var wheresitupCollector collector.WheresitupCollectorInterface
-		if nodeFile != "" {
-			nodes, err := loadCloudNodes(log, nodeFile)
+		cloudMode := nodeFile != ""
+
+		var exp exporter.Exporter
+		var ledgerExporter *exporter.BufferedLedgerExporter
+		var cloudExporter *exporter.ClickHouseExporter
+
+		if cloudMode {
+			var err error
+			cloudExporter, err = newCloudExporter(log)
 			if err != nil {
-				log.Error("failed to load cloud node file", "error", err, "file", nodeFile)
+				log.Error("failed to create clickhouse exporter", "error", err)
 				os.Exit(1)
 			}
-			log.Info("Running in cloud mode",
-				slog.String("node_file", nodeFile),
-				slog.Int("node_count", len(nodes)))
-			ripeatlasCollector = ripeatlas.NewCloudCollector(log, exporter, env, nodes)
+			exp = cloudExporter
 		} else {
-			ripeatlasCollector = ripeatlas.NewCollector(log, exporter, env, func(ctx context.Context) []collector.LocationMatch {
-				return collector.GetLocations(ctx, log, serviceabilityClient)
+			// Validate oracle agent keypair path.
+			if keypairPath == "" {
+				log.Error("keypair path is required")
+				os.Exit(1)
+			}
+			if _, err := os.Stat(keypairPath); os.IsNotExist(err) {
+				log.Error("oracle agent keypair does not exist", "path", keypairPath)
+				os.Exit(1)
+			}
+			keypair, err := solana.PrivateKeyFromSolanaKeygenFile(keypairPath)
+			if err != nil {
+				log.Error("Failed to load oracle agent keypair", "error", err)
+				os.Exit(1)
+			}
+
+			// Create exporter.
+			telemetryClient := telemetry.New(log, solanaRPCClient, &keypair, networkConfig.TelemetryProgramID)
+			epochFinder, err := epoch.NewFinder(log, solanaRPCClient)
+			if err != nil {
+				log.Error("failed to create epoch finder", "error", err)
+				os.Exit(1)
+			}
+			ledgerExporter, err = exporter.NewBufferedLedgerExporter(exporter.BufferedLedgerExporterConfig{
+				Logger:             log,
+				Serviceability:     serviceabilityClient,
+				Telemetry:          telemetryClient,
+				SubmissionInterval: ledgerSubmissionInterval,
+				OracleAgentPK:      keypair.PublicKey(),
+				DataProviderSamplingIntervals: map[exporter.DataProviderName]time.Duration{
+					exporter.DataProviderNameWheresitup: defaultWheresitupSamplingInterval,
+					exporter.DataProviderNameRIPEAtlas:  defaultRipeAtlasSamplingInterval,
+				},
+				EpochFinder:    epochFinder,
+				AttemptTimeout: 2 * ledgerRPCTimeout,
 			})
-			wheresitupCollector = wheresitup.NewCollector(log, exporter, env, func(ctx context.Context) []collector.LocationMatch {
-				return collector.GetLocations(ctx, log, serviceabilityClient)
-			})
+			if err != nil {
+				log.Error("failed to create exporter", "error", err)
+				os.Exit(1)
+			}
+			exp = ledgerExporter
 		}
 
-		config := collector.Config{
-			Logger:     log,
-			Wheresitup: wheresitupCollector,
-			RipeAtlas:  ripeatlasCollector,
-			CloudMode:  nodeFile != "",
-
-			WheresitupSamplingInterval:   defaultWheresitupSamplingInterval,
-			RipeAtlasSamplingInterval:    defaultRipeAtlasSamplingInterval,
-			RipeAtlasMeasurementInterval: ripeatlasMeasurementInterval,
-			RipeAtlasExportInterval:      defaultRipeAtlasExportInterval,
-			DryRun:                       dryRun,
-			ProcessedJobsFile:            wheresitupStateFile,
-			StateDir:                     stateDir,
-			ProbesPerLocation:            ripeatlasProbesPerLocation,
-			MetricsAddr:                  metricsAddr,
+		config, err := newCollectorConfig(log, exp, nodeFile)
+		if err != nil {
+			log.Error("Operation failed: new_collector_config", "error", err)
+			os.Exit(1)
 		}
 
 		c, err := collector.New(config)
@@ -214,19 +212,23 @@ RIPE Atlas measurements hourly, and exports RIPE Atlas results periodically.`,
 
 		var wg sync.WaitGroup
 		var errCh = make(chan error, 2)
-		wg.Add(2)
 
-		// Start the ledger exporter.
-		go func() {
-			defer wg.Done()
-			if err := exporter.Run(ctx); err != nil {
-				log.Error("failed to run exporter", "error", err)
-				cancel()
-				errCh <- err
-			}
-		}()
+		// Start the ledger submission loop. The ClickHouse exporter needs no loop, because each
+		// write goes to ClickHouse before it returns.
+		if !cloudMode {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := ledgerExporter.Run(ctx); err != nil {
+					log.Error("failed to run exporter", "error", err)
+					cancel()
+					errCh <- err
+				}
+			}()
+		}
 
 		// Start the collector.
+		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			if err := c.Run(ctx); err != nil {
@@ -238,6 +240,14 @@ RIPE Atlas measurements hourly, and exports RIPE Atlas results periodically.`,
 		}()
 
 		wg.Wait()
+
+		// The collector can write until it stops, so the exporter closes only after that.
+		if cloudExporter != nil {
+			if err := cloudExporter.Close(); err != nil {
+				log.Warn("failed to close clickhouse exporter", slog.String("error", err.Error()))
+			}
+		}
+
 		close(errCh)
 		if err := <-errCh; err != nil {
 			log.Error("run failed", "error", err)
@@ -290,9 +300,11 @@ var ripeatlasListMeasurementsCmd = &cobra.Command{
 		log := collector.NewLogger(collector.LogLevel(logLevel))
 		log.Info("Operation started: list_ripeatlas_measurements")
 
-		ripeCollector := ripeatlas.NewCollector(log, nil, env, func(ctx context.Context) []collector.LocationMatch {
-			return collector.GetLocations(ctx, log, serviceabilityClient)
-		})
+		ripeCollector, err := newRipeAtlasCollector(log, nil, cloudNodeFilePath())
+		if err != nil {
+			log.Error("Operation failed: new_ripeatlas_collector", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
 
 		if err := ripeCollector.ListMeasurements(context.Background()); err != nil {
 			log.Error("Operation failed: list_ripeatlas_measurements", slog.String("error", err.Error()))
@@ -308,9 +320,11 @@ var ripeatlasCreateMeasurementsCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		log := collector.NewLogger(collector.LogLevel(logLevel))
 
-		ripeCollector := ripeatlas.NewCollector(log, nil, env, func(ctx context.Context) []collector.LocationMatch {
-			return collector.GetLocations(ctx, log, serviceabilityClient)
-		})
+		ripeCollector, err := newRipeAtlasCollector(log, nil, cloudNodeFilePath())
+		if err != nil {
+			log.Error("Operation failed: new_ripeatlas_collector", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
 
 		if err := ripeCollector.RunRipeAtlasMeasurementCreation(context.Background(), dryRun, ripeatlasProbesPerLocation, stateDir, defaultRipeAtlasSamplingInterval); err != nil {
 			log.Error("Operation failed: create_ripeatlas_measurements", slog.String("error", err.Error()))
@@ -327,9 +341,11 @@ var ripeatlasClearMeasurementsCmd = &cobra.Command{
 		log := collector.NewLogger(collector.LogLevel(logLevel))
 		log.Info("Operation started: clear_atlas_measurements")
 
-		ripeCollector := ripeatlas.NewCollector(log, nil, env, func(ctx context.Context) []collector.LocationMatch {
-			return collector.GetLocations(ctx, log, serviceabilityClient)
-		})
+		ripeCollector, err := newRipeAtlasCollector(log, nil, cloudNodeFilePath())
+		if err != nil {
+			log.Error("Operation failed: new_ripeatlas_collector", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
 
 		if err := ripeCollector.ClearAllMeasurements(context.Background()); err != nil {
 			log.Error("Operation failed: clear_ripeatlas_measurements", slog.String("error", err.Error()))
@@ -396,10 +412,11 @@ var wheresitupListJobsCmd = &cobra.Command{
 	},
 }
 
-// cloudNodeFilePath names the node file that turns cloud mode on. Nothing sets it until the
-// mode is wired end to end.
 func cloudNodeFilePath() string {
-	return cloudNodeFile
+	if cloudNodeFile != "" {
+		return cloudNodeFile
+	}
+	return os.Getenv(cloudNodeFileEnvVar)
 }
 
 func loadCloudNodes(logger *slog.Logger, filename string) ([]ripeatlas.CloudNode, error) {
@@ -421,6 +438,117 @@ func loadCloudNodes(logger *slog.Logger, filename string) ([]ripeatlas.CloudNode
 	}
 
 	return nodes, nil
+}
+
+// newRipeAtlasCollector builds the collector for the configured mode. Cloud mode has its own
+// measurement tag, description prefix and state file.
+func newRipeAtlasCollector(log *slog.Logger, exp exporter.Exporter, nodeFile string) (*ripeatlas.Collector, error) {
+	if nodeFile == "" {
+		return ripeatlas.NewCollector(log, exp, env, func(ctx context.Context) []collector.LocationMatch {
+			return collector.GetLocations(ctx, log, serviceabilityClient)
+		}), nil
+	}
+
+	nodes, err := loadCloudNodes(log, nodeFile)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load cloud node file %s: %w", nodeFile, err)
+	}
+
+	log.Info("Running in cloud mode",
+		slog.String("node_file", nodeFile),
+		slog.Int("node_count", len(nodes)),
+		slog.String("state_file", ripeatlas.CloudTimestampFileName))
+
+	return ripeatlas.NewCloudCollector(log, exp, env, nodes), nil
+}
+
+func newCollectorConfig(log *slog.Logger, exp exporter.Exporter, nodeFile string) (collector.Config, error) {
+	ripeatlasCollector, err := newRipeAtlasCollector(log, exp, nodeFile)
+	if err != nil {
+		return collector.Config{}, err
+	}
+
+	cfg := collector.Config{
+		Logger:    log,
+		RipeAtlas: ripeatlasCollector,
+		CloudMode: nodeFile != "",
+
+		WheresitupSamplingInterval:   defaultWheresitupSamplingInterval,
+		RipeAtlasSamplingInterval:    defaultRipeAtlasSamplingInterval,
+		RipeAtlasMeasurementInterval: ripeatlasMeasurementInterval,
+		RipeAtlasExportInterval:      defaultRipeAtlasExportInterval,
+		DryRun:                       dryRun,
+		ProcessedJobsFile:            wheresitupStateFile,
+		StateDir:                     stateDir,
+		ProbesPerLocation:            ripeatlasProbesPerLocation,
+		MetricsAddr:                  metricsAddr,
+	}
+
+	if nodeFile == "" {
+		cfg.Wheresitup = wheresitup.NewCollector(log, exp, env, func(ctx context.Context) []collector.LocationMatch {
+			return collector.GetLocations(ctx, log, serviceabilityClient)
+		})
+	} else {
+		// Cloud mode builds no WheresItUp collector, so its metrics leave /metrics. At zero they
+		// would fire the alert on the WheresItUp credit balance.
+		metrics.UnregisterWheresitup()
+	}
+
+	return cfg, nil
+}
+
+// clickhouseConfig has no table setting. The migration of the collector creates
+// cloud_region_latency, so the exporter always writes there. flow-enricher reads CLICKHOUSE_TABLE
+// for a table of its own, so the collector does not read that variable.
+type clickhouseConfig struct {
+	Addr        string
+	Database    string
+	Username    string
+	Password    string
+	TLSDisabled bool
+}
+
+func getenv(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
+}
+
+func loadClickHouseConfig() clickhouseConfig {
+	return clickhouseConfig{
+		Addr:        getenv("CLICKHOUSE_ADDR", defaultClickhouseAddr),
+		Database:    getenv("CLICKHOUSE_DB", defaultClickhouseDB),
+		Username:    getenv("CLICKHOUSE_USER", defaultClickhouseUser),
+		Password:    getenv("CLICKHOUSE_PASS", ""),
+		TLSDisabled: getenv("CLICKHOUSE_TLS_DISABLED", "") == "true",
+	}
+}
+
+func newCloudExporter(log *slog.Logger) (*exporter.ClickHouseExporter, error) {
+	cfg := loadClickHouseConfig()
+
+	log.Info("Creating cloud exporter",
+		slog.String("addr", cfg.Addr),
+		slog.String("database", cfg.Database),
+		slog.String("table", exporter.DefaultClickHouseTable),
+		slog.Bool("tls_disabled", cfg.TLSDisabled))
+
+	// The collector owns its migration set, and no other service applies it. So cloud mode
+	// applies it at every start, before the first write.
+	if err := migrations.RunMigrations(cfg.Addr, cfg.Database, cfg.Username, cfg.Password, !cfg.TLSDisabled, log); err != nil {
+		return nil, fmt.Errorf("failed to run clickhouse migrations: %w", err)
+	}
+
+	return exporter.NewClickHouseExporter(exporter.ClickHouseExporterConfig{
+		Logger:      log,
+		Addr:        cfg.Addr,
+		Database:    cfg.Database,
+		Username:    cfg.Username,
+		Password:    cfg.Password,
+		TLSDisabled: cfg.TLSDisabled,
+		Table:       exporter.DefaultClickHouseTable,
+	})
 }
 
 func loadLocations(ctx context.Context, logger *slog.Logger, serviceabilityClient *serviceability.Client) []collector.LocationMatch {
@@ -464,8 +592,8 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&env, "env", "", "Environment to run in (devnet, testnet, mainnet-beta)")
 	rootCmd.PersistentFlags().DurationVar(&ledgerRPCTimeout, "ledger-rpc-timeout", defaultLedgerRPCTimeout, "Per-request timeout for ledger RPC calls; bounds how long a request may block so a stale blockhash fails fast and retries")
 	rootCmd.PersistentFlags().IntVar(&ledgerRPCMaxConns, "ledger-rpc-max-conns", defaultLedgerRPCMaxConns, "Maximum concurrent connections to the ledger RPC host")
-	rootCmd.PersistentFlags().StringVar(&keypairPath, "keypair", "", "Path to keypair for publishing metrics")
-	rootCmd.PersistentFlags().StringVar(&stateDir, "state-dir", defaultStateDir, "Directory to store state files (timestamps, processed job IDs)")
+	rootCmd.PersistentFlags().StringVar(&keypairPath, "keypair", "", "Path to keypair for publishing metrics to the ledger. Cloud mode does not use it")
+	rootCmd.PersistentFlags().StringVar(&stateDir, "state-dir", defaultStateDir, "Directory to store state files (timestamps, processed job IDs). Cloud mode keeps its own timestamp file, "+ripeatlas.CloudTimestampFileName)
 	rootCmd.PersistentFlags().StringVar(&logLevel, "log-level", defaultLogLevel, "Log level (debug, info, warn, error)")
 	rootCmd.PersistentFlags().StringVar(&locationFile, "location-file", "", "CSV file containing locations (LocationCode,Latitude,Longitude)")
 	rootCmd.PersistentFlags().BoolVar(&dryRun, "dry-run", false, "Log what would be created without actually creating measurements or jobs")
@@ -475,8 +603,12 @@ func init() {
 	runCmd.Flags().DurationVar(&ripeatlasMeasurementInterval, "ripeatlas-measurement-interval", defaultRipeAtlasMeasurementInterval, "Interval at which to run RIPE Atlas measurements")
 	runCmd.Flags().DurationVar(&ledgerSubmissionInterval, "ledger-submission-interval", defaultLedgerSubmissionInterval, "Interval at which to submit metrics to the ledger")
 	runCmd.Flags().StringVar(&metricsAddr, "metrics-addr", "127.0.0.1:2113", "Address to bind the metrics server to")
+	runCmd.Flags().StringVar(&cloudNodeFile, "cloud-node-file", "", cloudNodeFileUsage)
 
+	ripeatlasListMeasurementsCmd.Flags().StringVar(&cloudNodeFile, "cloud-node-file", "", cloudNodeFileUsage)
 	ripeatlasCreateMeasurementsCmd.Flags().IntVar(&ripeatlasProbesPerLocation, "probes-per-location", defaultAtlasProbesPerLocation, "Number of RIPE Atlas probes to associate with each DoubleZero location")
+	ripeatlasCreateMeasurementsCmd.Flags().StringVar(&cloudNodeFile, "cloud-node-file", "", cloudNodeFileUsage)
+	ripeatlasClearMeasurementsCmd.Flags().StringVar(&cloudNodeFile, "cloud-node-file", "", cloudNodeFileUsage)
 
 	// The deployment keeps the node file, so this repository has no default copy to point at.
 	nodefileCmd.PersistentFlags().StringVar(&nodeFilePath, "node-file", "", "Path to the cloud region node file (required)")

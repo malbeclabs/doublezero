@@ -48,13 +48,14 @@ pub fn initialize_global_state(program_id: &Pubkey, accounts: &[AccountInfo]) ->
         "Invalid ProgramConfig PubKey"
     );
 
-    // A valid ProgramConfig means the program was initialized before. Any signer can call this
-    // instruction, so on a later call it only refreshes the version and never lowers the floor
-    // that SetVersion set.
-    let existing_config = if program_config_account.data_is_empty() {
-        None
-    } else {
+    // An existing ProgramConfig means the program was initialized before, even if its data no
+    // longer parses. Any signer can call this instruction, so on a later call it only refreshes
+    // the version and never lowers the floor that SetVersion set.
+    let was_initialized = !program_config_account.data_is_empty();
+    let existing_config = if was_initialized {
         ProgramConfig::try_from(&program_config_account.data.borrow()[..]).ok()
+    } else {
+        None
     };
 
     let mut min_compatible_version =
@@ -63,6 +64,9 @@ pub fn initialize_global_state(program_id: &Pubkey, accounts: &[AccountInfo]) ->
         min_compatible_version =
             min_compatible_version.max(existing.min_compatible_version.clone());
     }
+    // SetVersion refuses a floor above the version, so a rollback deploy caps the floor at the
+    // version it runs.
+    min_compatible_version = min_compatible_version.min(ProgramVersion::current());
 
     let program_config = ProgramConfig {
         account_type: AccountType::ProgramConfig,
@@ -107,7 +111,7 @@ pub fn initialize_global_state(program_id: &Pubkey, accounts: &[AccountInfo]) ->
 
     // GlobalState is created only at the first initialization. Recreating it after the program
     // was initialized would make the caller the sole foundation member.
-    if existing_config.is_some() {
+    if was_initialized {
         msg!(
             "GlobalState {} can only be created when ProgramConfig {} is not yet initialized",
             globalstate_account.key,

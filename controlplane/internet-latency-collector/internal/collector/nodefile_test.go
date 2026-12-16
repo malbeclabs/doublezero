@@ -124,8 +124,37 @@ func TestInternetLatency_NodeFile_LoadNodesFromJSON_Invalid(t *testing.T) {
 				"error should be CollectorError, got %T", err)
 			require.Equal(t, "node_file_validation", collectorErr.Operation)
 			require.Equal(t, tt.wantReason, collectorErr.GetContext("reason"))
+			require.ErrorContains(t, err, tt.wantReason, "the error text must give the reason")
 		})
 	}
+}
+
+// The error text is what an operator sees in the log, so it must name the entry that failed, its
+// code and the reason, and not only say that the file is invalid.
+func TestInternetLatency_NodeFile_ErrorNamesTheEntry(t *testing.T) {
+	t.Parallel()
+
+	log := logger.With("test", t.Name())
+
+	content := `[
+  {"Code": "us-east-1", "Cloud": "aws", "Latitude": 1.0, "Longitude": 2.0, "AtlasProbeIDs": [1], "PingTarget": "1.2.3.4"},
+  {"Code": "eu-west-2", "Cloud": "aws", "Latitude": 3.0, "Longitude": 4.0, "AtlasProbeIDs": [2], "PingTarget": "10.0.0.1"}
+]`
+	testFile := filepath.Join(t.TempDir(), "nodes.json")
+	require.NoError(t, os.WriteFile(testFile, []byte(content), 0644))
+
+	_, err := LoadNodesFromJSON(log, testFile)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "entry 1")
+	require.ErrorContains(t, err, `code "eu-west-2"`)
+	require.ErrorContains(t, err, "ping target is not a routable address")
+	require.ErrorContains(t, err, `"10.0.0.1"`)
+
+	var collectorErr *CollectorError
+	require.True(t, isCollectorErrorLocation(err, &collectorErr), "error should be CollectorError, got %T", err)
+	require.Equal(t, 1, collectorErr.GetContext("index"))
+	require.Equal(t, "eu-west-2", collectorErr.GetContext("code"))
+	require.Equal(t, "10.0.0.1", collectorErr.GetContext("ping_target"))
 }
 
 func TestInternetLatency_NodeFile_LoadNodesFromJSON_InvalidJSON(t *testing.T) {

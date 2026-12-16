@@ -36,52 +36,54 @@ func LoadNodesFromJSON(logger *slog.Logger, filename string) ([]JSONLocation, er
 
 func validateNodes(nodes []JSONLocation) error {
 	if len(nodes) == 0 {
-		return ErrInvalidNodeFile.WithContext("reason", "node file contains empty array")
+		return NewValidationError(ErrInvalidNodeFile.Operation, ErrInvalidNodeFile.Message+": node file contains empty array", nil).
+			WithContext("reason", "node file contains empty array")
 	}
 
 	seen := make(map[string]bool, len(nodes))
 	for i, node := range nodes {
 		if node.Code == "" {
-			return ErrInvalidNodeFile.WithContext("index", i).
-				WithContext("reason", "missing code")
+			return invalidNode(i, node.Code, "missing code", "")
 		}
 		if node.Cloud == "" {
-			return ErrInvalidNodeFile.WithContext("index", i).
-				WithContext("code", node.Code).
-				WithContext("reason", "missing cloud")
+			return invalidNode(i, node.Code, "missing cloud", "")
 		}
 		if node.Latitude == 0 && node.Longitude == 0 {
-			return ErrInvalidNodeFile.WithContext("index", i).
-				WithContext("code", node.Code).
-				WithContext("reason", "invalid coordinates")
+			return invalidNode(i, node.Code, "invalid coordinates", "")
 		}
 		if len(node.AtlasProbeIDs) == 0 {
-			return ErrInvalidNodeFile.WithContext("index", i).
-				WithContext("code", node.Code).
-				WithContext("reason", "no atlas probe ids")
+			return invalidNode(i, node.Code, "no atlas probe ids", "")
 		}
 		ip := net.ParseIP(node.PingTarget)
 		if ip == nil || ip.To4() == nil {
-			return ErrInvalidNodeFile.WithContext("index", i).
-				WithContext("code", node.Code).
-				WithContext("ping_target", node.PingTarget).
-				WithContext("reason", "ping target is not an IPv4 address")
+			return invalidNode(i, node.Code, "ping target is not an IPv4 address", fmt.Sprintf("ping target %q", node.PingTarget)).
+				WithContext("ping_target", node.PingTarget)
 		}
 		if isPlaceholderTarget(ip) || !IsInternetRoutable(node.PingTarget) {
-			return ErrInvalidNodeFile.WithContext("index", i).
-				WithContext("code", node.Code).
-				WithContext("ping_target", node.PingTarget).
-				WithContext("reason", "ping target is not a routable address")
+			return invalidNode(i, node.Code, "ping target is not a routable address", fmt.Sprintf("ping target %q", node.PingTarget)).
+				WithContext("ping_target", node.PingTarget)
 		}
 		if seen[node.Code] {
-			return ErrInvalidNodeFile.WithContext("index", i).
-				WithContext("code", node.Code).
-				WithContext("reason", "duplicate code")
+			return invalidNode(i, node.Code, "duplicate code", "")
 		}
 		seen[node.Code] = true
 	}
 
 	return nil
+}
+
+// invalidNode reports a bad entry. CollectorError.Error prints the message and not the context,
+// so the message also names the entry, its code and the reason. A detail, when set, names the
+// value that failed.
+func invalidNode(index int, code, reason, detail string) *CollectorError {
+	message := fmt.Sprintf("%s: entry %d (code %q): %s", ErrInvalidNodeFile.Message, index, code, reason)
+	if detail != "" {
+		message += " (" + detail + ")"
+	}
+	return NewValidationError(ErrInvalidNodeFile.Operation, message, nil).
+		WithContext("index", index).
+		WithContext("code", code).
+		WithContext("reason", reason)
 }
 
 // isPlaceholderTarget catches addresses IsInternetRoutable lets through that nothing

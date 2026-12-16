@@ -3,6 +3,7 @@ package ripeatlas
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -32,23 +33,96 @@ func cloudTestLocationMatches() []LocationProbeMatch {
 	}
 }
 
+// measurementLedger stands in for RIPE Atlas. It lists every measurement that the collector
+// created and did not stop, with the description the collector gave it, so a second cycle sees
+// the measurements of the first one.
+type measurementLedger struct {
+	mu      sync.Mutex
+	created []MeasurementRequest
+	ongoing []Measurement
+	stopped []int
+}
+
+func (l *measurementLedger) client() *MockClient {
+	return &MockClient{
+		GetAllMeasurementsFunc: func(ctx context.Context, tag string) ([]Measurement, error) {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			return append([]Measurement(nil), l.ongoing...), nil
+		},
+		CreateMeasurementFunc: func(ctx context.Context, request MeasurementRequest) (*MeasurementResponse, error) {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.created = append(l.created, request)
+			measurement := Measurement{
+				ID:          7000 + len(l.created),
+				Description: request.Definitions[0].Description,
+				Target:      request.Definitions[0].Target,
+				Type:        "ping",
+			}
+			measurement.Status.Name = "Ongoing"
+			l.ongoing = append(l.ongoing, measurement)
+			return &MeasurementResponse{Measurements: []int{measurement.ID}}, nil
+		},
+		StopMeasurementFunc: func(ctx context.Context, measurementID int) error {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.stopped = append(l.stopped, measurementID)
+			l.ongoing = slices.DeleteFunc(l.ongoing, func(m Measurement) bool { return m.ID == measurementID })
+			return nil
+		},
+		GetMeasurementResultsIncrementalFunc: func(ctx context.Context, measurementID int, startTimestamp int64) ([]any, error) {
+			return []any{}, nil
+		},
+	}
+}
+
+func (l *measurementLedger) createdTargets() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	targets := make([]string, 0, len(l.created))
+	for _, request := range l.created {
+		targets = append(targets, request.Definitions[0].Target)
+	}
+	return targets
+}
+
+func (l *measurementLedger) stoppedIDs() []int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]int(nil), l.stopped...)
+}
+
+// Exchange mode is keyed by the target probe. It pings the address of that probe and stores no
+// target address.
 func TestInternetLatency_RIPEAtlas_TargetAddress_ExchangeUsesTargetProbeAddress(t *testing.T) {
 	t.Parallel()
 
 	log := logger.With("test", t.Name())
 
+	ledger := &measurementLedger{}
+	stateDir := t.TempDir()
 	c := NewCollector(log, nil, "testnet", func(ctx context.Context) []collector.LocationMatch {
 		return []collector.LocationMatch{}
 	})
+	c.client = ledger.client()
+	c.measurementState = NewMeasurementState(filepath.Join(stateDir, TimestampFileName))
 
-	measurementState := NewMeasurementState(filepath.Join(t.TempDir(), TimestampFileName))
-	wanted := c.generateWantedMeasurements(exchangeTestLocations(), 1, measurementState)
-
+	wanted := c.generateWantedMeasurements(exchangeTestLocations(), 1, c.measurementState)
 	require.Len(t, wanted, 2)
-	require.Equal(t, "3.3.3.1", wanted[0].TargetAddress, "exchange mode pings the target probe address")
-	require.Equal(t, wanted[0].TargetProbe.Address, wanted[0].TargetAddress)
-	require.Equal(t, "2.2.2.1", wanted[1].TargetAddress)
-	require.Equal(t, wanted[1].TargetProbe.Address, wanted[1].TargetAddress)
+	for _, spec := range wanted {
+		require.Empty(t, spec.TargetAddress, "exchange mode sets no target address")
+	}
+
+	err := c.configureMeasurements(t.Context(), exchangeTestLocations(), false, 1, stateDir, 10*time.Minute)
+	require.NoError(t, err)
+
+	require.ElementsMatch(t, []string{"3.3.3.1", "2.2.2.1"}, ledger.createdTargets(),
+		"exchange mode pings the target probe address")
+	require.Len(t, c.measurementState.GetAllMetadata(), 2)
+	for _, meta := range c.measurementState.GetAllMetadata() {
+		require.Empty(t, meta.TargetAddress, "exchange mode stores no target address")
+	}
 }
 
 func TestInternetLatency_RIPEAtlas_TargetAddress_CloudUsesNodeFilePingTarget(t *testing.T) {
@@ -111,139 +185,146 @@ func TestInternetLatency_RIPEAtlas_TargetAddress_CloudSkipsLocationWithoutPingTa
 	require.Empty(t, wanted, "a target region with no ping target yields no measurement")
 }
 
+// Cloud mode pings the ping target of the node file. A new ping target for a region recreates the
+// measurement of that region against the new address.
 func TestInternetLatency_RIPEAtlas_TargetAddress_ChangeRecreatesMeasurement(t *testing.T) {
 	t.Parallel()
 
 	log := logger.With("test", t.Name())
 
-	var createdMeasurements []MeasurementRequest
-	var stoppedMeasurements []int
-	var mu sync.Mutex
-
-	existing := []Measurement{
-		{
-			ID:          1001,
-			Description: "DoubleZero [testnet] to ams probe 300",
-			Target:      "3.3.3.1",
-			Status: struct {
-				Name string `json:"name"`
-				ID   int    `json:"id"`
-			}{Name: "Ongoing"},
-			Type: "ping",
-		},
-	}
-
-	mockClient := &MockClient{
-		GetAllMeasurementsFunc: func(ctx context.Context, env string) ([]Measurement, error) {
-			return existing, nil
-		},
-		CreateMeasurementFunc: func(ctx context.Context, request MeasurementRequest) (*MeasurementResponse, error) {
-			mu.Lock()
-			createdMeasurements = append(createdMeasurements, request)
-			measurementID := 4000 + len(createdMeasurements)
-			mu.Unlock()
-			return &MeasurementResponse{Measurements: []int{measurementID}}, nil
-		},
-		StopMeasurementFunc: func(ctx context.Context, measurementID int) error {
-			mu.Lock()
-			stoppedMeasurements = append(stoppedMeasurements, measurementID)
-			mu.Unlock()
-			return nil
-		},
-		GetMeasurementResultsIncrementalFunc: func(ctx context.Context, measurementID int, startTimestamp int64) ([]any, error) {
-			return []any{}, nil
-		},
-	}
-
+	ledger := &measurementLedger{}
 	stateDir := t.TempDir()
-	c := &Collector{client: mockClient, log: log, env: "testnet", getLocationsFunc: func(ctx context.Context) []collector.LocationMatch {
-		return []collector.LocationMatch{}
-	}}
-
-	// The stored address differs from the probe's current address, so ams is stale.
+	c := newCloudTestCollector(t, log, ledger.client(), "testnet", cloudTestNodes())
 	c.measurementState = NewMeasurementState(filepath.Join(stateDir, TimestampFileName))
-	c.measurementState.SetMetadata(1001, MeasurementMeta{
-		TargetLocation: "ams",
-		TargetProbeID:  300,
-		TargetAddress:  "3.3.3.9",
-		Sources: []SourceProbeMeta{
-			{LocationCode: "lon", ProbeID: 200, LastResponseAt: time.Now().Unix()},
-			{LocationCode: "nyc", ProbeID: 100, LastResponseAt: time.Now().Unix()},
-		},
-		CreatedAt:    time.Now().Unix() - 60,
-		LastExportAt: time.Now().Unix(),
-	})
 
-	err := c.configureMeasurements(t.Context(), exchangeTestLocations(), false, 1, stateDir, 10*time.Minute)
+	err := c.configureMeasurements(t.Context(), cloudTestLocationMatches(), false, 1, stateDir, 10*time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, []string{"3.248.0.0"}, ledger.createdTargets())
+	require.Empty(t, ledger.stoppedIDs())
+
+	node := c.cloudNodes["eu-west-1"]
+	node.PingTarget = "3.248.0.1"
+	c.cloudNodes["eu-west-1"] = node
+
+	err = c.configureMeasurements(t.Context(), cloudTestLocationMatches(), false, 1, stateDir, 10*time.Minute)
 	require.NoError(t, err)
 
-	mu.Lock()
-	defer mu.Unlock()
+	require.Equal(t, []int{7001}, ledger.stoppedIDs(), "a changed target address must recreate the measurement")
+	require.Equal(t, []string{"3.248.0.0", "3.248.0.1"}, ledger.createdTargets())
 
-	require.Contains(t, stoppedMeasurements, 1001, "a changed target address must recreate the measurement")
-	require.NotEmpty(t, createdMeasurements)
-	require.Equal(t, "3.3.3.1", createdMeasurements[0].Definitions[0].Target)
+	meta, ok := c.measurementState.GetMetadata(7002)
+	require.True(t, ok)
+	require.Equal(t, "3.248.0.1", meta.TargetAddress)
 }
 
-func TestInternetLatency_RIPEAtlas_TargetAddress_EmptyStoredValueIsNotAChange(t *testing.T) {
+// RIPE can report a new address for the same target probe. Exchange mode is keyed by the target
+// probe ID, so the measurement stays. The new measurement it would make pings the same probe.
+func TestInternetLatency_RIPEAtlas_TargetAddress_ExchangeIgnoresANewProbeAddress(t *testing.T) {
 	t.Parallel()
 
 	log := logger.With("test", t.Name())
 
-	var stoppedMeasurements []int
-	var mu sync.Mutex
-
-	existing := []Measurement{
-		{
-			ID:          1001,
-			Description: "DoubleZero [testnet] to ams probe 300",
-			Target:      "3.3.3.1",
-			Status: struct {
-				Name string `json:"name"`
-				ID   int    `json:"id"`
-			}{Name: "Ongoing"},
-			Type: "ping",
-		},
-	}
-
-	mockClient := &MockClient{
-		GetAllMeasurementsFunc: func(ctx context.Context, env string) ([]Measurement, error) {
-			return existing, nil
-		},
-		StopMeasurementFunc: func(ctx context.Context, measurementID int) error {
-			mu.Lock()
-			stoppedMeasurements = append(stoppedMeasurements, measurementID)
-			mu.Unlock()
-			return nil
-		},
-		GetMeasurementResultsIncrementalFunc: func(ctx context.Context, measurementID int, startTimestamp int64) ([]any, error) {
-			return []any{}, nil
-		},
-	}
-
+	ledger := &measurementLedger{}
 	stateDir := t.TempDir()
-	c := &Collector{client: mockClient, log: log, env: "testnet", getLocationsFunc: func(ctx context.Context) []collector.LocationMatch {
+	c := NewCollector(log, nil, "testnet", func(ctx context.Context) []collector.LocationMatch {
 		return []collector.LocationMatch{}
-	}}
-
-	// State written before the field existed carries no address.
-	c.measurementState = NewMeasurementState(filepath.Join(stateDir, TimestampFileName))
-	c.measurementState.SetMetadata(1001, MeasurementMeta{
-		TargetLocation: "ams",
-		TargetProbeID:  300,
-		Sources: []SourceProbeMeta{
-			{LocationCode: "lon", ProbeID: 200, LastResponseAt: time.Now().Unix()},
-			{LocationCode: "nyc", ProbeID: 100, LastResponseAt: time.Now().Unix()},
-		},
-		CreatedAt:    time.Now().Unix() - 60,
-		LastExportAt: time.Now().Unix(),
 	})
+	c.client = ledger.client()
+	c.measurementState = NewMeasurementState(filepath.Join(stateDir, TimestampFileName))
 
 	err := c.configureMeasurements(t.Context(), exchangeTestLocations(), false, 1, stateDir, 10*time.Minute)
 	require.NoError(t, err)
+	require.Len(t, ledger.createdTargets(), 2)
 
-	mu.Lock()
-	defer mu.Unlock()
+	// Probe 300 is the target of ams. It now reports a new address.
+	locations := exchangeTestLocations()
+	require.Equal(t, 300, locations[2].NearbyProbes[0].ID)
+	locations[2].NearbyProbes[0].Address = "3.3.3.7"
 
-	require.Empty(t, stoppedMeasurements, "an unset stored target address must not force a recreation")
+	err = c.configureMeasurements(t.Context(), locations, false, 1, stateDir, 10*time.Minute)
+	require.NoError(t, err)
+
+	require.Empty(t, ledger.stoppedIDs(), "a new address on the same target probe must not recreate the measurement")
+	require.Len(t, ledger.createdTargets(), 2)
+}
+
+// setStoredTargetAddress rewrites the target address held in the metadata of every stored
+// measurement, as a state file from an earlier run would hold it.
+func setStoredTargetAddress(t *testing.T, c *Collector, address string) {
+	t.Helper()
+
+	all := c.measurementState.GetAllMetadata()
+	require.NotEmpty(t, all)
+	for id, meta := range all {
+		meta.TargetAddress = address
+		c.measurementState.SetMetadata(id, meta)
+	}
+}
+
+// In cloud mode a stored address that differs from the node file address recreates the
+// measurement, whether the stored one is an old address or empty.
+func TestInternetLatency_RIPEAtlas_TargetAddress_CloudRecreatesOnStoredAddressMismatch(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		stored string
+	}{
+		{name: "an old address", stored: "3.248.0.99"},
+		{name: "an empty address", stored: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			log := logger.With("test", t.Name())
+
+			ledger := &measurementLedger{}
+			stateDir := t.TempDir()
+			c := newCloudTestCollector(t, log, ledger.client(), "testnet", cloudTestNodes())
+			c.measurementState = NewMeasurementState(filepath.Join(stateDir, TimestampFileName))
+
+			err := c.configureMeasurements(t.Context(), cloudTestLocationMatches(), false, 1, stateDir, 10*time.Minute)
+			require.NoError(t, err)
+			require.Equal(t, []string{"3.248.0.0"}, ledger.createdTargets())
+			require.Empty(t, ledger.stoppedIDs())
+
+			setStoredTargetAddress(t, c, tt.stored)
+
+			err = c.configureMeasurements(t.Context(), cloudTestLocationMatches(), false, 1, stateDir, 10*time.Minute)
+			require.NoError(t, err)
+
+			require.Equal(t, []int{7001}, ledger.stoppedIDs(), "a stored address that differs from the node file must stop the measurement")
+			require.Equal(t, []string{"3.248.0.0", "3.248.0.0"}, ledger.createdTargets(), "and create it again")
+		})
+	}
+}
+
+// Exchange mode has no target address check. A stored address that differs from the wanted one,
+// which is empty in this mode, leaves the measurement alone.
+func TestInternetLatency_RIPEAtlas_TargetAddress_ExchangeLeavesAMeasurementWithAStoredAddress(t *testing.T) {
+	t.Parallel()
+
+	log := logger.With("test", t.Name())
+
+	ledger := &measurementLedger{}
+	stateDir := t.TempDir()
+	c := NewCollector(log, nil, "testnet", func(ctx context.Context) []collector.LocationMatch {
+		return []collector.LocationMatch{}
+	})
+	c.client = ledger.client()
+	c.measurementState = NewMeasurementState(filepath.Join(stateDir, TimestampFileName))
+
+	err := c.configureMeasurements(t.Context(), exchangeTestLocations(), false, 1, stateDir, 10*time.Minute)
+	require.NoError(t, err)
+	require.Len(t, ledger.createdTargets(), 2)
+
+	setStoredTargetAddress(t, c, "9.9.9.9")
+
+	err = c.configureMeasurements(t.Context(), exchangeTestLocations(), false, 1, stateDir, 10*time.Minute)
+	require.NoError(t, err)
+
+	require.Empty(t, ledger.stoppedIDs(), "exchange mode must not stop a measurement over its target address")
+	require.Len(t, ledger.createdTargets(), 2, "and must not create one")
 }

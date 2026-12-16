@@ -107,7 +107,7 @@ type MeasurementSpec struct {
 	TargetLocation     string
 	TargetLocationCode string
 	TargetProbe        Probe
-	TargetAddress      string
+	TargetAddress      string // Set only in cloud mode. Exchange mode pings the address of TargetProbe.
 	SourceSpecs        []SourceSpec
 }
 
@@ -1291,8 +1291,10 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 				continue
 			}
 
-			// An empty stored target address predates the field and is not a mismatch.
-			if meta.TargetAddress != "" && meta.TargetAddress != wanted.TargetAddress {
+			// Cloud mode pings the ping target of the node file, so a new address there
+			// recreates the measurement. Exchange mode is keyed by the target probe ID, and a
+			// new address on the same probe does not recreate it.
+			if c.cloudMode && meta.TargetAddress != wanted.TargetAddress {
 				c.log.Info("Measurement has outdated target address, marking for recreation",
 					slog.Int("measurement_id", existing.ID),
 					slog.String("target", wanted.TargetLocationCode),
@@ -1357,7 +1359,7 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 		if existing, exists := existingByTarget[wanted.TargetLocationCode]; exists {
 			meta, hasMeta := measurementState.GetMetadata(existing.ID)
 			if hasMeta {
-				if meta.TargetAddress != "" && meta.TargetAddress != wanted.TargetAddress {
+				if c.cloudMode && meta.TargetAddress != wanted.TargetAddress {
 					measurementsToRecreate[wanted.TargetLocationCode] = true
 					continue
 				}
@@ -1544,6 +1546,12 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 			}
 			tags = append(tags, "doublezero")
 
+			// Exchange mode pings the target probe. Cloud mode pings the ping target of the node file.
+			target := spec.TargetProbe.Address
+			if c.cloudMode {
+				target = spec.TargetAddress
+			}
+
 			var probes []MeasurementProbe
 			for _, source := range spec.SourceSpecs {
 				probes = append(probes, MeasurementProbe{
@@ -1561,7 +1569,7 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 						Interval:       int(samplingInterval.Seconds()),
 						Packets:        1,
 						PacketInterval: 1000, // Delay between packets; only matters when Packets > 1
-						Target:         spec.TargetAddress,
+						Target:         target,
 						Description:    description,
 						Tags:           tags,
 					},
@@ -1801,7 +1809,7 @@ func (c *Collector) generateWantedMeasurements(locationMatches []LocationProbeMa
 				slog.Int("candidate_count", len(selectableTargets)))
 		}
 
-		targetAddress := targetProbe.Address
+		var targetAddress string
 		if c.cloudMode {
 			node, ok := c.cloudNodes[targetLocation.LocationCode]
 			if !ok || node.PingTarget == "" {

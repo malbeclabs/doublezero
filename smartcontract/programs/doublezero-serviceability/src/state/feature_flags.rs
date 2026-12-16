@@ -18,6 +18,9 @@ pub enum FeatureFlag {
     /// fields exist on the account but no instruction can set them, so the feature stays dormant on
     /// a deployed program until the bond mirror and the attestor are in place.
     AllowBondedFeeds = 3,
+    /// When set, `CreateIbrlUser` refuses the multicast user type, so a client must create a
+    /// multicast user with `CreateSubscribeUser`.
+    RequireCreateSubscribeUser = 4,
 }
 
 impl FeatureFlag {
@@ -27,6 +30,7 @@ impl FeatureFlag {
             FeatureFlag::RequirePermissionAccounts,
             FeatureFlag::RequireIpOwnershipProof,
             FeatureFlag::AllowBondedFeeds,
+            FeatureFlag::RequireCreateSubscribeUser,
         ]
     }
 
@@ -42,6 +46,7 @@ impl fmt::Display for FeatureFlag {
             FeatureFlag::RequirePermissionAccounts => write!(f, "require-permission-accounts"),
             FeatureFlag::RequireIpOwnershipProof => write!(f, "require-ip-ownership-proof"),
             FeatureFlag::AllowBondedFeeds => write!(f, "allow-bonded-feeds"),
+            FeatureFlag::RequireCreateSubscribeUser => write!(f, "require-create-subscribe-user"),
         }
     }
 }
@@ -59,6 +64,7 @@ impl std::str::FromStr for FeatureFlag {
             "require-permission-accounts" => Ok(FeatureFlag::RequirePermissionAccounts),
             "require-ip-ownership-proof" => Ok(FeatureFlag::RequireIpOwnershipProof),
             "allow-bonded-feeds" => Ok(FeatureFlag::AllowBondedFeeds),
+            "require-create-subscribe-user" => Ok(FeatureFlag::RequireCreateSubscribeUser),
             _ => Err(format!("unknown feature flag: {s}")),
         }
     }

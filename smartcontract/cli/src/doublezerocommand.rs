@@ -117,7 +117,7 @@ use doublezero_sdk::{
             list::ListTopologyCommand,
         },
         user::{
-            create::CreateUserCommand,
+            create::CreateIbrlUserCommand,
             create_subscribe::{CreateSubscribeUserCommand, CreatedSubscribeUser},
             delete::DeleteUserCommand,
             get::GetUserCommand,
@@ -283,7 +283,7 @@ pub trait CliCommand {
     fn latency_link(&self, cmd: LatencyLinkCommand) -> eyre::Result<Vec<LinkLatencyStats>>;
     fn set_link_health(&self, cmd: SetLinkHealthCommand) -> eyre::Result<Signature>;
 
-    fn create_user(&self, cmd: CreateUserCommand) -> eyre::Result<(Signature, Pubkey)>;
+    fn create_ibrl_user(&self, cmd: CreateIbrlUserCommand) -> eyre::Result<(Signature, Pubkey)>;
     fn create_subscribe_user(
         &self,
         cmd: CreateSubscribeUserCommand,
@@ -732,7 +732,7 @@ impl CliCommand for CliCommandImpl<'_> {
     fn set_link_health(&self, cmd: SetLinkHealthCommand) -> eyre::Result<Signature> {
         cmd.execute(self.client)
     }
-    fn create_user(&self, cmd: CreateUserCommand) -> eyre::Result<(Signature, Pubkey)> {
+    fn create_ibrl_user(&self, cmd: CreateIbrlUserCommand) -> eyre::Result<(Signature, Pubkey)> {
         cmd.execute(self.client)
     }
     fn create_subscribe_user(

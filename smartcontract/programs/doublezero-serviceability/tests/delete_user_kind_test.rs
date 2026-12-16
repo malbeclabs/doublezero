@@ -10,7 +10,7 @@ use doublezero_serviceability::{
     processors::{
         accesspass::set::SetAccessPassArgs,
         device::{create::DeviceCreateArgs, update::DeviceUpdateArgs},
-        user::{create::UserCreateArgs, delete::UserDeleteArgs},
+        user::{create::UserCreateIbrlArgs, delete::UserDeleteArgs},
     },
     resource::ResourceType,
     state::{
@@ -209,7 +209,7 @@ async fn create_and_activate_user(
         &mut env.context.banks_client,
         recent_blockhash,
         env.program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip,
             user_type,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -235,8 +235,8 @@ async fn create_and_activate_user(
 }
 
 /// Rewrite the EdgeSeat pass to carry one feed seat with a user on it, bypassing the real
-/// provisioning path. `CreateUser` refuses a multicast user on a pass with no feed, so this runs
-/// before the user exists. `seed_user_feed` gives the user the feed after `CreateUser`. That real path is
+/// provisioning path. `CreateIbrlUser` refuses a multicast user on a pass with no feed, so this runs
+/// before the user exists. `seed_user_feed` gives the user the feed after `CreateIbrlUser`. That real path is
 /// `SetAccessPassFeeds` (see `set_access_pass_feeds_test.rs`), but it only puts the seat on the
 /// pass — it needs a caller with a permissioned authority (foundation allowlist or
 /// `ACCESS_PASS_ADMIN`) and does not tick `current_users` or touch a user. Recording the feed on

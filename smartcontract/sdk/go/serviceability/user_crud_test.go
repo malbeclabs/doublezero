@@ -34,7 +34,7 @@ func TestBuildCreateUserInstruction(t *testing.T) {
 	rpc := &mockRPCClient{}
 	executor, _ := newTestExecutor(t, rpc)
 
-	args := UserCreateArgs{
+	args := UserCreateIbrlArgs{
 		UserType:       UserTypeIBRL,
 		CyoaType:       CyoaTypeGREOverDIA,
 		ClientIP:       [4]byte{10, 11, 12, 13},
@@ -43,16 +43,16 @@ func TestBuildCreateUserInstruction(t *testing.T) {
 		DevicePubkey:   solana.NewWallet().PublicKey(),
 	}
 
-	instr, userPDA, err := executor.buildCreateUserInstruction(args)
+	instr, userPDA, err := executor.buildCreateIbrlUserInstruction(args)
 	require.NoError(t, err)
 
-	// Variant byte + 11-byte borsh body matching Rust UserCreateArgs.
+	// Variant byte + 11-byte borsh body matching Rust UserCreateIbrlArgs.
 	data, err := instr.Data()
 	require.NoError(t, err)
-	require.Len(t, data, 12, "opcode (1) + borsh UserCreateArgs (11) = 12 bytes")
-	assert.Equal(t, byte(instructionCreateUser), data[0])
+	require.Len(t, data, 12, "opcode (1) + borsh UserCreateIbrlArgs (11) = 12 bytes")
+	assert.Equal(t, byte(instructionCreateIbrlUser), data[0])
 
-	// Rust's UserCreateArgs gained a trailing RFC-27 ip_proof (issue #4197), so the
+	// Rust's UserCreateIbrlArgs gained a trailing RFC-27 ip_proof (issue #4197), so the
 	// fixture is one byte longer: an Option discriminant of 0 for "no proof". This
 	// builder does not carry a proof yet (issue #4200), and the program decodes the
 	// shorter payload as None via BorshDeserializeIncremental, so what the builder
@@ -70,7 +70,7 @@ func TestBuildCreateUserInstruction(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, expectedPDA, userPDA)
 
-	// Account count = 7 fixed + DzPrefixCount + payer + system (no tenant). CreateUser
+	// Account count = 7 fixed + DzPrefixCount + payer + system (no tenant). CreateIbrlUser
 	// never carries the Permission PDA: its processor detects the tenant by length.
 	accs := instr.Accounts()
 	require.Len(t, accs, 7+int(args.DzPrefixCount)+2)
@@ -91,7 +91,7 @@ func TestBuildCreateUserInstruction_WithTenant(t *testing.T) {
 	executor, _ := newTestExecutor(t, rpc)
 	tenant := solana.NewWallet().PublicKey()
 
-	args := UserCreateArgs{
+	args := UserCreateIbrlArgs{
 		UserType:       UserTypeIBRLWithAllocatedIP,
 		CyoaType:       CyoaTypeGREOverFabric,
 		ClientIP:       [4]byte{198, 51, 100, 7},
@@ -100,7 +100,7 @@ func TestBuildCreateUserInstruction_WithTenant(t *testing.T) {
 		DevicePubkey:   solana.NewWallet().PublicKey(),
 		TenantPubkey:   tenant,
 	}
-	instr, _, err := executor.buildCreateUserInstruction(args)
+	instr, _, err := executor.buildCreateIbrlUserInstruction(args)
 	require.NoError(t, err)
 
 	accs := instr.Accounts()
@@ -115,7 +115,7 @@ func TestCreateUserInstruction_RejectsZeroDzPrefix(t *testing.T) {
 
 	rpc := &mockRPCClient{}
 	executor, _ := newTestExecutor(t, rpc)
-	_, _, err := executor.CreateUser(context.Background(), UserCreateArgs{
+	_, _, err := executor.CreateIbrlUser(context.Background(), UserCreateIbrlArgs{
 		UserType:      UserTypeIBRL,
 		CyoaType:      CyoaTypeGREOverDIA,
 		DzPrefixCount: 0,
@@ -128,8 +128,8 @@ func TestCreateUserInstruction_RejectsZeroDzPrefix(t *testing.T) {
 func TestCreateUserValidation(t *testing.T) {
 	t.Parallel()
 
-	validArgs := func() UserCreateArgs {
-		return UserCreateArgs{
+	validArgs := func() UserCreateIbrlArgs {
+		return UserCreateIbrlArgs{
 			UserType:      UserTypeIBRL,
 			CyoaType:      CyoaTypeGREOverDIA,
 			ClientIP:      [4]byte{10, 0, 0, 1},
@@ -143,7 +143,7 @@ func TestCreateUserValidation(t *testing.T) {
 		programID := solana.NewWallet().PublicKey()
 		executor := NewExecutor(slog.Default(), &mockRPCClient{}, nil, programID)
 
-		_, _, err := executor.CreateUser(context.Background(), validArgs())
+		_, _, err := executor.CreateIbrlUser(context.Background(), validArgs())
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrNoPrivateKey)
 	})
@@ -153,7 +153,7 @@ func TestCreateUserValidation(t *testing.T) {
 		signer := solana.NewWallet().PrivateKey
 		executor := NewExecutor(slog.Default(), &mockRPCClient{}, &signer, solana.PublicKey{})
 
-		_, _, err := executor.CreateUser(context.Background(), validArgs())
+		_, _, err := executor.CreateIbrlUser(context.Background(), validArgs())
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrNoProgramID)
 	})
@@ -164,7 +164,7 @@ func TestCreateUserValidation(t *testing.T) {
 		args := validArgs()
 		args.DevicePubkey = solana.PublicKey{}
 
-		_, _, err := executor.CreateUser(context.Background(), args)
+		_, _, err := executor.CreateIbrlUser(context.Background(), args)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "DevicePubkey is required")
 	})
@@ -175,7 +175,7 @@ func TestCreateUserReturnsPDAOnSendFailure(t *testing.T) {
 
 	signer := solana.NewWallet().PrivateKey
 	programID := solana.NewWallet().PublicKey()
-	args := UserCreateArgs{
+	args := UserCreateIbrlArgs{
 		UserType:      UserTypeIBRL,
 		CyoaType:      CyoaTypeGREOverDIA,
 		ClientIP:      [4]byte{10, 0, 0, 9},
@@ -192,7 +192,7 @@ func TestCreateUserReturnsPDAOnSendFailure(t *testing.T) {
 	}
 	executor := NewExecutor(slog.Default(), rpc, &signer, programID)
 
-	_, userPDA, err := executor.CreateUser(context.Background(), args)
+	_, userPDA, err := executor.CreateIbrlUser(context.Background(), args)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to send transaction")
 	// PDA is still derived and returned so callers can correlate even on failure.
@@ -406,7 +406,7 @@ func TestCreateUserWaitsForAccountVisible(t *testing.T) {
 	signer := solana.NewWallet().PrivateKey
 	programID := solana.NewWallet().PublicKey()
 	device := solana.NewWallet().PublicKey()
-	args := UserCreateArgs{
+	args := UserCreateIbrlArgs{
 		UserType:      UserTypeIBRL,
 		CyoaType:      CyoaTypeGREOverDIA,
 		ClientIP:      [4]byte{10, 0, 0, 1},
@@ -432,7 +432,7 @@ func TestCreateUserWaitsForAccountVisible(t *testing.T) {
 	}
 	executor := NewExecutor(slog.Default(), rpc, &signer, programID, WithWaitForVisibleTimeout(500*time.Millisecond))
 
-	sig, userPDA, err := executor.CreateUser(context.Background(), args)
+	sig, userPDA, err := executor.CreateIbrlUser(context.Background(), args)
 	require.NoError(t, err)
 	assert.NotEqual(t, solana.Signature{}, sig)
 	assert.Equal(t, expectedPDA, userPDA)
@@ -447,7 +447,7 @@ func TestCreateUserReportsVisibilityTimeout(t *testing.T) {
 	rpc := &mockRPCClient{} // default: GetAccountInfo always returns nil
 	executor := NewExecutor(slog.Default(), rpc, &signer, programID, WithWaitForVisibleTimeout(50*time.Millisecond))
 
-	sig, userPDA, err := executor.CreateUser(context.Background(), UserCreateArgs{
+	sig, userPDA, err := executor.CreateIbrlUser(context.Background(), UserCreateIbrlArgs{
 		UserType:      UserTypeIBRL,
 		CyoaType:      CyoaTypeGREOverDIA,
 		ClientIP:      [4]byte{10, 0, 0, 1},
@@ -691,11 +691,11 @@ func makeMinimalUserBytes(owner, device solana.PublicKey, clientIP [4]byte) []by
 	return b
 }
 
-// CreateUser sends the signer's Permission PDA only when the program owns an
+// CreateIbrlUser sends the signer's Permission PDA only when the program owns an
 // account there. A signer without one, which is every ordinary user, keeps the
 // account list that ends with the system program, so it works with a program
-// that predates the Permission account on CreateUser.
-func TestCreateUserSendsPermissionOnlyForPermissionHolders(t *testing.T) {
+// that predates the Permission account on CreateIbrlUser.
+func TestCreateIbrlUserSendsPermissionOnlyForPermissionHolders(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -724,7 +724,7 @@ func TestCreateUserSendsPermissionOnlyForPermissionHolders(t *testing.T) {
 
 			signer := solana.NewWallet().PrivateKey
 			programID := solana.NewWallet().PublicKey()
-			args := UserCreateArgs{
+			args := UserCreateIbrlArgs{
 				UserType:      UserTypeIBRL,
 				CyoaType:      CyoaTypeGREOverDIA,
 				ClientIP:      [4]byte{10, 0, 0, 7},
@@ -744,7 +744,7 @@ func TestCreateUserSendsPermissionOnlyForPermissionHolders(t *testing.T) {
 			}
 			executor := NewExecutor(slog.Default(), rpc, &signer, programID)
 
-			_, _, err = executor.CreateUser(context.Background(), args)
+			_, _, err = executor.CreateIbrlUser(context.Background(), args)
 			require.NoError(t, err)
 			require.Len(t, rpc.sentTransactions, 1)
 

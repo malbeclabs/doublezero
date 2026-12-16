@@ -1,5 +1,5 @@
 //! Integration tests for a transit device without a public IP (0.0.0.0): CreateDevice and
-//! UpdateDevice accept it only for a transit device. CreateUser refuses any user on a transit
+//! UpdateDevice accept it only for a transit device. CreateIbrlUser refuses any user on a transit
 //! device, and UpdateDevice refuses to make a device with users a transit device.
 
 use doublezero_serviceability::{
@@ -9,7 +9,7 @@ use doublezero_serviceability::{
     processors::{
         accesspass::set::SetAccessPassArgs,
         device::{create::DeviceCreateArgs, update::DeviceUpdateArgs},
-        user::create::UserCreateArgs,
+        user::create::UserCreateIbrlArgs,
     },
     resource::ResourceType,
     state::{
@@ -280,7 +280,7 @@ async fn test_device_update_refuses_transit_to_hybrid_without_public_ip() {
 
 impl Setup {
     /// Sets an access pass for `client_ip` and returns the IBRL user PDA and the
-    /// CreateUser accounts for it.
+    /// CreateIbrlUser accounts for it.
     async fn user_accounts(&mut self, client_ip: Ipv4Addr) -> (Pubkey, Vec<AccountMeta>) {
         let (accesspass_pubkey, _) =
             get_accesspass_pda(&self.program_id, &client_ip, &self.payer.pubkey());
@@ -335,7 +335,7 @@ impl Setup {
             &mut self.banks_client,
             self.recent_blockhash,
             self.program_id,
-            DoubleZeroInstruction::CreateUser(UserCreateArgs {
+            DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
                 client_ip,
                 user_type: UserType::IBRL,
                 cyoa_type: UserCYOA::GREOverDIA,
@@ -368,7 +368,7 @@ async fn test_user_create_refuses_transit_device() {
         assert_error(
             result,
             DoubleZeroError::UserOnTransitDevice,
-            &format!("CreateUser on a transit device with public IP {public_ip}"),
+            &format!("CreateIbrlUser on a transit device with public IP {public_ip}"),
         );
         let user_account = s.banks_client.get_account(user_pubkey).await.unwrap();
         assert!(user_account.is_none(), "no user may be created");

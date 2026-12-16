@@ -54,7 +54,7 @@ use doublezero_serviceability::{
         permission::{create::PermissionCreateArgs, update::PermissionUpdateArgs},
         tenant::{add_administrator::TenantAddAdministratorArgs, create::TenantCreateArgs},
         user::{
-            create::UserCreateArgs, create_subscribe::UserCreateSubscribeArgs,
+            create::UserCreateIbrlArgs, create_subscribe::UserCreateSubscribeArgs,
             delete::UserDeleteArgs,
         },
     },
@@ -370,7 +370,7 @@ impl Env {
         ];
         accounts.extend(self.user_resources(dev));
         self.exec(
-            DoubleZeroInstruction::CreateUser(UserCreateArgs {
+            DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
                 user_type: UserType::IBRL,
                 cyoa_type: UserCYOA::GREOverDIA,
                 client_ip: IP,
@@ -546,7 +546,7 @@ impl Env {
 // --- users -------------------------------------------------------------------------------------
 
 /// QA membership lifts the device's capacity limit.
-async fn create_user(env: &mut Env) -> Case {
+async fn create_ibrl_user(env: &mut Env) -> Case {
     let dev = env.network(0).await;
     let pass = env
         .access_pass(env.outsider.pubkey(), AccessPassType::Prepaid)
@@ -560,7 +560,7 @@ async fn create_user(env: &mut Env) -> Case {
     ];
     accounts.extend(env.user_resources(&dev));
     Case {
-        ix: DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        ix: DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
             client_ip: IP,
@@ -1290,7 +1290,7 @@ macro_rules! cases {
 }
 
 cases! {
-    create_user => Expect::Load,
+    create_ibrl_user => Expect::Load,
     create_subscribe_user => Expect::Load,
     add_mgroup_pub_allowlist => Expect::Load,
     add_mgroup_sub_allowlist => Expect::Load,

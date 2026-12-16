@@ -23,7 +23,7 @@ pub const MAX_HEAP_FRAME_BYTES: u32 = 256 * 1024;
 /// trailing `[payer, system]`.
 ///
 /// This is the permanent **no-permission** path: instructions that never route
-/// through `authorize()` (e.g. `CreateUser`) call this. Instructions that do
+/// through `authorize()` (e.g. `CreateIbrlUser`) call this. Instructions that do
 /// route through `authorize()` call [`build_with_permission`] instead.
 ///
 /// The wire encoding is `1 tag byte + borsh(args)`, obtained for free from

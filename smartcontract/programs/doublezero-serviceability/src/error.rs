@@ -329,6 +329,10 @@ pub enum DoubleZeroError {
     UserOnTransitDevice, // variant 153
     #[error("A group's builder must pass the Index accounts of the current and the new code, and the code it read")]
     MulticastGroupCodeClaimMissing, // variant 154
+    #[error(
+        "The CreateIbrlUser instruction does not create a multicast user. Use CreateSubscribeUser"
+    )]
+    MulticastUserNeedsCreateSubscribe, // variant 155
 }
 
 impl From<DoubleZeroError> for ProgramError {
@@ -489,6 +493,7 @@ impl From<DoubleZeroError> for ProgramError {
             DoubleZeroError::FeedExchangeInvalid => ProgramError::Custom(152),
             DoubleZeroError::UserOnTransitDevice => ProgramError::Custom(153),
             DoubleZeroError::MulticastGroupCodeClaimMissing => ProgramError::Custom(154),
+            DoubleZeroError::MulticastUserNeedsCreateSubscribe => ProgramError::Custom(155),
         }
     }
 }
@@ -650,6 +655,7 @@ impl From<u32> for DoubleZeroError {
             152 => DoubleZeroError::FeedExchangeInvalid,
             153 => DoubleZeroError::UserOnTransitDevice,
             154 => DoubleZeroError::MulticastGroupCodeClaimMissing,
+            155 => DoubleZeroError::MulticastUserNeedsCreateSubscribe,
             _ => DoubleZeroError::Custom(e),
         }
     }
@@ -715,7 +721,7 @@ mod tests {
         }
 
         // EnumIter generates Custom(0) by default, so we explicitly test values
-        // outside the known variant range (currently 0-154) to ensure the conversion
+        // outside the known variant range (currently 0-155) to ensure the conversion
         // logic handles arbitrary custom codes correctly.
         for code in [1000u32, 100_000, u32::MAX] {
             let err = DoubleZeroError::Custom(code);

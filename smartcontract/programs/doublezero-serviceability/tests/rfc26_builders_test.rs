@@ -36,7 +36,7 @@ use doublezero_serviceability::{
             create::MulticastGroupCreateArgs,
         },
         topology::{clear::TopologyClearArgs, create::TopologyCreateArgs},
-        user::{create::UserCreateArgs, create_subscribe::UserCreateSubscribeArgs},
+        user::{create::UserCreateIbrlArgs, create_subscribe::UserCreateSubscribeArgs},
     },
     resource::ResourceType,
     state::{
@@ -861,7 +861,7 @@ async fn test_builder_user_creation_with_ip_proof() {
         .expect("clock sysvar")
         .epoch;
 
-    // CreateUser via the builder, with a proof.
+    // CreateIbrlUser via the builder, with a proof.
     let unicast_proof = sign(
         &verifier,
         &payer.pubkey(),
@@ -869,14 +869,14 @@ async fn test_builder_user_creation_with_ip_proof() {
         epoch,
         UserType::IBRL as u8,
     );
-    let create_user_ix = dzi::user::create_user(
+    let create_user_ix = dzi::user::create_ibrl_user(
         &program_id,
         &payer.pubkey(),
         &device_pubkey,
         &unicast_accesspass,
         1,
         None,
-        UserCreateArgs {
+        UserCreateIbrlArgs {
             user_type: UserType::IBRL,
             cyoa_type: UserCYOA::GREOverDIA,
             client_ip: unicast_ip,
@@ -895,7 +895,7 @@ async fn test_builder_user_creation_with_ip_proof() {
         ),
     )
     .await
-    .expect("create_user with a proof should be accepted by the program");
+    .expect("create_ibrl_user with a proof should be accepted by the program");
 
     let (unicast_user_pubkey, _) = get_user_pda(&program_id, &unicast_ip, UserType::IBRL);
     let unicast_user = get_account_data(&mut banks_client, unicast_user_pubkey)

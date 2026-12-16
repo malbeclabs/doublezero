@@ -146,11 +146,11 @@ is what lets the feed oracle operate on validator-owned passes and users while h
 | `UnsubscribeFeed`                  | `USER_ADMIN` or `FOUNDATION` | the access pass `user_payer`                        |
 | `DeleteUser`                       | `USER_ADMIN`        | the user's `owner`                                          |
 | `CreateSubscribeUser` (custom owner) | `USER_ADMIN` or `SENTINEL` | —                                                     |
-| `CreateUser`, `CreateSubscribeUser` (RFC-27 proof waiver) | `SENTINEL` | an IP-bound access pass                     |
-| `CreateUser`, `CreateSubscribeUser` (device not activated) | `FOUNDATION` or `QA` | —                                |
-| `CreateUser`, `CreateSubscribeUser` (device and seat caps) | `QA` | —                                                |
+| `CreateIbrlUser`, `CreateSubscribeUser` (RFC-27 proof waiver) | `SENTINEL` | an IP-bound access pass                     |
+| `CreateIbrlUser`, `CreateSubscribeUser` (device not activated) | `FOUNDATION` or `QA` | —                                |
+| `CreateIbrlUser`, `CreateSubscribeUser` (device and seat caps) | `QA` | —                                                |
 
-`CreateUser` takes the payer's Permission PDA as an optional account after `system_program`. The
+`CreateIbrlUser` takes the payer's Permission PDA as an optional account after `system_program`. The
 program recognizes it by address, so a client that sends no Permission account keeps its layout.
 
 This table covers the access-pass, multicast, and user surface. Other domains (topology, resource,

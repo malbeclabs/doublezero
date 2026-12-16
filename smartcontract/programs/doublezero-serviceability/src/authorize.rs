@@ -453,7 +453,7 @@ pub const AUTHORIZE_GATED_FLAGS: &[u128] = &[
 /// The any-of set every feed instruction passes to [`authorize`].
 pub const FEED_ADMIN_FLAGS: u128 = permission_flags::FEED_AUTHORITY | permission_flags::FOUNDATION;
 
-/// The any-of set that lets `CreateUser` and `CreateSubscribeUser` add a user to a device that is
+/// The any-of set that lets `CreateIbrlUser` and `CreateSubscribeUser` add a user to a device that is
 /// not activated.
 pub const USER_CREATE_DEVICE_STATUS_FLAGS: u128 =
     permission_flags::FOUNDATION | permission_flags::QA;

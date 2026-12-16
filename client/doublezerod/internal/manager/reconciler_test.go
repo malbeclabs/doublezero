@@ -2544,7 +2544,7 @@ func TestServeEnable_RejectsClientIPNotOnThisHost(t *testing.T) {
 }
 
 // A private address can be genuinely held by this host and still be useless as a pin: no
-// Activated user can exist at one, because create_user rejects a non-global client_ip. Accepting
+// Activated user can exist at one, because create_ibrl_user rejects a non-global client_ip. Accepting
 // it would tear down the host's services, persist, and survive every restart.
 func TestServeEnable_RejectsNonGlobalClientIP(t *testing.T) {
 	withAssignedIPs(t, "1.2.3.4", "192.168.1.50")

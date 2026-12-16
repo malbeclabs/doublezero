@@ -1,7 +1,7 @@
 //! Integration tests for User on-chain allocation via ResourceExtension.
 //!
 //! Tests cover:
-//! - Atomic CreateUser with on-chain allocation
+//! - Atomic CreateIbrlUser with on-chain allocation
 //! - DeleteUser with resource deallocation
 //! - RequestBanUser with resource deallocation
 //! - UpdateUser onchain (tunnel_id, tunnel_net, dz_ip) reallocations
@@ -9,6 +9,7 @@
 
 use doublezero_serviceability::{
     entrypoint::process_instruction,
+    error::DoubleZeroError,
     instructions::DoubleZeroInstruction,
     pda::{
         get_accesspass_pda, get_contributor_pda, get_device_pda, get_exchange_pda,
@@ -20,6 +21,7 @@ use doublezero_serviceability::{
         contributor::create::ContributorCreateArgs,
         device::{create::DeviceCreateArgs, update::DeviceUpdateArgs},
         exchange::create::ExchangeCreateArgs,
+        globalstate::setfeatureflags::SetFeatureFlagsArgs,
         location::create::LocationCreateArgs,
         multicastgroup::{
             allowlist::{
@@ -30,7 +32,7 @@ use doublezero_serviceability::{
             subscribe::UpdateMulticastGroupRolesArgs,
         },
         user::{
-            create::UserCreateArgs, delete::UserDeleteArgs, requestban::UserRequestBanArgs,
+            create::UserCreateIbrlArgs, delete::UserDeleteArgs, requestban::UserRequestBanArgs,
             update::UserUpdateArgs,
         },
     },
@@ -38,6 +40,7 @@ use doublezero_serviceability::{
     state::{
         accesspass::AccessPassType,
         device::DeviceType,
+        feature_flags::FeatureFlag,
         user::{TunnelFlags, UserCYOA, UserStatus, UserType},
     },
 };
@@ -258,7 +261,7 @@ async fn setup_user_onchain_allocation_test(
     )
     .await;
 
-    // CreateUser refuses a multicast user on a pass that lists no multicast group and no feed.
+    // CreateIbrlUser refuses a multicast user on a pass that lists no multicast group and no feed.
     if user_type == UserType::Multicast {
         let groups = create_multicast_groups(&mut banks_client, program_id, &payer, 1).await;
         let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
@@ -290,7 +293,7 @@ async fn setup_user_onchain_allocation_test(
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: client_ip.into(),
             user_type,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -333,8 +336,8 @@ async fn setup_user_onchain_allocation_test(
 // Atomic Create+Allocate+Activate Tests (Issue 2402)
 // ============================================================================
 
-/// Setup helper that does everything EXCEPT CreateUser.
-/// Returns all pubkeys needed to call CreateUser with atomic allocation.
+/// Setup helper that does everything EXCEPT CreateIbrlUser.
+/// Returns all pubkeys needed to call CreateIbrlUser with atomic allocation.
 async fn setup_user_infra_without_user(
     user_type: UserType,
     client_ip: [u8; 4],
@@ -575,7 +578,7 @@ async fn atomic_create_user_with_resources(
         banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: client_ip.into(),
             user_type,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -757,7 +760,7 @@ async fn test_delete_user_atomic_with_deallocation() {
 
     let _ = multicast_publisher_block_pubkey;
 
-    // CreateUser already activated the user atomically. Verify allocations exist.
+    // CreateIbrlUser already activated the user atomically. Verify allocations exist.
     let user_tunnel_before =
         get_resource_extension_data(&mut banks_client, user_tunnel_block_pubkey)
             .await
@@ -880,7 +883,7 @@ async fn test_request_ban_user_onchain_deallocation() {
     let _ = multicast_publisher_block_pubkey;
     let _ = accesspass_pubkey;
 
-    // CreateUser already activated the user atomically.
+    // CreateIbrlUser already activated the user atomically.
     let user_before = get_account_data(&mut banks_client, user_pubkey)
         .await
         .expect("User should exist")
@@ -1026,7 +1029,7 @@ async fn setup_activated_user_for_update(
     Pubkey,                           // accesspass_pubkey
     (Pubkey, Pubkey, Pubkey, Pubkey), // resource pubkeys
 ) {
-    // CreateUser activates atomically — no explicit ActivateUser needed.
+    // CreateIbrlUser activates atomically — no explicit ActivateUser needed.
     setup_user_onchain_allocation_test(UserType::IBRLWithAllocatedIP, client_ip).await
 }
 
@@ -1304,8 +1307,8 @@ async fn test_activate_sets_multicast_publisher_false_for_subscriber() {
         _,
     ) = setup_user_onchain_allocation_test(UserType::Multicast, client_ip).await;
 
-    // CreateUser created a Multicast user with no publisher subscriptions (passes
-    // is_publisher=false in CreateUser). CreatedAsPublisher should be unset.
+    // CreateIbrlUser created a Multicast user with no publisher subscriptions (passes
+    // is_publisher=false in CreateIbrlUser). CreatedAsPublisher should be unset.
     let user = get_account_data(&mut banks_client, user_pubkey)
         .await
         .expect("User should exist")
@@ -1374,7 +1377,7 @@ async fn test_delete_user_atomic_decrements_multicast_subscribers_count() {
     )
     .await;
 
-    // CreateUser already activated the user atomically with CreatedAsPublisher unset.
+    // CreateIbrlUser already activated the user atomically with CreatedAsPublisher unset.
     let _ = multicast_publisher_block_pubkey;
 
     // Step 2: Add user to subscriber allowlist, then subscribe as subscriber.
@@ -1427,7 +1430,7 @@ async fn test_delete_user_atomic_decrements_multicast_subscribers_count() {
     )
     .await;
 
-    // Device counters: set at CreateUser time (subscriber bucket), unchanged by subscribe.
+    // Device counters: set at CreateIbrlUser time (subscriber bucket), unchanged by subscribe.
     let device_mid = get_account_data(&mut banks_client, device_pubkey)
         .await
         .expect("Device should exist")
@@ -1435,7 +1438,7 @@ async fn test_delete_user_atomic_decrements_multicast_subscribers_count() {
         .unwrap();
     assert_eq!(
         device_mid.multicast_subscribers_count, 1,
-        "subscribers_count should be 1 (set at CreateUser)"
+        "subscribers_count should be 1 (set at CreateIbrlUser)"
     );
     assert_eq!(
         device_mid.multicast_publishers_count, 0,
@@ -1570,7 +1573,7 @@ async fn test_multicast_publisher_block_deallocation_and_reuse() {
         ),
     ) = setup_user_onchain_allocation_test(UserType::Multicast, client_ip).await;
 
-    // CreateUser already activated the user atomically.
+    // CreateIbrlUser already activated the user atomically.
 
     // Create + activate multicast group.
     let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
@@ -1783,7 +1786,7 @@ async fn test_multicast_publisher_block_deallocation_and_reuse() {
         &mut banks_client,
         recent_blockhash,
         program_id,
-        DoubleZeroInstruction::CreateUser(UserCreateArgs {
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
             client_ip: client_ip_2.into(),
             user_type: UserType::Multicast,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -1876,7 +1879,7 @@ async fn test_delete_user_atomic_decrements_subscribers_count_for_non_publisher(
         ),
     ) = setup_user_onchain_allocation_test(UserType::Multicast, client_ip).await;
 
-    // CreateUser activates atomically as a Multicast subscriber:
+    // CreateIbrlUser activates atomically as a Multicast subscriber:
     // CreatedAsPublisher unset, multicast_subscribers_count = 1.
 
     // Create + activate multicast group.
@@ -2032,4 +2035,178 @@ async fn test_delete_user_atomic_decrements_subscribers_count_for_non_publisher(
         device_after.multicast_publishers_count, 0,
         "publishers_count must remain 0 (CreatedAsPublisher never set)"
     );
+}
+
+async fn set_require_create_subscribe_user(
+    banks_client: &mut BanksClient,
+    payer: &solana_sdk::signature::Keypair,
+    program_id: Pubkey,
+    globalstate_pubkey: Pubkey,
+) {
+    let recent_blockhash = wait_for_new_blockhash(banks_client).await;
+    execute_transaction(
+        banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::SetFeatureFlags(SetFeatureFlagsArgs {
+            feature_flags: FeatureFlag::RequireCreateSubscribeUser.to_mask(),
+        }),
+        vec![AccountMeta::new(globalstate_pubkey, false)],
+        payer,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn try_create_ibrl_user(
+    banks_client: &mut BanksClient,
+    payer: &solana_sdk::signature::Keypair,
+    program_id: Pubkey,
+    globalstate_pubkey: Pubkey,
+    device_pubkey: Pubkey,
+    user_pubkey: Pubkey,
+    accesspass_pubkey: Pubkey,
+    resource_pubkeys: (Pubkey, Pubkey, Pubkey, Pubkey),
+    user_type: UserType,
+    client_ip: [u8; 4],
+) -> Result<(), BanksClientError> {
+    let (user_tunnel_block, multicast_publisher_block, tunnel_ids, dz_prefix_block) =
+        resource_pubkeys;
+    let recent_blockhash = wait_for_new_blockhash(banks_client).await;
+    try_execute_transaction(
+        banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::CreateIbrlUser(UserCreateIbrlArgs {
+            client_ip: client_ip.into(),
+            user_type,
+            cyoa_type: UserCYOA::GREOverDIA,
+            tunnel_endpoint: Ipv4Addr::UNSPECIFIED,
+            dz_prefix_count: 1,
+            ip_proof: None,
+        }),
+        vec![
+            AccountMeta::new(user_pubkey, false),
+            AccountMeta::new(device_pubkey, false),
+            AccountMeta::new(accesspass_pubkey, false),
+            AccountMeta::new(globalstate_pubkey, false),
+            AccountMeta::new(user_tunnel_block, false),
+            AccountMeta::new(multicast_publisher_block, false),
+            AccountMeta::new(tunnel_ids, false),
+            AccountMeta::new(dz_prefix_block, false),
+        ],
+        payer,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn test_create_ibrl_user_refuses_multicast_when_flag_set() {
+    let client_ip = [100, 0, 0, 30];
+    let (
+        mut banks_client,
+        payer,
+        program_id,
+        globalstate_pubkey,
+        device_pubkey,
+        user_pubkey,
+        accesspass_pubkey,
+        resource_pubkeys,
+    ) = setup_user_infra_without_user(UserType::Multicast, client_ip).await;
+
+    set_require_create_subscribe_user(&mut banks_client, &payer, program_id, globalstate_pubkey)
+        .await;
+
+    let err = try_create_ibrl_user(
+        &mut banks_client,
+        &payer,
+        program_id,
+        globalstate_pubkey,
+        device_pubkey,
+        user_pubkey,
+        accesspass_pubkey,
+        resource_pubkeys,
+        UserType::Multicast,
+        client_ip,
+    )
+    .await
+    .unwrap_err();
+    assert_custom_error(&err, DoubleZeroError::MulticastUserNeedsCreateSubscribe);
+    assert!(get_account_data(&mut banks_client, user_pubkey)
+        .await
+        .is_none());
+}
+
+#[tokio::test]
+async fn test_create_ibrl_user_refuses_existing_multicast_user_when_flag_set() {
+    let client_ip = [100, 0, 0, 31];
+    let (
+        mut banks_client,
+        payer,
+        program_id,
+        globalstate_pubkey,
+        device_pubkey,
+        user_pubkey,
+        accesspass_pubkey,
+        resource_pubkeys,
+    ) = setup_user_onchain_allocation_test(UserType::Multicast, client_ip).await;
+
+    set_require_create_subscribe_user(&mut banks_client, &payer, program_id, globalstate_pubkey)
+        .await;
+
+    let err = try_create_ibrl_user(
+        &mut banks_client,
+        &payer,
+        program_id,
+        globalstate_pubkey,
+        device_pubkey,
+        user_pubkey,
+        accesspass_pubkey,
+        resource_pubkeys,
+        UserType::Multicast,
+        client_ip,
+    )
+    .await
+    .unwrap_err();
+    assert_custom_error(&err, DoubleZeroError::MulticastUserNeedsCreateSubscribe);
+}
+
+#[tokio::test]
+async fn test_create_ibrl_user_accepts_ibrl_when_flag_set() {
+    let client_ip = [100, 0, 0, 32];
+    let (
+        mut banks_client,
+        payer,
+        program_id,
+        globalstate_pubkey,
+        device_pubkey,
+        user_pubkey,
+        accesspass_pubkey,
+        resource_pubkeys,
+    ) = setup_user_infra_without_user(UserType::IBRL, client_ip).await;
+
+    set_require_create_subscribe_user(&mut banks_client, &payer, program_id, globalstate_pubkey)
+        .await;
+
+    try_create_ibrl_user(
+        &mut banks_client,
+        &payer,
+        program_id,
+        globalstate_pubkey,
+        device_pubkey,
+        user_pubkey,
+        accesspass_pubkey,
+        resource_pubkeys,
+        UserType::IBRL,
+        client_ip,
+    )
+    .await
+    .unwrap();
+
+    let user = get_account_data(&mut banks_client, user_pubkey)
+        .await
+        .expect("User should exist")
+        .get_user()
+        .unwrap();
+    assert_eq!(user.status, UserStatus::Activated);
 }

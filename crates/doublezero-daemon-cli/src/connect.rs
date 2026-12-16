@@ -19,7 +19,7 @@ use doublezero_sdk::{
             subscribe_feed::SubscribeFeedCommand,
             unsubscribe_feed::UnsubscribeFeedCommand,
         },
-        user::{create::CreateUserCommand, create_subscribe::CreateSubscribeUserCommand},
+        user::{create::CreateIbrlUserCommand, create_subscribe::CreateSubscribeUserCommand},
     },
     Device, DeviceStatus, DeviceType, Exchange, Feed, MulticastGroup, MulticastGroupStatus, User,
     UserCYOA, UserStatus, UserType,
@@ -205,7 +205,7 @@ enum FeedJoinUser {
 ///    A pass at the exact PDA flagged `allow_multiple_ip` is refused too, for a weaker reason:
 ///    the PDA it sits at already settles which address it names, but its issuer marked it
 ///    reusable across addresses, and the program declines to read that as an attestation of any
-///    one of them. This is the predicate `create_user` applies
+///    one of them. This is the predicate the user create processors apply
 ///    to decide whether an RFC-27 proof is still required (`accesspass_is_ip_bound`); matching
 ///    it here is what turns a late `IpOwnershipProofRequired` into an up-front diagnostic for
 ///    the case the flag exists to serve, a host with no obtainable proof.
@@ -263,15 +263,15 @@ async fn resolve_connect_client_ip_with<D: DaemonClient, L: LedgerClient, W: Wri
             return Err(eyre::eyre!(
                 "--client-ip requires an AccessPass that is not flagged allow_multiple_ip: such \
                  a pass authorizes any address, so it does not attest the one named here, and \
-                 `create_user` would still require an RFC-27 proof. Connect without --client-ip \
+                 the program would still require an RFC-27 proof. Connect without --client-ip \
                  to use the address the daemon discovered."
             ));
         }
         Some(_) => {}
     }
 
-    // The gate has to predict what `create_user` will evaluate, and what it evaluates is the
-    // pass the *transaction* attaches — which `CreateUserCommand` resolves with
+    // The gate has to predict what `create_ibrl_user` will evaluate, and what it evaluates is the
+    // pass the *transaction* attaches — which `CreateIbrlUserCommand` resolves with
     // `ResolveAccessPassCommand`, preferring the dynamic (0.0.0.0) PDA whenever one exists. A payer
     // holding both passes would clear the check above on the exact one and then have the dynamic
     // one sent, where `accesspass_is_ip_bound` is false and the proof is required after all:
@@ -479,7 +479,7 @@ fn proof_user_type(mode: &ParsedDzMode) -> UserType {
 /// and an `--unsubscribe-feed`-only invocation creates nothing at all. Neither attaches a proof,
 /// so neither may fail on one: fetching up front would let a verification problem take an
 /// already-working host offline on a run that would never have used the answer. The fetch
-/// therefore happens at the four points that actually call `create_user` /
+/// therefore happens at the four points that actually call `create_ibrl_user` /
 /// `create_subscribe_user`, and nowhere else.
 ///
 /// **Cached on purpose.** The proof binds `user_type`, and the several creation paths a multicast
@@ -2304,7 +2304,7 @@ impl Connect {
                     None => None,
                 };
 
-                let res = ledger.create_user(CreateUserCommand {
+                let res = ledger.create_ibrl_user(CreateIbrlUserCommand {
                     user_type,
                     device_pk,
                     cyoa_type: UserCYOA::GREOverDIA,
@@ -3582,7 +3582,7 @@ mod tests {
             // The status mock returns daemon service entries only for service
             // types tracked in `provisioned_services`. This simulates the daemon's
             // reconciler: a service only appears in the status after it has been
-            // provisioned. Test helpers (expect_create_user, etc.) add entries to
+            // provisioned. Test helpers (expect_create_ibrl_user, etc.) add entries to
             // `provisioned_services` when they simulate successful onchain txs.
             let status_provisioned = fixture.provisioned_services.clone();
             fixture.daemon.expect_status().returning_st(move || {
@@ -3942,33 +3942,33 @@ mod tests {
                 .returning_st(move || Ok(globalstate.clone()));
         }
 
-        pub fn expect_create_user(&mut self, pk: Pubkey, user: &User) {
-            self.expect_create_user_with_tenant(pk, user, Some(self.default_tenant_pk));
+        pub fn expect_create_ibrl_user(&mut self, pk: Pubkey, user: &User) {
+            self.expect_create_ibrl_user_with_tenant(pk, user, Some(self.default_tenant_pk));
         }
 
-        pub fn expect_create_user_with_tenant(
+        pub fn expect_create_ibrl_user_with_tenant(
             &mut self,
             pk: Pubkey,
             user: &User,
             tenant_pk: Option<Pubkey>,
         ) {
-            self.expect_create_user_with_tenant_and_proof(pk, user, tenant_pk, None);
+            self.expect_create_ibrl_user_with_tenant_and_proof(pk, user, tenant_pk, None);
         }
 
         /// The RFC-27 variant: asserts the exact proof the command carries, so a test can pin
         /// that the proof the verification service returned is the one that reaches the SDK.
-        pub fn expect_create_user_with_tenant_and_proof(
+        pub fn expect_create_ibrl_user_with_tenant_and_proof(
             &mut self,
             pk: Pubkey,
             user: &User,
             tenant_pk: Option<Pubkey>,
             ip_proof: Option<IpOwnershipProof>,
         ) {
-            self.expect_create_user_with_accesspass(pk, user, tenant_pk, None, ip_proof);
+            self.expect_create_ibrl_user_with_accesspass(pk, user, tenant_pk, None, ip_proof);
         }
 
         /// The `--access-pass` variant: asserts the pass the command selects as well.
-        pub fn expect_create_user_with_accesspass(
+        pub fn expect_create_ibrl_user_with_accesspass(
             &mut self,
             pk: Pubkey,
             user: &User,
@@ -3976,7 +3976,7 @@ mod tests {
             accesspass_pk: Option<Pubkey>,
             ip_proof: Option<IpOwnershipProof>,
         ) {
-            let expected_create_user_command = CreateUserCommand {
+            let expected_create_user_command = CreateIbrlUserCommand {
                 user_type: user.user_type,
                 device_pk: user.device_pk,
                 cyoa_type: UserCYOA::GREOverDIA,
@@ -3991,7 +3991,7 @@ mod tests {
             let provisioned = self.provisioned_services.clone();
             let user = user.clone();
             self.ledger
-                .expect_create_user()
+                .expect_create_ibrl_user()
                 .times(1)
                 .with(predicate::eq(expected_create_user_command))
                 .returning_st(move |_| {
@@ -4404,7 +4404,7 @@ mod tests {
             let (device2_pk, _device2) = fixture.add_device(DeviceType::Hybrid, 110, true);
             let user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, Some(tenant_pk));
+            fixture.expect_create_ibrl_user_with_tenant(user_pk, &user, Some(tenant_pk));
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -4477,7 +4477,7 @@ mod tests {
             let user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
             let payer = fixture.ledger.get_payer();
             let proof = test_proof(payer, user.client_ip, UserType::IBRL);
-            fixture.expect_create_user_with_tenant_and_proof(
+            fixture.expect_create_ibrl_user_with_tenant_and_proof(
                 Pubkey::new_unique(),
                 &user,
                 Some(tenant_pk),
@@ -4558,9 +4558,13 @@ mod tests {
             fixture.add_device(DeviceType::Hybrid, 110, true);
 
             let user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            // `expect_create_user_with_tenant` pins `ip_proof: None`, so this test fails if the
-            // fallback ever starts attaching something.
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &user, Some(tenant_pk));
+            // `expect_create_ibrl_user_with_tenant` pins `ip_proof: None`, so this test fails if
+            // the fallback ever starts attaching something.
+            fixture.expect_create_ibrl_user_with_tenant(
+                Pubkey::new_unique(),
+                &user,
+                Some(tenant_pk),
+            );
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -4601,7 +4605,11 @@ mod tests {
             fixture.add_device(DeviceType::Hybrid, 110, true);
 
             let user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &user, Some(tenant_pk));
+            fixture.expect_create_ibrl_user_with_tenant(
+                Pubkey::new_unique(),
+                &user,
+                Some(tenant_pk),
+            );
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -4676,7 +4684,7 @@ mod tests {
             let (_, tenant) = fixture.add_tenant("proof-tenant");
             fixture.add_device(DeviceType::Hybrid, 100, true);
             fixture.add_device(DeviceType::Hybrid, 110, true);
-            // No create_user expectation: reaching the ledger at all is the failure.
+            // No create_ibrl_user expectation: reaching the ledger at all is the failure.
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -4713,7 +4721,7 @@ mod tests {
             let (device2_pk, _device2) = fixture.add_device(DeviceType::Edge, 110, true);
             let user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, Some(tenant_pk));
+            fixture.expect_create_ibrl_user_with_tenant(user_pk, &user, Some(tenant_pk));
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -4799,7 +4807,11 @@ mod tests {
 
             let (device1_pk, _device1) = fixture.add_device(DeviceType::Hybrid, 100, true);
             let user = fixture.create_user(UserType::IBRLWithAllocatedIP, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &user, Some(tenant_pk));
+            fixture.expect_create_ibrl_user_with_tenant(
+                Pubkey::new_unique(),
+                &user,
+                Some(tenant_pk),
+            );
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -4828,7 +4840,11 @@ mod tests {
 
             let (device1_pk, _device1) = fixture.add_device(DeviceType::Edge, 100, true);
             let user = fixture.create_user(UserType::IBRLWithAllocatedIP, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &user, Some(tenant_pk));
+            fixture.expect_create_ibrl_user_with_tenant(
+                Pubkey::new_unique(),
+                &user,
+                Some(tenant_pk),
+            );
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -5728,7 +5744,7 @@ mod tests {
             // Test that adding an IBRL tunnel with an existing multicast succeeds on a DIFFERENT device
             // (concurrent tunnels from same client IP must go to different devices)
             let ibrl_user = fixture.create_user(UserType::IBRL, device2_pk, "1.2.3.4");
-            fixture.expect_create_user(Pubkey::new_unique(), &ibrl_user);
+            fixture.expect_create_ibrl_user(Pubkey::new_unique(), &ibrl_user);
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -5804,7 +5820,7 @@ mod tests {
             // IBRL user should go to a DIFFERENT device than the existing Multicast user
             // (concurrent tunnels from same client IP must go to different devices)
             let ibrl_user = fixture.create_user(UserType::IBRL, device2_pk, "1.2.3.4");
-            fixture.expect_create_user(Pubkey::new_unique(), &ibrl_user);
+            fixture.expect_create_ibrl_user(Pubkey::new_unique(), &ibrl_user);
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -5941,7 +5957,7 @@ mod tests {
                 .unwrap()
                 .insert(device_pk, device.clone());
             let user = fixture.create_user(UserType::IBRL, device_pk, "1.2.3.4");
-            fixture.expect_create_user(Pubkey::new_unique(), &user);
+            fixture.expect_create_ibrl_user(Pubkey::new_unique(), &user);
 
             let (result, output) = run(&fixture, ibrl_on_device(&device.code)).await;
             assert!(result.is_ok(), "{result:?}\n{output}");
@@ -6017,7 +6033,7 @@ mod tests {
             fixture.ledger.expect_get_globalstate().times(0);
             let (device_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
             let user = fixture.create_user(UserType::IBRL, device_pk, "1.2.3.4");
-            fixture.expect_create_user(Pubkey::new_unique(), &user);
+            fixture.expect_create_ibrl_user(Pubkey::new_unique(), &user);
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -6046,7 +6062,7 @@ mod tests {
             // Second device: has capacity (higher latency, but the only eligible device)
             let (device2_pk, _device2) = fixture.add_device(DeviceType::Hybrid, 200, true);
             let user = fixture.create_user(UserType::IBRL, device2_pk, "1.2.3.4");
-            fixture.expect_create_user(Pubkey::new_unique(), &user);
+            fixture.expect_create_ibrl_user(Pubkey::new_unique(), &user);
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -6061,7 +6077,8 @@ mod tests {
             };
 
             let (result, _) = run(&fixture, command).await;
-            // The mock expects create_user to be called with device2_pk (via expect_create_user).
+            // The mock expects create_ibrl_user to be called with device2_pk
+            // (via expect_create_ibrl_user).
             // If device1 is incorrectly selected, the mock predicate mismatch causes Err, caught here.
             assert!(
                 result.is_ok(),
@@ -6408,7 +6425,7 @@ mod tests {
             // Create an IBRL user for the same IP on a DIFFERENT device
             // (concurrent tunnels from same client IP must go to different devices)
             let ibrl_user = fixture.create_user(UserType::IBRL, device2_pk, "1.2.3.4");
-            fixture.expect_create_user(Pubkey::new_unique(), &ibrl_user);
+            fixture.expect_create_ibrl_user(Pubkey::new_unique(), &ibrl_user);
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -6457,7 +6474,7 @@ mod tests {
             let (device1_pk, _device1) = fixture.add_device(DeviceType::Hybrid, 100, true);
             let user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
             let user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(user_pk, &user, Some(tenant_pk));
+            fixture.expect_create_ibrl_user_with_tenant(user_pk, &user, Some(tenant_pk));
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -6668,7 +6685,7 @@ mod tests {
     }
 
     /// On a fresh IP the feeds choose the metro; with no eligible device there, the command fails
-    /// before creating anything (no create_user expectation is set, so a create would panic).
+    /// before creating anything (no create_ibrl_user expectation is set, so a create would panic).
     #[test]
     fn test_connect_command_subscribe_feed_wrong_metro_creates_nothing() {
         block_on(async {
@@ -6838,7 +6855,7 @@ mod tests {
     }
 
     /// Machine C: every purchased feed is full and this machine holds none, so the connect fails
-    /// and creates nothing. No create_user or subscribe_feed expectation is set, so either call
+    /// and creates nothing. No create_ibrl_user or subscribe_feed expectation is set, so either call
     /// would panic the mock.
     #[test]
     fn test_connect_command_bare_fails_when_every_seat_is_full() {
@@ -6860,7 +6877,7 @@ mod tests {
         });
     }
 
-    /// No create_user or subscribe_feed expectation is set, so either call would panic the mock.
+    /// No create_ibrl_user or subscribe_feed expectation is set, so either call would panic the mock.
     #[test]
     fn test_connect_command_bare_refuses_a_full_pass_before_the_create() {
         block_on(async {
@@ -6937,7 +6954,7 @@ mod tests {
         });
     }
 
-    /// No create_user or subscribe_feed expectation is set, so either call would panic the mock.
+    /// No create_ibrl_user or subscribe_feed expectation is set, so either call would panic the mock.
     #[test]
     fn test_connect_command_subscribe_feed_refuses_full_feeds_before_the_create() {
         block_on(async {
@@ -6958,7 +6975,7 @@ mod tests {
         });
     }
 
-    /// No create_user or subscribe_feed expectation is set, so either call would panic the mock.
+    /// No create_ibrl_user or subscribe_feed expectation is set, so either call would panic the mock.
     #[test]
     fn test_connect_command_subscribe_feed_refuses_a_full_pass_before_the_create() {
         block_on(async {
@@ -7170,7 +7187,7 @@ mod tests {
         });
     }
 
-    /// No create_user expectation is set, so a create would panic the mock.
+    /// No create_ibrl_user expectation is set, so a create would panic the mock.
     #[test]
     fn test_connect_command_subscribe_feed_refuses_a_pass_that_create_user_would_refuse() {
         block_on(async {
@@ -7942,7 +7959,7 @@ mod tests {
             // Each expectation pins the proof its own creation must carry, so a proof bound to
             // the other leg's `user_type` fails the test rather than the chain.
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant_and_proof(
+            fixture.expect_create_ibrl_user_with_tenant_and_proof(
                 Pubkey::new_unique(),
                 &ibrl_user,
                 None,
@@ -8124,7 +8141,7 @@ mod tests {
 
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
             let ibrl_user_pk = Pubkey::new_unique();
-            fixture.expect_create_user_with_tenant(ibrl_user_pk, &ibrl_user, None);
+            fixture.expect_create_ibrl_user_with_tenant(ibrl_user_pk, &ibrl_user, None);
             let mcast_user = fixture.create_user(UserType::Multicast, device2_pk, "1.2.3.4");
             fixture.expect_create_subscribe_user(
                 Pubkey::new_unique(),
@@ -8172,7 +8189,7 @@ mod tests {
             fixture.expect_qa_allowlist(vec![]);
 
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            fixture.expect_create_ibrl_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
             let mcast_user = fixture.create_user(UserType::Multicast, device2_pk, "1.2.3.4");
             fixture.expect_create_subscribe_user(
                 Pubkey::new_unique(),
@@ -8226,7 +8243,7 @@ mod tests {
             let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
             fixture.add_device(DeviceType::Hybrid, 110, true);
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            fixture.expect_create_ibrl_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
 
             let command = Connect {
                 dz_mode: Some(DzMode::IBRL {
@@ -8274,7 +8291,7 @@ mod tests {
             let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
             fixture.add_device(DeviceType::Hybrid, 110, true);
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            fixture.expect_create_ibrl_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
 
             let (result, output) = run(&fixture, ibrl_connect()).await;
             assert!(result.is_ok(), "{:?}", result.err());
@@ -8299,7 +8316,7 @@ mod tests {
             let mcast_user = fixture.create_user(UserType::Multicast, device2_pk, "1.2.3.4");
             fixture.add_user(&mcast_user);
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            fixture.expect_create_ibrl_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
 
             let (result, output) = run(&fixture, ibrl_connect()).await;
             assert!(result.is_ok(), "{:?}", result.err());
@@ -8321,7 +8338,7 @@ mod tests {
 
             let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            fixture.expect_create_ibrl_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
 
             let (result, output) = run(&fixture, ibrl_connect()).await;
             assert!(result.is_ok(), "{:?}", result.err());
@@ -8350,7 +8367,7 @@ mod tests {
             let (device2_pk, _) = fixture.add_device(DeviceType::Hybrid, 110, true);
 
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            fixture.expect_create_ibrl_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
 
             let mcast_user = fixture.create_user(UserType::Multicast, device2_pk, "1.2.3.4");
             fixture.expect_create_subscribe_user(
@@ -8383,7 +8400,7 @@ mod tests {
             fixture.add_device(DeviceType::Hybrid, 110, true);
 
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            fixture.expect_create_ibrl_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
 
             let (result, output) = run(&fixture, bare_connect()).await;
             assert!(result.is_ok(), "{:?}", result.err());
@@ -8398,7 +8415,7 @@ mod tests {
     }
 
     /// Epoch expiry gates unicast only, so the multicast leg still runs. Any
-    /// `create_user` call would panic the mock.
+    /// `create_ibrl_user` call would panic the mock.
     #[test]
     fn test_connect_bare_expired_accesspass_skips_ibrl_runs_multicast() {
         block_on(async {
@@ -8468,7 +8485,7 @@ mod tests {
             let mut fixture = TestFixture::new_with_failing_enable();
             let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            fixture.expect_create_ibrl_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
 
             let (result, output) = run(&fixture, bare_connect()).await;
             assert!(result.is_ok(), "{:?}", result.err());
@@ -8508,7 +8525,7 @@ mod tests {
                 .expect_resolve_accesspass()
                 .returning_st(move |_, _| Ok(Some(accesspass.lock().unwrap().clone())));
 
-            // No create_user expectation: reaching one would be the bug.
+            // No create_ibrl_user expectation: reaching one would be the bug.
             let command = Connect {
                 client_ip: Some(PINNED),
                 ..Default::default()
@@ -8659,7 +8676,7 @@ mod tests {
                 fixture.add_selected_accesspass(Ipv4Addr::UNSPECIFIED, AccessPassType::Prepaid);
 
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            fixture.expect_create_ibrl_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
 
             let command = Connect {
                 access_pass: Some(selected_pk),
@@ -8758,8 +8775,8 @@ mod tests {
 
             fixture
                 .ledger
-                .expect_create_user()
-                .returning(|_| Err(eyre::eyre!("simulated create_user failure")));
+                .expect_create_ibrl_user()
+                .returning(|_| Err(eyre::eyre!("simulated create_ibrl_user failure")));
 
             let mcast_user = fixture.create_user(UserType::Multicast, device1_pk, "1.2.3.4");
             fixture.expect_create_subscribe_user(
@@ -8795,7 +8812,7 @@ mod tests {
 
             let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
             let ibrl_user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
+            fixture.expect_create_ibrl_user_with_tenant(Pubkey::new_unique(), &ibrl_user, None);
 
             let (result, output) = run(&fixture, bare_connect()).await;
             assert!(result.is_err(), "{output}");
@@ -8821,7 +8838,7 @@ mod tests {
     /// UNSPECIFIED fallback. That value is legal onchain and the controller reads it as the
     /// device public IP, so writing it would silently put the multicast tunnel on the same
     /// underlay source address as the IBRL tunnel that took the last endpoint. It must fail
-    /// instead — the mock has no `create_user` expectation, so a create here panics the test.
+    /// instead — the mock has no `create_ibrl_user` expectation, so a create here panics the test.
     #[test]
     fn test_connect_bare_with_device_rejects_a_starved_endpoint_instead_of_writing_unspecified() {
         block_on(async {
@@ -8862,7 +8879,11 @@ mod tests {
             let (device1_pk, _) = fixture.add_device(DeviceType::Hybrid, 100, true);
 
             let user = fixture.create_user(UserType::IBRLWithAllocatedIP, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant(Pubkey::new_unique(), &user, Some(tenant_pk));
+            fixture.expect_create_ibrl_user_with_tenant(
+                Pubkey::new_unique(),
+                &user,
+                Some(tenant_pk),
+            );
 
             let command = Connect {
                 tenant: Some(tenant.code.clone()),
@@ -9038,7 +9059,7 @@ mod tests {
         }
 
         /// Holding both passes is the case where the gate's predicate and the transaction's
-        /// disagree: `CreateUserCommand` resolves the account with `ResolveAccessPassCommand`, which
+        /// disagree: `CreateIbrlUserCommand` resolves the account with `ResolveAccessPassCommand`, which
         /// prefers the dynamic PDA, so admitting this would fail onchain with
         /// `IpOwnershipProofRequired` after the user was already created.
         #[tokio::test]
@@ -9061,8 +9082,8 @@ mod tests {
         }
 
         /// A pass stored at the exact PDA but flagged `allow_multiple_ip` is the predicate
-        /// `create_user` uses to decide whether an RFC-27 proof is still required: admitting
-        /// it here would push the failure to `IpOwnershipProofRequired` after the enable,
+        /// the user create processors use to decide whether an RFC-27 proof is still required:
+        /// admitting it here would push the failure to `IpOwnershipProofRequired` after the enable,
         /// instead of naming the problem now.
         ///
         /// The refusal must not be the one for an absent pass. The pass exists, and what the
@@ -9237,7 +9258,7 @@ mod tests {
             let user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
             let payer = fixture.ledger.get_payer();
             let proof = test_proof(payer, user.client_ip, UserType::IBRL);
-            fixture.expect_create_user_with_tenant_and_proof(
+            fixture.expect_create_ibrl_user_with_tenant_and_proof(
                 Pubkey::new_unique(),
                 &user,
                 None,
@@ -9283,7 +9304,7 @@ mod tests {
             );
 
             let user = fixture.create_user(UserType::IBRL, device1_pk, "1.2.3.4");
-            fixture.expect_create_user_with_tenant_and_proof(
+            fixture.expect_create_ibrl_user_with_tenant_and_proof(
                 Pubkey::new_unique(),
                 &user,
                 None,
@@ -9345,7 +9366,7 @@ mod tests {
                 .returning_st(move |_, _| Ok(Some(accesspass.lock().unwrap().clone())));
 
             let user = fixture.create_user(UserType::IBRL, device1_pk, "5.6.7.8");
-            fixture.expect_create_user_with_tenant_and_proof(
+            fixture.expect_create_ibrl_user_with_tenant_and_proof(
                 Pubkey::new_unique(),
                 &user,
                 None,

@@ -15,7 +15,7 @@ use doublezero_sdk::{
             subscribe::UpdateMulticastGroupRolesCommand, subscribe_feed::SubscribeFeedCommand,
             unsubscribe_feed::UnsubscribeFeedCommand,
         },
-        user::{create::CreateUserCommand, create_subscribe::CreateSubscribeUserCommand},
+        user::{create::CreateIbrlUserCommand, create_subscribe::CreateSubscribeUserCommand},
     },
     Device, Exchange, Feed, GlobalState, MulticastGroup, Tenant, User,
 };
@@ -74,7 +74,7 @@ pub trait LedgerClient: Send + Sync {
     /// The current DZ ledger epoch (used for AccessPass expiry enforcement).
     fn get_epoch(&self) -> eyre::Result<u64>;
 
-    /// Find the AccessPass `create_user` will attach for a user at `client_ip`: the payer's
+    /// Find the AccessPass `create_ibrl_user` will attach for a user at `client_ip`: the payer's
     /// dynamic (0.0.0.0) pass when one exists, otherwise the pass at `client_ip`.
     fn resolve_accesspass(
         &self,
@@ -108,7 +108,7 @@ pub trait LedgerClient: Send + Sync {
     fn list_multicastgroup(&self) -> eyre::Result<HashMap<Pubkey, MulticastGroup>>;
 
     /// Create a unicast user account; returns the new user's pubkey.
-    fn create_user(&self, cmd: CreateUserCommand) -> eyre::Result<Pubkey>;
+    fn create_ibrl_user(&self, cmd: CreateIbrlUserCommand) -> eyre::Result<Pubkey>;
 
     /// Create a multicast user account with its groups and feeds. Returns the new user's pubkey
     /// and the feeds that did not fit the transaction, which SubscribeFeed must still join.

@@ -105,7 +105,7 @@ use crate::{
             delete::process_topology_delete,
         },
         user::{
-            check_access_pass::process_check_access_pass_user, create::process_create_user,
+            check_access_pass::process_check_access_pass_user, create::process_create_ibrl_user,
             create_subscribe::process_create_subscribe_user, delete::process_delete_user,
             requestban::process_request_ban_user, set_bgp_status::process_set_bgp_status_user,
             update::process_update_user,
@@ -177,8 +177,8 @@ pub fn process_instruction(
         DoubleZeroInstruction::CreateLink(value) => {
             process_create_link(program_id, accounts, &value)?
         }
-        DoubleZeroInstruction::CreateUser(value) => {
-            process_create_user(program_id, accounts, &value)?
+        DoubleZeroInstruction::CreateIbrlUser(value) => {
+            process_create_ibrl_user(program_id, accounts, &value)?
         }
         DoubleZeroInstruction::ActivateLink()
         | DoubleZeroInstruction::ActivateDevice()

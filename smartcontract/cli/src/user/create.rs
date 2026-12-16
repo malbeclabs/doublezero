@@ -11,7 +11,7 @@ use doublezero_sdk::{
         accesspass::get::ResolveAccessPassCommand,
         device::get::GetDeviceCommand,
         tenant::get::GetTenantCommand,
-        user::{create::CreateUserCommand, get::GetUserCommand},
+        user::{create::CreateIbrlUserCommand, get::GetUserCommand},
     },
     UserCYOA, UserType,
 };
@@ -19,7 +19,7 @@ use solana_sdk::pubkey::Pubkey;
 use std::{io::Write, net::Ipv4Addr};
 
 #[derive(Args, Debug)]
-pub struct CreateUserCliCommand {
+pub struct CreateIbrlUserCliCommand {
     /// Device Pubkey or code to associate with the user
     #[arg(long, value_parser = validate_pubkey_or_code)]
     pub device: String,
@@ -37,7 +37,7 @@ pub struct CreateUserCliCommand {
     pub wait: bool,
 }
 
-impl CreateUserCliCommand {
+impl CreateIbrlUserCliCommand {
     pub async fn execute<C: CliCommand, W: Write>(
         self,
         _ctx: &CliContext,
@@ -97,7 +97,7 @@ impl CreateUserCliCommand {
             },
         };
 
-        let (signature, pubkey) = client.create_user(CreateUserCommand {
+        let (signature, pubkey) = client.create_ibrl_user(CreateIbrlUserCommand {
             user_type: if self.allocate_addr {
                 UserType::IBRLWithAllocatedIP
             } else {
@@ -133,7 +133,7 @@ mod tests {
     use doublezero_sdk::{
         commands::{
             accesspass::get::ResolveAccessPassCommand, device::get::GetDeviceCommand,
-            user::create::CreateUserCommand,
+            user::create::CreateIbrlUserCommand,
         },
         AccountType, Device, DeviceStatus, DeviceType, UserCYOA, UserType,
     };
@@ -145,7 +145,7 @@ mod tests {
     use solana_sdk::{pubkey::Pubkey, signature::Signature};
     use std::net::Ipv4Addr;
 
-    use crate::{tests::utils::create_test_client, user::create::CreateUserCliCommand};
+    use crate::{tests::utils::create_test_client, user::create::CreateIbrlUserCliCommand};
 
     #[test]
     fn test_cli_user_create() {
@@ -236,8 +236,8 @@ mod tests {
             .returning(move |_| Ok(Some((accesspass_pubkey, accesspass.clone()))));
 
         client
-            .expect_create_user()
-            .with(predicate::eq(CreateUserCommand {
+            .expect_create_ibrl_user()
+            .with(predicate::eq(CreateIbrlUserCommand {
                 user_type: UserType::IBRL,
                 device_pk: device_pubkey,
                 cyoa_type: UserCYOA::GREOverDIA,
@@ -254,7 +254,7 @@ mod tests {
         let mut output = Vec::new();
         let ctx = cli_context_default_for_tests();
         let res = block_on(
-            CreateUserCliCommand {
+            CreateIbrlUserCliCommand {
                 device: "device1".to_string(),
                 client_ip: [100, 0, 0, 1].into(),
                 allocate_addr: false,

@@ -8,10 +8,10 @@ use crate::{
 use doublezero_ip_proof::IpOwnershipProof;
 use doublezero_serviceability::{
     pda::{get_permission_pda, get_user_pda},
-    processors::user::create::UserCreateArgs,
+    processors::user::create::UserCreateIbrlArgs,
     state::user::{UserCYOA, UserType},
 };
-use doublezero_serviceability_instruction::user::create_user;
+use doublezero_serviceability_instruction::user::create_ibrl_user;
 use solana_sdk::{
     instruction::{AccountMeta, Instruction},
     pubkey::Pubkey,
@@ -19,14 +19,14 @@ use solana_sdk::{
 };
 use std::net::Ipv4Addr;
 
-/// Adds the payer's Permission PDA to a `CreateUser` instruction when the payer holds a
+/// Adds the payer's Permission PDA to a `CreateIbrlUser` instruction when the payer holds a
 /// Permission account, and leaves the instruction as built otherwise.
 ///
 /// The program checks the payer's FOUNDATION, QA and SENTINEL grants on user creation through
 /// this account, so a payer that holds one must send it once `RequirePermissionAccounts` is set.
 /// A payer without a Permission account, which is every ordinary user, sends the layout it has
 /// always sent. That layout works with every program version, while a program that predates the
-/// Permission account on `CreateUser` reads the extra account as the optional tenant.
+/// Permission account on `CreateIbrlUser` reads the extra account as the optional tenant.
 ///
 /// The account goes after `[payer, system]` and before the Instructions sysvar that an RFC-27
 /// proof adds, because the program peels the sysvar first and then the Permission account.
@@ -53,7 +53,7 @@ fn with_payer_permission(
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub struct CreateUserCommand {
+pub struct CreateIbrlUserCommand {
     pub user_type: UserType,
     pub device_pk: Pubkey,
     pub cyoa_type: UserCYOA,
@@ -70,12 +70,12 @@ pub struct CreateUserCommand {
     pub ip_proof: Option<IpOwnershipProof>,
 }
 
-impl CreateUserCommand {
+impl CreateIbrlUserCommand {
     pub fn execute(&self, client: &dyn DoubleZeroClient) -> eyre::Result<(Signature, Pubkey)> {
         let accesspass_pk = match self.accesspass_pk {
             Some(accesspass_pk) => accesspass_pk,
             // ResolveAccessPassCommand prefers a shared dynamic (UNSPECIFIED) pass and falls
-            // back to the exact client-IP pass, matching the onchain create_user path.
+            // back to the exact client-IP pass, matching the onchain create_ibrl_user path.
             None => {
                 ResolveAccessPassCommand {
                     client_ip: self.client_ip,
@@ -110,14 +110,14 @@ impl CreateUserCommand {
             )
         })?;
 
-        let ix = create_user(
+        let ix = create_ibrl_user(
             &program_id,
             &client.get_payer(),
             &self.device_pk,
             &accesspass_pk,
             dz_prefix_count_u8,
             self.tenant_pk,
-            UserCreateArgs {
+            UserCreateIbrlArgs {
                 user_type: self.user_type,
                 cyoa_type: self.cyoa_type,
                 client_ip: self.client_ip,
@@ -137,7 +137,7 @@ impl CreateUserCommand {
                     self.user_type as u8,
                     ix,
                 )?;
-                // The Ed25519 verification comes first and `CreateUser` last.
+                // The Ed25519 verification comes first and `CreateIbrlUser` last.
                 if let Some(create) = instructions.pop() {
                     instructions.push(with_payer_permission(client, create, true)?);
                 }
@@ -153,14 +153,14 @@ impl CreateUserCommand {
 #[cfg(test)]
 mod tests {
     use crate::{
-        commands::user::create::CreateUserCommand,
+        commands::user::create::CreateIbrlUserCommand,
         tests::utils::{create_test_client, create_test_client_with_ip_verifier},
         DoubleZeroClient,
     };
     use doublezero_ip_proof::IpOwnershipProof;
     use doublezero_serviceability::{
         pda::{get_accesspass_pda, get_permission_pda},
-        processors::user::create::UserCreateArgs,
+        processors::user::create::UserCreateIbrlArgs,
         state::{
             accesspass::{AccessPass, AccessPassStatus, AccessPassType},
             accountdata::AccountData,
@@ -170,7 +170,7 @@ mod tests {
         },
     };
     use doublezero_serviceability_instruction::{
-        ip_proof::with_ed25519_verification, user::create_user,
+        ip_proof::with_ed25519_verification, user::create_ibrl_user,
     };
     use mockall::predicate;
     use solana_sdk::{
@@ -235,14 +235,14 @@ mod tests {
             .with(predicate::eq(device_pk))
             .returning(move |_| Ok(AccountData::Device(device.clone())));
 
-        let expected = create_user(
+        let expected = create_ibrl_user(
             &program_id,
             &payer,
             &device_pk,
             &accesspass_pubkey,
             1,
             None,
-            UserCreateArgs {
+            UserCreateIbrlArgs {
                 user_type: UserType::IBRLWithAllocatedIP,
                 cyoa_type: UserCYOA::GREOverDIA,
                 client_ip,
@@ -257,7 +257,7 @@ mod tests {
             .with(predicate::eq(expected))
             .returning(|_| Ok(Signature::new_unique()));
 
-        let res = CreateUserCommand {
+        let res = CreateIbrlUserCommand {
             user_type: UserType::IBRLWithAllocatedIP,
             device_pk,
             cyoa_type: UserCYOA::GREOverDIA,
@@ -293,14 +293,14 @@ mod tests {
             .with(predicate::eq(device_pk))
             .returning(move |_| Ok(AccountData::Device(device.clone())));
 
-        let expected = create_user(
+        let expected = create_ibrl_user(
             &program_id,
             &payer,
             &device_pk,
             &accesspass_pk,
             1,
             None,
-            UserCreateArgs {
+            UserCreateIbrlArgs {
                 user_type: UserType::IBRLWithAllocatedIP,
                 cyoa_type: UserCYOA::GREOverDIA,
                 client_ip,
@@ -315,7 +315,7 @@ mod tests {
             .with(predicate::eq(expected))
             .returning(|_| Ok(Signature::new_unique()));
 
-        let res = CreateUserCommand {
+        let res = CreateIbrlUserCommand {
             accesspass_pk: Some(accesspass_pk),
             ..command(client_ip, device_pk, None)
         }
@@ -339,14 +339,14 @@ mod tests {
         seed_accesspass_and_device(&mut client, program_id, payer, device_pk, client_ip);
 
         let proof = proof_for(&verifier, payer, client_ip);
-        let expected_create = create_user(
+        let expected_create = create_ibrl_user(
             &program_id,
             &payer,
             &device_pk,
             &get_accesspass_pda(&program_id, &client_ip, &payer).0,
             1,
             None,
-            UserCreateArgs {
+            UserCreateIbrlArgs {
                 user_type: UserType::IBRLWithAllocatedIP,
                 cyoa_type: UserCYOA::GREOverDIA,
                 client_ip,
@@ -451,8 +451,8 @@ mod tests {
             });
     }
 
-    fn create_args(client_ip: Ipv4Addr, ip_proof: Option<IpOwnershipProof>) -> UserCreateArgs {
-        UserCreateArgs {
+    fn create_args(client_ip: Ipv4Addr, ip_proof: Option<IpOwnershipProof>) -> UserCreateIbrlArgs {
+        UserCreateIbrlArgs {
             user_type: UserType::IBRLWithAllocatedIP,
             cyoa_type: UserCYOA::GREOverDIA,
             client_ip,
@@ -475,7 +475,7 @@ mod tests {
         seed_accesspass_and_device(&mut client, program_id, payer, device_pk, client_ip);
         expect_permission_account(&mut client, true);
 
-        let mut expected = create_user(
+        let mut expected = create_ibrl_user(
             &program_id,
             &payer,
             &device_pk,
@@ -512,7 +512,7 @@ mod tests {
         expect_permission_account(&mut client, true);
 
         let proof = proof_for(&verifier, payer, client_ip);
-        let mut expected_create = create_user(
+        let mut expected_create = create_ibrl_user(
             &program_id,
             &payer,
             &device_pk,
@@ -610,8 +610,8 @@ mod tests {
         client_ip: Ipv4Addr,
         device_pk: Pubkey,
         ip_proof: Option<IpOwnershipProof>,
-    ) -> CreateUserCommand {
-        CreateUserCommand {
+    ) -> CreateIbrlUserCommand {
+        CreateIbrlUserCommand {
             user_type: UserType::IBRLWithAllocatedIP,
             device_pk,
             cyoa_type: UserCYOA::GREOverDIA,

@@ -5,7 +5,7 @@ use doublezero_serviceability::{
     instructions::DoubleZeroInstruction,
     pda::{get_globalstate_pda, get_resource_extension_pda, get_user_pda},
     processors::user::{
-        check_access_pass::CheckUserAccessPassArgs, create::UserCreateArgs,
+        check_access_pass::CheckUserAccessPassArgs, create::UserCreateIbrlArgs,
         create_subscribe::UserCreateSubscribeArgs, delete::UserDeleteArgs,
         requestban::UserRequestBanArgs, set_bgp_status::SetUserBGPStatusArgs,
         update::UserUpdateArgs,
@@ -135,7 +135,7 @@ pub fn create_subscribe_user(
     }
 }
 
-/// `CreateUser` (variant 36).
+/// `CreateIbrlUser` (variant 36).
 ///
 /// Account layout (processor `next_account_info` order), before the trailing
 /// `[payer, system]` appended by [`common::build`]:
@@ -159,25 +159,25 @@ pub fn create_subscribe_user(
 /// length arithmetic below runs — so the tenant detection still counts the same
 /// accounts it always did. The builder appends it itself; see `create_subscribe_user`.
 ///
-/// `CreateUser` is the genuine **length-detected** instruction: its processor
+/// `CreateIbrlUser` is the genuine **length-detected** instruction: its processor
 /// identifies the optional trailing `tenant` account via `accounts.len()` and
 /// never calls `authorize()`. It is therefore assigned to [`common::build`] — a
 /// Permission account must never be appended, or the count is corrupted.
-pub fn create_user(
+pub fn create_ibrl_user(
     program_id: &Pubkey,
     payer: &Pubkey,
     device: &Pubkey,
     accesspass: &Pubkey,
     dz_prefix_count: u8,
     tenant: Option<Pubkey>,
-    mut args: UserCreateArgs,
+    mut args: UserCreateIbrlArgs,
 ) -> Instruction {
     // The processor rejects `dz_prefix_count == 0` as its first statement (create.rs)
-    // — CreateUser requires on-chain allocation — so a zero here can only ever fail.
+    // — CreateIbrlUser requires on-chain allocation — so a zero here can only ever fail.
     // Catch it cheaply in debug builds.
     debug_assert!(
         dz_prefix_count > 0,
-        "dz_prefix_count must be > 0; CreateUser requires on-chain allocation"
+        "dz_prefix_count must be > 0; CreateIbrlUser requires on-chain allocation"
     );
     args.dz_prefix_count = dz_prefix_count;
 
@@ -214,7 +214,7 @@ pub fn create_user(
     let needs_instructions_sysvar = args.ip_proof.is_some();
     let instruction = common::build(
         program_id,
-        DoubleZeroInstruction::CreateUser(args),
+        DoubleZeroInstruction::CreateIbrlUser(args),
         accounts,
         payer,
     );
@@ -715,14 +715,14 @@ mod tests {
 
         // With the optional tenant present too, so the ordering that the processor's length
         // arithmetic depends on is pinned: [.., tenant, payer, system, sysvar].
-        let ix = create_user(
+        let ix = create_ibrl_user(
             &pid,
             &payer,
             &device,
             &Pubkey::new_unique(),
             1,
             Some(tenant),
-            UserCreateArgs {
+            UserCreateIbrlArgs {
                 ip_proof: Some(dummy_proof(client_ip)),
                 ..create_args(client_ip)
             },
@@ -818,14 +818,14 @@ mod tests {
             move |dz_prefix_count: u8| {
                 let pid = Pubkey::new_unique();
                 let payer = Pubkey::new_unique();
-                let ix = create_user(
+                let ix = create_ibrl_user(
                     &pid,
                     &payer,
                     &Pubkey::new_unique(),
                     &Pubkey::new_unique(),
                     dz_prefix_count,
                     Some(Pubkey::new_unique()),
-                    UserCreateArgs {
+                    UserCreateIbrlArgs {
                         ip_proof,
                         ..create_args(client_ip)
                     },
@@ -896,8 +896,8 @@ mod tests {
         );
     }
 
-    fn create_args(client_ip: Ipv4Addr) -> UserCreateArgs {
-        UserCreateArgs {
+    fn create_args(client_ip: Ipv4Addr) -> UserCreateIbrlArgs {
+        UserCreateIbrlArgs {
             user_type: UserType::IBRLWithAllocatedIP,
             cyoa_type: UserCYOA::GREOverDIA,
             client_ip,
@@ -915,7 +915,7 @@ mod tests {
         let accesspass = Pubkey::new_unique();
         let client_ip = Ipv4Addr::new(192, 168, 1, 10);
 
-        let ix = create_user(
+        let ix = create_ibrl_user(
             &pid,
             &payer,
             &device,
@@ -958,7 +958,7 @@ mod tests {
         let tenant = Pubkey::new_unique();
         let client_ip = Ipv4Addr::new(192, 168, 1, 10);
 
-        let ix = create_user(
+        let ix = create_ibrl_user(
             &pid,
             &payer,
             &device,
@@ -973,7 +973,7 @@ mod tests {
         assert!(ix.accounts[ix.accounts.len() - 3].is_writable);
 
         // A default tenant is never appended.
-        let ix2 = create_user(
+        let ix2 = create_ibrl_user(
             &pid,
             &payer,
             &device,

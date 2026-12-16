@@ -198,7 +198,7 @@ func (n *NetlinkManager) ServeEnable(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// The daemon is the last gate before local configuration, so it repeats both of the
-		// CLI's checks rather than trusting them. `create_user` is not the backstop for either:
+		// CLI's checks rather than trusting them. `create_ibrl_user` is not the backstop for either:
 		// it rejects the onchain *user*, while what is written here is the daemon's *pin*, and a
 		// pin the program would never accept a user for is the worst shape to hold — it matches
 		// no Activated user, tears down the services the host had, persists, and survives every

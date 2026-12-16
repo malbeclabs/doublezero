@@ -59,6 +59,7 @@ var (
 	stateDir                     string
 	logLevel                     string
 	locationFile                 string
+	cloudNodeFile                string
 	dryRun                       bool
 	wheresitupStateFile          string
 	ripeatlasProbesPerLocation   int
@@ -162,18 +163,34 @@ RIPE Atlas measurements hourly, and exports RIPE Atlas results periodically.`,
 			os.Exit(1)
 		}
 
-		// Create data provider collectors.
-		ripeatlasCollector := ripeatlas.NewCollector(log, exporter, env, func(ctx context.Context) []collector.LocationMatch {
-			return collector.GetLocations(ctx, log, serviceabilityClient)
-		})
-		wheresitupCollector := wheresitup.NewCollector(log, exporter, env, func(ctx context.Context) []collector.LocationMatch {
-			return collector.GetLocations(ctx, log, serviceabilityClient)
-		})
+		// Create data provider collectors. A cloud node file selects cloud mode: RIPE Atlas alone.
+		nodeFile := cloudNodeFilePath()
+		var ripeatlasCollector collector.RipeAtlasCollectorInterface
+		var wheresitupCollector collector.WheresitupCollectorInterface
+		if nodeFile != "" {
+			nodes, err := loadCloudNodes(log, nodeFile)
+			if err != nil {
+				log.Error("failed to load cloud node file", "error", err, "file", nodeFile)
+				os.Exit(1)
+			}
+			log.Info("Running in cloud mode",
+				slog.String("node_file", nodeFile),
+				slog.Int("node_count", len(nodes)))
+			ripeatlasCollector = ripeatlas.NewCloudCollector(log, exporter, env, nodes)
+		} else {
+			ripeatlasCollector = ripeatlas.NewCollector(log, exporter, env, func(ctx context.Context) []collector.LocationMatch {
+				return collector.GetLocations(ctx, log, serviceabilityClient)
+			})
+			wheresitupCollector = wheresitup.NewCollector(log, exporter, env, func(ctx context.Context) []collector.LocationMatch {
+				return collector.GetLocations(ctx, log, serviceabilityClient)
+			})
+		}
 
 		config := collector.Config{
 			Logger:     log,
 			Wheresitup: wheresitupCollector,
 			RipeAtlas:  ripeatlasCollector,
+			CloudMode:  nodeFile != "",
 
 			WheresitupSamplingInterval:   defaultWheresitupSamplingInterval,
 			RipeAtlasSamplingInterval:    defaultRipeAtlasSamplingInterval,
@@ -377,6 +394,33 @@ var wheresitupListJobsCmd = &cobra.Command{
 		}
 		log.Info("Operation completed: list_wheresitup_jobs")
 	},
+}
+
+// cloudNodeFilePath names the node file that turns cloud mode on. Nothing sets it until the
+// mode is wired end to end.
+func cloudNodeFilePath() string {
+	return cloudNodeFile
+}
+
+func loadCloudNodes(logger *slog.Logger, filename string) ([]ripeatlas.CloudNode, error) {
+	jsonNodes, err := collector.LoadNodesFromJSON(logger, filename)
+	if err != nil {
+		return nil, err
+	}
+
+	nodes := make([]ripeatlas.CloudNode, 0, len(jsonNodes))
+	for _, node := range jsonNodes {
+		nodes = append(nodes, ripeatlas.CloudNode{
+			Code:          node.Code,
+			Cloud:         node.Cloud,
+			Latitude:      node.Latitude,
+			Longitude:     node.Longitude,
+			AtlasProbeIDs: node.AtlasProbeIDs,
+			PingTarget:    node.PingTarget,
+		})
+	}
+
+	return nodes, nil
 }
 
 func loadLocations(ctx context.Context, logger *slog.Logger, serviceabilityClient *serviceability.Client) []collector.LocationMatch {

@@ -104,7 +104,8 @@ func (c *Collector) targetLocationFromDescription(description string) (string, b
 	return parts[1][:idx], true
 }
 
-// A nil result means the check failed, which leaves every region on the probe it has enlisted.
+// A nil result means the check failed. A region that already has an enlisted probe then keeps it.
+// A region with no enlisted probe yet, as on a first start, gets no probe in that cycle.
 func (c *Collector) cloudLiveProbes(ctx context.Context) map[int]bool {
 	probeIDs := make([]int, 0, len(c.cloudNodes))
 	for _, node := range c.cloudNodes {
@@ -164,7 +165,8 @@ func (c *Collector) selectCloudProbes(locationMatches []LocationProbeMatch, live
 }
 
 // The enlisted probe keeps the seat while it is Connected and not marked unresponsive. A region
-// whose every candidate is gone keeps its dead probe rather than dropping out.
+// that has an enlisted probe and no usable candidate keeps that probe rather than dropping out. A
+// region with no enlisted probe and no usable candidate gets 0, which means no probe.
 func cloudSourceProbe(configured []int, enlisted int, live map[int]bool, measurementState *MeasurementState) int {
 	if !slices.Contains(configured, enlisted) {
 		enlisted = 0

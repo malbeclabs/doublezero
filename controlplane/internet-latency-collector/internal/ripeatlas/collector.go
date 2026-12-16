@@ -1003,7 +1003,7 @@ func (c *Collector) configureMeasurements(ctx context.Context, locationMatches [
 	// marked anchor when a working probe is a wider fetch away.
 	//
 	// Cloud mode has no substitute to reach for: a probe outside the region's own list would
-	// measure the public internet instead of the cloud backbone.
+	// measure a different path than the one recorded for that region.
 	var liveCloudProbes map[int]bool
 	if c.cloudMode {
 		liveCloudProbes = c.cloudLiveProbes(ctx)

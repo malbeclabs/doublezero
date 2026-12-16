@@ -35,6 +35,22 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: make rust-lint
+  # The committed serviceability IDL must match what shank generates from the annotations.
+  rust-idl:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # Add 1.99.1 patch release (master, 2026-10-16)
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # rust-cache keeps ~/.cargo/bin, so this is a no-op when the cached binary has this version.
+      - run: cargo install shank-cli --version 0.4.9 --locked
+      - run: make -C smartcontract check-idl
   rust-test:
     runs-on: ubuntu-24.04-16c-64gb
     steps:

@@ -13,10 +13,10 @@ func TestInternetLatency_Cloud_LoadCloudNodesCarriesEveryField(t *testing.T) {
 
 	log := slog.New(slog.DiscardHandler)
 
-	jsonNodes, err := collector.LoadNodesFromJSON(log, "../../config/nodes-aws.json")
+	jsonNodes, err := collector.LoadNodesFromJSON(log, testNodeFile)
 	require.NoError(t, err)
 
-	nodes, err := loadCloudNodes(log, "../../config/nodes-aws.json")
+	nodes, err := loadCloudNodes(log, testNodeFile)
 	require.NoError(t, err)
 	require.Len(t, nodes, len(jsonNodes))
 

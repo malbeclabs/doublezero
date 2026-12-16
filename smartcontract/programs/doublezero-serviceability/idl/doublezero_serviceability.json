@@ -1,5 +1,5 @@
 {
-  "version": "0.50.0",
+  "version": "0.53.0",
   "name": "doublezero_serviceability",
   "instructions": [
     {
@@ -2484,6 +2484,54 @@
         "type": "u8",
         "value": 135
       }
+    },
+    {
+      "name": "AddAccessPassFeed",
+      "accounts": [],
+      "args": [
+        {
+          "name": "addAccessPassFeedArgs",
+          "type": {
+            "defined": "AddAccessPassFeedArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 136
+      }
+    },
+    {
+      "name": "RemoveAccessPassFeed",
+      "accounts": [],
+      "args": [
+        {
+          "name": "removeAccessPassFeedArgs",
+          "type": {
+            "defined": "RemoveAccessPassFeedArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 137
+      }
+    },
+    {
+      "name": "SetAccessPassFeedCaps",
+      "accounts": [],
+      "args": [
+        {
+          "name": "setAccessPassFeedCapsArgs",
+          "type": {
+            "defined": "SetAccessPassFeedCapsArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 138
+      }
     }
   ],
   "accounts": [
@@ -2625,6 +2673,30 @@
       }
     },
     {
+      "name": "AddAccessPassFeedArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "clientIp",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          },
+          {
+            "name": "seat",
+            "type": {
+              "defined": "FeedSeatConfig"
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "CheckStatusAccessPassArgs",
       "type": {
         "kind": "struct",
@@ -2636,6 +2708,28 @@
       "type": {
         "kind": "struct",
         "fields": []
+      }
+    },
+    {
+      "name": "RemoveAccessPassFeedArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "clientIp",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          },
+          {
+            "name": "feedKey",
+            "type": "publicKey"
+          }
+        ]
       }
     },
     {
@@ -2712,6 +2806,36 @@
           {
             "name": "privateMulticastUserCount",
             "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetAccessPassFeedCapsArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "clientIp",
+            "type": {
+              "defined": "Ipv4Addr"
+            }
+          },
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          },
+          {
+            "name": "feedKey",
+            "type": "publicKey"
+          },
+          {
+            "name": "maxUsers",
+            "type": "u8"
+          },
+          {
+            "name": "maxFutureUsers",
+            "type": "u8"
           }
         ]
       }
@@ -3590,6 +3714,12 @@
                 "defined": "FeedChain"
               }
             }
+          },
+          {
+            "name": "expectedName",
+            "type": {
+              "option": "string"
+            }
           }
         ]
       }
@@ -4346,6 +4476,18 @@
                 ]
               }
             }
+          },
+          {
+            "name": "autosubscribe",
+            "type": {
+              "option": "u8"
+            }
+          },
+          {
+            "name": "expectedCode",
+            "type": {
+              "option": "string"
+            }
           }
         ]
       }
@@ -4570,6 +4712,12 @@
               "option": {
                 "vec": "publicKey"
               }
+            }
+          },
+          {
+            "name": "referenceCount",
+            "type": {
+              "option": "u32"
             }
           }
         ]
@@ -4990,6 +5138,19 @@
           {
             "name": "groupsCreated",
             "type": "u8"
+          },
+          {
+            "name": "feedsCreated",
+            "type": "u8"
+          },
+          {
+            "name": "streamCodeHash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
           }
         ]
       }
@@ -5741,6 +5902,10 @@
           {
             "name": "feedCount",
             "type": "u32"
+          },
+          {
+            "name": "autosubscribe",
+            "type": "u8"
           }
         ]
       }
@@ -7695,6 +7860,66 @@
       "code": 142,
       "name": "PrivateCapsChanged",
       "msg": "The group's private flag or caps changed after the caller read them"
+    },
+    {
+      "code": 143,
+      "name": "FeedAlreadyOnAccessPass",
+      "msg": "The feed is already on the access pass"
+    },
+    {
+      "code": 144,
+      "name": "MulticastRoleRequiresMulticastUser",
+      "msg": "Only a Multicast user can take a publisher or subscriber role in a multicast group"
+    },
+    {
+      "code": 145,
+      "name": "DeviceAccountTooLarge",
+      "msg": "Device account must stay within 3840 bytes, the most the telemetry and geolocation programs can load"
+    },
+    {
+      "code": 146,
+      "name": "FeedNotOnBondStream",
+      "msg": "This bond backs another stream. A feed with another code needs another bond"
+    },
+    {
+      "code": 147,
+      "name": "BondFeedLimitReached",
+      "msg": "This bond has created the most feeds one bond may create"
+    },
+    {
+      "code": 148,
+      "name": "AccessPassGrantsNoMulticast",
+      "msg": "A multicast user needs an access pass that lists a multicast group or a feed"
+    },
+    {
+      "code": 149,
+      "name": "DuplicateFeed",
+      "msg": "Each feed may appear only once in the call"
+    },
+    {
+      "code": 150,
+      "name": "FeedListsNoGroup",
+      "msg": "Each feed in the call must list at least one multicast group in the call"
+    },
+    {
+      "code": 151,
+      "name": "FeedNameClaimMissing",
+      "msg": "A feed's builder must pass the Index account of each feed name the call claims or gives back"
+    },
+    {
+      "code": 152,
+      "name": "FeedExchangeInvalid",
+      "msg": "A bonded feed must pass the account of its exchange, and the exchange must be activated"
+    },
+    {
+      "code": 153,
+      "name": "UserOnTransitDevice",
+      "msg": "A user can connect only to a hybrid or edge device, not to a transit device"
+    },
+    {
+      "code": 154,
+      "name": "MulticastGroupCodeClaimMissing",
+      "msg": "A group's builder must pass the Index accounts of the current and the new code, and the code it read"
     }
   ],
   "metadata": {

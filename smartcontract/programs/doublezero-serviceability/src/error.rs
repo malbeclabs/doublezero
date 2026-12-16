@@ -303,9 +303,10 @@ pub enum DoubleZeroError {
     FeedAlreadyOnAccessPass, // variant 143
     #[error("Only a Multicast user can take a publisher or subscriber role in a multicast group")]
     MulticastRoleRequiresMulticastUser, // variant 144
+    // shank accepts only a plain message string, so the limit is written out. A test keeps it
+    // equal to MAX_DEVICE_ACCOUNT_SIZE.
     #[error(
-        "Device account must stay within {max} bytes, the most the telemetry and geolocation programs can load",
-        max = crate::state::device::MAX_DEVICE_ACCOUNT_SIZE
+        "Device account must stay within 3840 bytes, the most the telemetry and geolocation programs can load"
     )]
     DeviceAccountTooLarge, // variant 145
     #[error("This bond backs another stream. A feed with another code needs another bond")]
@@ -682,6 +683,15 @@ pub trait Validate {
 mod tests {
     use super::*;
     use strum::IntoEnumIterator;
+
+    /// The message writes out the limit because shank reads only a plain string.
+    #[test]
+    fn test_device_account_too_large_names_the_limit() {
+        let limit = crate::state::device::MAX_DEVICE_ACCOUNT_SIZE;
+        assert!(DoubleZeroError::DeviceAccountTooLarge
+            .to_string()
+            .contains(&format!("within {limit} bytes")));
+    }
 
     /// Pins the wire code. `test_error_enum_conversions` below round-trips every variant, so it
     /// would still pass if this one were renumbered; an offchain reader matching on 131 would

@@ -571,7 +571,7 @@ pub enum DoubleZeroInstruction {
         desc = "Permission PDA of the payer, read by authorize(); omit when the payer holds none"
     )]
     SetAccessPassCounts(SetAccessPassCountsArgs), // variant 135
-    AddAccessPassFeed(AddAccessPassFeedArgs),     // variant 136
+    AddAccessPassFeed(AddAccessPassFeedArgs), // variant 136
     RemoveAccessPassFeed(RemoveAccessPassFeedArgs), // variant 137
     SetAccessPassFeedCaps(SetAccessPassFeedCapsArgs), // variant 138
 }

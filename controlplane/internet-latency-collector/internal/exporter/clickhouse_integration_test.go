@@ -9,8 +9,8 @@ import (
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/db/clickhouse/migrations"
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/exporter"
-	"github.com/malbeclabs/doublezero/telemetry/migrations"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/clickhouse"
@@ -23,22 +23,19 @@ func TestInternetLatency_ClickHouseExporter_WritesToClickHouse(t *testing.T) {
 	addr, db := newClickHouseWithMigrations(t)
 
 	e, err := exporter.NewClickHouseExporter(exporter.ClickHouseExporterConfig{
-		Logger:             log,
-		Addr:               addr,
-		Database:           "default",
-		Username:           "default",
-		TLSDisabled:        true,
-		Table:              exporter.DefaultClickHouseTable,
-		BatchSize:          2,
-		FlushInterval:      time.Hour,
-		MaxBufferedRecords: 10,
+		Logger:      log,
+		Addr:        addr,
+		Database:    "default",
+		Username:    "default",
+		TLSDisabled: true,
+		Table:       exporter.DefaultClickHouseTable,
 	})
 	require.NoError(t, err)
 
 	eventTS := time.Now().UTC().Truncate(time.Second)
 	before := time.Now().UTC().Truncate(time.Second)
 
-	err = e.WriteRecords(t.Context(), []exporter.Record{
+	records := []exporter.Record{
 		cloudRecord("eu-west-1", "us-east-1", 1003385, eventTS, 70500*time.Microsecond),
 		{
 			DataProvider:       exporter.DataProviderNameRIPEAtlas,
@@ -53,9 +50,8 @@ func TestInternetLatency_ClickHouseExporter_WritesToClickHouse(t *testing.T) {
 				PacketsReceived: 0,
 			},
 		},
-	})
-	require.NoError(t, err)
-	require.NoError(t, e.Close())
+	}
+	require.NoError(t, e.WriteRecords(t.Context(), records))
 
 	type row struct {
 		EventTS         time.Time
@@ -119,6 +115,17 @@ func TestInternetLatency_ClickHouseExporter_WritesToClickHouse(t *testing.T) {
 		PacketsSent:     3,
 		PacketsReceived: 0,
 	}, got[1])
+
+	// After a failed write the collector reads the same results again and writes them again.
+	// A sample that an earlier attempt already wrote must then merge into one row.
+	require.NoError(t, e.WriteRecords(t.Context(), records))
+	require.NoError(t, e.Close())
+
+	_, err = db.ExecContext(context.Background(), `OPTIMIZE TABLE cloud_region_latency FINAL`)
+	require.NoError(t, err)
+	var count uint64
+	require.NoError(t, db.QueryRowContext(context.Background(), `SELECT count() FROM cloud_region_latency`).Scan(&count))
+	require.Equal(t, uint64(2), count, "a written sample that is written again must collapse to one row")
 }
 
 func TestInternetLatency_ClickHouseExporter_FailsToConstructWhenDatabaseIsMissing(t *testing.T) {

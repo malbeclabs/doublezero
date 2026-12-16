@@ -64,19 +64,9 @@ var (
 		Help: "Total number of records written to ClickHouse by the exporter",
 	})
 
-	ExporterClickHouseRecordsDroppedTotal = promauto.NewCounter(prometheus.CounterOpts{
-		Name: "doublezero_internet_latency_collector_exporter_clickhouse_records_dropped_total",
-		Help: "Total number of records dropped from the ClickHouse exporter buffer because it was full",
-	})
-
 	ExporterClickHouseInsertErrorsTotal = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "doublezero_internet_latency_collector_exporter_clickhouse_insert_errors_total",
 		Help: "Total number of failed ClickHouse inserts from the exporter",
-	})
-
-	ExporterClickHouseBufferedRecords = promauto.NewGauge(prometheus.GaugeOpts{
-		Name: "doublezero_internet_latency_collector_exporter_clickhouse_buffered_records",
-		Help: "Number of records currently buffered in the ClickHouse exporter",
 	})
 
 	LatencySamplesPerCollectionIntervalExpected = prometheus.NewCounterVec(prometheus.CounterOpts{

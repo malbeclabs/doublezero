@@ -7,24 +7,13 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/metrics"
 )
 
-const (
-	DefaultClickHouseTable = "cloud_region_latency"
-
-	defaultClickHouseBatchSize     = 500
-	defaultClickHouseFlushInterval = 30 * time.Second
-	closeFlushTimeout              = 10 * time.Second
-
-	// 136 region pairs sampled every 10 minutes produce 19,584 records a day, so this holds
-	// about two days of them.
-	defaultClickHouseMaxBufferedRecords = 50_000
-)
+const DefaultClickHouseTable = "cloud_region_latency"
 
 // clickHouseColumns lists the target table's columns in the order values are appended.
 var clickHouseColumns = []string{
@@ -55,10 +44,6 @@ type ClickHouseExporterConfig struct {
 	TLSDisabled bool
 	Table       string
 
-	BatchSize          int
-	FlushInterval      time.Duration
-	MaxBufferedRecords int
-
 	// Inserter replaces the ClickHouse connection. When nil, a connection is opened from Addr,
 	// Database, Username and Password.
 	Inserter ClickHouseBatchInserter
@@ -77,20 +62,13 @@ func (c *ClickHouseExporterConfig) Validate() error {
 	return nil
 }
 
+// ClickHouseExporter writes each call of WriteRecords to ClickHouse before it returns. It keeps no
+// buffer: the caller advances its read position only after a write succeeds, so after a failed
+// write the caller reads the same results again and RIPE Atlas holds them until then.
 type ClickHouseExporter struct {
-	log                *slog.Logger
-	inserter           ClickHouseBatchInserter
-	table              string
-	batchSize          int
-	flushInterval      time.Duration
-	maxBufferedRecords int
-
-	// flushMu serialises Flush so a failed batch requeues in take order and the oldest stays first.
-	flushMu sync.Mutex
-
-	mu        sync.Mutex
-	pending   []Record
-	lastFlush time.Time
+	log      *slog.Logger
+	inserter ClickHouseBatchInserter
+	table    string
 }
 
 func NewClickHouseExporter(cfg ClickHouseExporterConfig) (*ClickHouseExporter, error) {
@@ -101,18 +79,6 @@ func NewClickHouseExporter(cfg ClickHouseExporterConfig) (*ClickHouseExporter, e
 	table := cfg.Table
 	if table == "" {
 		table = DefaultClickHouseTable
-	}
-	batchSize := cfg.BatchSize
-	if batchSize <= 0 {
-		batchSize = defaultClickHouseBatchSize
-	}
-	flushInterval := cfg.FlushInterval
-	if flushInterval <= 0 {
-		flushInterval = defaultClickHouseFlushInterval
-	}
-	maxBufferedRecords := cfg.MaxBufferedRecords
-	if maxBufferedRecords <= 0 {
-		maxBufferedRecords = defaultClickHouseMaxBufferedRecords
 	}
 
 	inserter := cfg.Inserter
@@ -134,7 +100,7 @@ func NewClickHouseExporter(cfg ClickHouseExporterConfig) (*ClickHouseExporter, e
 			return nil, fmt.Errorf("failed to open clickhouse connection: %w", err)
 		}
 		// Open does not dial, so ping to settle the address, credentials and database here. A
-		// bad setting then fails at startup instead of warning on every flush.
+		// bad setting then fails at startup instead of on every write.
 		if err := conn.Ping(context.Background()); err != nil {
 			return nil, fmt.Errorf("clickhouse ping: %w", err)
 		}
@@ -145,23 +111,17 @@ func NewClickHouseExporter(cfg ClickHouseExporterConfig) (*ClickHouseExporter, e
 		}
 	}
 
-	cfg.Logger.Info("Created ClickHouse exporter",
-		slog.String("table", table),
-		slog.Int("batch_size", batchSize),
-		slog.Int("max_buffered_records", maxBufferedRecords))
+	cfg.Logger.Info("Created ClickHouse exporter", slog.String("table", table))
 
 	return &ClickHouseExporter{
-		log:                cfg.Logger,
-		inserter:           inserter,
-		table:              table,
-		batchSize:          batchSize,
-		flushInterval:      flushInterval,
-		maxBufferedRecords: maxBufferedRecords,
-		lastFlush:          time.Now(),
+		log:      cfg.Logger,
+		inserter: inserter,
+		table:    table,
 	}, nil
 }
 
-// WriteRecords errors only when the buffer is full, so a failing insert does not stall its caller.
+// WriteRecords inserts the records as one batch. It returns an error when the insert fails, and
+// it keeps none of the records, so the caller must not advance past them.
 func (e *ClickHouseExporter) WriteRecords(ctx context.Context, records []Record) error {
 	if len(records) == 0 {
 		return nil
@@ -176,110 +136,20 @@ func (e *ClickHouseExporter) WriteRecords(ctx context.Context, records []Record)
 		}
 	}
 
-	e.enqueue(records)
-
-	if e.shouldFlush() {
-		if err := e.Flush(ctx); err != nil {
-			e.log.Warn("Failed to flush records to ClickHouse", slog.String("error", err.Error()))
-		}
+	if err := e.inserter.Insert(ctx, records); err != nil {
+		metrics.ExporterClickHouseInsertErrorsTotal.Inc()
+		return fmt.Errorf("failed to insert %d records into %s: %w", len(records), e.table, err)
 	}
 
-	if e.Buffered() >= e.maxBufferedRecords {
-		return fmt.Errorf("clickhouse exporter buffer is full at %d records", e.maxBufferedRecords)
-	}
+	metrics.ExporterClickHouseRecordsWrittenTotal.Add(float64(len(records)))
+	e.log.Debug("Wrote records to ClickHouse",
+		slog.String("table", e.table),
+		slog.Int("records", len(records)))
 	return nil
 }
 
-func (e *ClickHouseExporter) Flush(ctx context.Context) error {
-	e.flushMu.Lock()
-	defer e.flushMu.Unlock()
-
-	for {
-		batch := e.takeBatch()
-		if len(batch) == 0 {
-			return nil
-		}
-
-		if err := e.inserter.Insert(ctx, batch); err != nil {
-			e.requeue(batch)
-			metrics.ExporterClickHouseInsertErrorsTotal.Inc()
-			return fmt.Errorf("failed to insert %d records into %s: %w", len(batch), e.table, err)
-		}
-
-		metrics.ExporterClickHouseRecordsWrittenTotal.Add(float64(len(batch)))
-		e.log.Debug("Wrote records to ClickHouse",
-			slog.String("table", e.table),
-			slog.Int("records", len(batch)))
-	}
-}
-
 func (e *ClickHouseExporter) Close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), closeFlushTimeout)
-	defer cancel()
-
-	flushErr := e.Flush(ctx)
-	closeErr := e.inserter.Close()
-	return errors.Join(flushErr, closeErr)
-}
-
-func (e *ClickHouseExporter) Buffered() int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return len(e.pending)
-}
-
-func (e *ClickHouseExporter) enqueue(records []Record) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	e.pending = append(e.pending, records...)
-	e.dropOldestLocked()
-	metrics.ExporterClickHouseBufferedRecords.Set(float64(len(e.pending)))
-}
-
-func (e *ClickHouseExporter) requeue(batch []Record) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	e.pending = append(batch, e.pending...)
-	e.dropOldestLocked()
-	metrics.ExporterClickHouseBufferedRecords.Set(float64(len(e.pending)))
-}
-
-// dropOldestLocked trims the buffer back to its cap, oldest first. The caller holds e.mu.
-func (e *ClickHouseExporter) dropOldestLocked() {
-	overflow := len(e.pending) - e.maxBufferedRecords
-	if overflow <= 0 {
-		return
-	}
-
-	e.pending = append([]Record(nil), e.pending[overflow:]...)
-	metrics.ExporterClickHouseRecordsDroppedTotal.Add(float64(overflow))
-	e.log.Warn("ClickHouse exporter buffer full, dropped oldest records",
-		slog.Int("dropped", overflow),
-		slog.Int("max_buffered_records", e.maxBufferedRecords))
-}
-
-func (e *ClickHouseExporter) shouldFlush() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return len(e.pending) >= e.batchSize || time.Since(e.lastFlush) >= e.flushInterval
-}
-
-func (e *ClickHouseExporter) takeBatch() []Record {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	if len(e.pending) == 0 {
-		return nil
-	}
-
-	n := min(e.batchSize, len(e.pending))
-	batch := append([]Record(nil), e.pending[:n]...)
-	e.pending = append([]Record(nil), e.pending[n:]...)
-	e.lastFlush = time.Now()
-	metrics.ExporterClickHouseBufferedRecords.Set(float64(len(e.pending)))
-	return batch
+	return e.inserter.Close()
 }
 
 type clickHouseConnInserter struct {

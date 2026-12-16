@@ -303,9 +303,10 @@ pub enum DoubleZeroError {
     FeedAlreadyOnAccessPass, // variant 143
     #[error("Only a Multicast user can take a publisher or subscriber role in a multicast group")]
     MulticastRoleRequiresMulticastUser, // variant 144
+    // shank accepts only a plain message string, so the limit is written out. A test keeps it
+    // equal to MAX_DEVICE_ACCOUNT_SIZE.
     #[error(
-        "Device account must stay within {max} bytes, the most the telemetry and geolocation programs can load",
-        max = crate::state::device::MAX_DEVICE_ACCOUNT_SIZE
+        "Device account must stay within 3840 bytes, the most the telemetry and geolocation programs can load"
     )]
     DeviceAccountTooLarge, // variant 145
     #[error("This bond backs another stream. A feed with another code needs another bond")]
@@ -683,6 +684,15 @@ mod tests {
     use super::*;
     use strum::IntoEnumIterator;
 
+    /// The message writes out the limit because shank reads only a plain string.
+    #[test]
+    fn test_device_account_too_large_names_the_limit() {
+        let limit = crate::state::device::MAX_DEVICE_ACCOUNT_SIZE;
+        assert!(DoubleZeroError::DeviceAccountTooLarge
+            .to_string()
+            .contains(&format!("within {limit} bytes")));
+    }
+
     /// Pins the wire code. `test_error_enum_conversions` below round-trips every variant, so it
     /// would still pass if this one were renumbered; an offchain reader matching on 131 would
     /// not. Rebasing this work over the RFC-29 feed lifecycle already moved it once.
@@ -713,5 +723,36 @@ mod tests {
             let err2: DoubleZeroError = pe.into();
             assert_eq!(err, err2, "Error conversion failed for Custom({code})");
         }
+    }
+
+    /// The IDL lists every error except `Custom`, with the code and message that the program
+    /// returns, so a client generated from it names each code correctly.
+    #[test]
+    fn test_idl_errors_match_program_codes() {
+        let idl: serde_json::Value =
+            serde_json::from_str(include_str!("../idl/doublezero_serviceability.json")).unwrap();
+        let listed: Vec<(u64, String, String)> = idl["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (
+                    e["code"].as_u64().unwrap(),
+                    e["name"].as_str().unwrap().to_string(),
+                    e["msg"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        let mut expected: Vec<(u64, String, String)> = DoubleZeroError::iter()
+            .filter(|err| !matches!(err, DoubleZeroError::Custom(_)))
+            .map(|err| {
+                let ProgramError::Custom(code) = ProgramError::from(err.clone()) else {
+                    panic!("{err:?} is not a custom program error");
+                };
+                (code as u64, format!("{err:?}"), err.to_string())
+            })
+            .collect();
+        expected.sort();
+        assert_eq!(listed, expected);
     }
 }

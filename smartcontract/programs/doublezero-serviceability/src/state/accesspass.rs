@@ -5,6 +5,7 @@ use crate::{
 };
 
 use borsh::{BorshDeserialize, BorshSerialize};
+use shank::ShankAccount;
 use solana_program::{
     account_info::AccountInfo, entrypoint::ProgramResult, msg, program_error::ProgramError,
     pubkey::Pubkey,
@@ -215,7 +216,7 @@ pub const ALLOW_MULTIPLE_IP: u8 = 1 << 1; // 0000_0010
 /// `ACCESS_PASS_ADMIN` authority.
 pub const DZF_LOCKED: u8 = 1 << 0; // 0000_0001
 
-#[derive(BorshSerialize, Debug, PartialEq, Clone)]
+#[derive(BorshSerialize, Debug, PartialEq, Clone, ShankAccount)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AccessPass {
     pub account_type: AccountType, // 1
@@ -229,7 +230,8 @@ pub struct AccessPass {
     pub owner: Pubkey, // 32
     pub bump_seed: u8,             // 1
     pub accesspass_type: AccessPassType, // 1 or 33
-    pub client_ip: Ipv4Addr,       // 4
+    #[idl_type("[u8; 4]")]
+    pub client_ip: Ipv4Addr, // 4
     #[cfg_attr(
         feature = "serde",
         serde(

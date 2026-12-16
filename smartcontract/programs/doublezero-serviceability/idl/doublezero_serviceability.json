@@ -1,0 +1,1824 @@
+{
+  "version": "0.0.0",
+  "name": "doublezero_serviceability",
+  "instructions": [
+    {
+      "name": "SetAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "userPayer",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "Wallet that pays for the users connected with this pass"
+          ]
+        },
+        {
+          "name": "tenantRemove",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "Tenant currently on the pass, or the default pubkey (all zeros) for none"
+          ]
+        },
+        {
+          "name": "tenantAdd",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "Tenant to set on the pass, or the default pubkey (all zeros) for none"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "setAccessPassArgs",
+          "type": {
+            "defined": "SetAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 67
+      }
+    },
+    {
+      "name": "CloseAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 69
+      }
+    },
+    {
+      "name": "CheckStatusAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "checkStatusAccessPassArgs",
+          "type": {
+            "defined": "CheckStatusAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 70
+      }
+    },
+    {
+      "name": "CheckUserAccessPass",
+      "accounts": [
+        {
+          "name": "user",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "User account to check"
+          ]
+        },
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA of the user, seeds [\"doublezero\", \"accesspass\", user.client_ip, user.owner]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "checkUserAccessPassArgs",
+          "type": {
+            "defined": "CheckUserAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 71
+      }
+    },
+    {
+      "name": "SetAccessPassFlags",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "setAccessPassFlagsArgs",
+          "type": {
+            "defined": "SetAccessPassFlagsArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 116
+      }
+    },
+    {
+      "name": "ClosePrepaidAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 125
+      }
+    },
+    {
+      "name": "CloseSolanaValidatorAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 126
+      }
+    },
+    {
+      "name": "CloseSolanaRPCAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 127
+      }
+    },
+    {
+      "name": "CloseOthersAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 128
+      }
+    },
+    {
+      "name": "CloseEdgeSeatAccessPass",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "closeAccessPassArgs",
+          "type": {
+            "defined": "CloseAccessPassArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 129
+      }
+    },
+    {
+      "name": "SetAccessPassCounts",
+      "accounts": [
+        {
+          "name": "accesspass",
+          "isMut": true,
+          "isSigner": false,
+          "docs": [
+            "AccessPass PDA, seeds [\"doublezero\", \"accesspass\", client_ip, user_payer]"
+          ]
+        },
+        {
+          "name": "globalstate",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "GlobalState PDA"
+          ]
+        },
+        {
+          "name": "payer",
+          "isMut": true,
+          "isSigner": true,
+          "docs": [
+            "Transaction fee payer; the authority checked by authorize()"
+          ]
+        },
+        {
+          "name": "systemProgram",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "System program"
+          ]
+        },
+        {
+          "name": "permission",
+          "isMut": false,
+          "isSigner": false,
+          "docs": [
+            "Permission PDA of the payer, seeds [\"doublezero\", \"permission\", payer]. authorize() reads it. Send it also when the payer holds none: an uninitialized PDA is valid"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "setAccessPassCountsArgs",
+          "type": {
+            "defined": "SetAccessPassCountsArgs"
+          }
+        }
+      ],
+      "discriminant": {
+        "type": "u8",
+        "value": 135
+      }
+    }
+  ],
+  "accounts": [
+    {
+      "name": "AccessPass",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accountType",
+            "type": {
+              "defined": "AccountType"
+            }
+          },
+          {
+            "name": "owner",
+            "type": "publicKey"
+          },
+          {
+            "name": "bumpSeed",
+            "type": "u8"
+          },
+          {
+            "name": "accesspassType",
+            "type": {
+              "defined": "AccessPassType"
+            }
+          },
+          {
+            "name": "clientIp",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            },
+            "attrs": [
+              "idl-type"
+            ]
+          },
+          {
+            "name": "userPayer",
+            "type": "publicKey"
+          },
+          {
+            "name": "lastAccessEpoch",
+            "type": "u64"
+          },
+          {
+            "name": "connectionCount",
+            "type": "u16"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": "AccessPassStatus"
+            }
+          },
+          {
+            "name": "mgroupPubAllowlist",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "mgroupSubAllowlist",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "flags",
+            "type": "u8"
+          },
+          {
+            "name": "tenantAllowlist",
+            "type": {
+              "vec": "publicKey"
+            }
+          },
+          {
+            "name": "unicastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "maxUnicastUsers",
+            "type": "u16"
+          },
+          {
+            "name": "publicMulticastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "maxPublicMulticastUsers",
+            "type": "u16"
+          }
+        ]
+      }
+    }
+  ],
+  "types": [
+    {
+      "name": "CheckStatusAccessPassArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "CloseAccessPassArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "SetAccessPassArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accesspassType",
+            "type": {
+              "defined": "AccessPassType"
+            }
+          },
+          {
+            "name": "clientIp",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            },
+            "attrs": [
+              "idl-type"
+            ]
+          },
+          {
+            "name": "lastAccessEpoch",
+            "type": "u64"
+          },
+          {
+            "name": "allowMultipleIp",
+            "type": "bool"
+          },
+          {
+            "name": "maxUnicastUsers",
+            "type": "u16"
+          },
+          {
+            "name": "maxPublicMulticastUsers",
+            "type": "u16"
+          },
+          {
+            "name": "privateGroupUsers",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetAccessPassCountsArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "expectedConnectionCount",
+            "type": "u16"
+          },
+          {
+            "name": "expectedUnicastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "expectedPublicMulticastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "unicastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "publicMulticastUserCount",
+            "type": "u16"
+          },
+          {
+            "name": "privateMulticastUserCount",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetAccessPassFlagsArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowMultipleIp",
+            "type": {
+              "option": "bool"
+            }
+          },
+          {
+            "name": "dzfLocked",
+            "type": {
+              "option": "bool"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "CheckUserAccessPassArgs",
+      "type": {
+        "kind": "struct",
+        "fields": []
+      }
+    },
+    {
+      "name": "FeedSeat",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "feedKey",
+            "type": "publicKey"
+          },
+          {
+            "name": "maxUsers",
+            "type": "u8"
+          },
+          {
+            "name": "maxFutureUsers",
+            "type": "u8"
+          },
+          {
+            "name": "currentUsers",
+            "type": "u8"
+          },
+          {
+            "name": "anniversaryDay",
+            "type": "u8"
+          },
+          {
+            "name": "windowEnd",
+            "type": "i64"
+          },
+          {
+            "name": "terminatesAt",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AccessPassType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Prepaid"
+          },
+          {
+            "name": "SolanaValidator",
+            "fields": [
+              "publicKey"
+            ]
+          },
+          {
+            "name": "SolanaRPC",
+            "fields": [
+              "publicKey"
+            ]
+          },
+          {
+            "name": "Others",
+            "fields": [
+              "string",
+              "string"
+            ]
+          },
+          {
+            "name": "EdgeSeat",
+            "fields": [
+              {
+                "vec": {
+                  "defined": "FeedSeat"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "AccessPassStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Requested"
+          },
+          {
+            "name": "Connected"
+          },
+          {
+            "name": "Disconnected"
+          },
+          {
+            "name": "ExpiredDeprecated"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AccountType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "None"
+          },
+          {
+            "name": "GlobalState"
+          },
+          {
+            "name": "GlobalConfig"
+          },
+          {
+            "name": "Location"
+          },
+          {
+            "name": "Exchange"
+          },
+          {
+            "name": "Device"
+          },
+          {
+            "name": "Link"
+          },
+          {
+            "name": "User"
+          },
+          {
+            "name": "MulticastGroup"
+          },
+          {
+            "name": "ProgramConfig"
+          },
+          {
+            "name": "Contributor"
+          },
+          {
+            "name": "AccessPass"
+          },
+          {
+            "name": "ResourceExtension"
+          },
+          {
+            "name": "Tenant"
+          },
+          {
+            "name": "Unused14"
+          },
+          {
+            "name": "Permission"
+          },
+          {
+            "name": "Index"
+          },
+          {
+            "name": "Topology"
+          },
+          {
+            "name": "Feed"
+          },
+          {
+            "name": "BondMirror"
+          }
+        ]
+      }
+    }
+  ],
+  "errors": [
+    {
+      "code": 1,
+      "name": "InvalidOwnerPubkey",
+      "msg": "Only the owner can perform this action"
+    },
+    {
+      "code": 2,
+      "name": "InvalidLocationPubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Location"
+    },
+    {
+      "code": 3,
+      "name": "InvalidExchangePubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Exchange"
+    },
+    {
+      "code": 4,
+      "name": "InvalidDeviceAPubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Device A"
+    },
+    {
+      "code": 5,
+      "name": "InvalidDeviceZPubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Device Z"
+    },
+    {
+      "code": 6,
+      "name": "InvalidDevicePubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Device"
+    },
+    {
+      "code": 7,
+      "name": "InvalidStatus",
+      "msg": "Invalid Status"
+    },
+    {
+      "code": 8,
+      "name": "NotAllowed",
+      "msg": "You are not allowed to execute this action"
+    },
+    {
+      "code": 9,
+      "name": "InvalidAccountType",
+      "msg": "Invalid Account Type"
+    },
+    {
+      "code": 10,
+      "name": "InvalidContributorPubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Contributor"
+    },
+    {
+      "code": 11,
+      "name": "InvalidInterfaceVersion",
+      "msg": "Invalid Interface Version"
+    },
+    {
+      "code": 12,
+      "name": "InvalidInterfaceName",
+      "msg": "Invalid Interface Name"
+    },
+    {
+      "code": 13,
+      "name": "ReferenceCountNotZero",
+      "msg": "Reference Count is not zero"
+    },
+    {
+      "code": 14,
+      "name": "InvalidContributor",
+      "msg": "Invalid Contributor"
+    },
+    {
+      "code": 15,
+      "name": "InvalidInterfaceZForExternal",
+      "msg": "Invalid External Link: Side Z interface name should be empty"
+    },
+    {
+      "code": 16,
+      "name": "InvalidIndex",
+      "msg": "Invalid index"
+    },
+    {
+      "code": 17,
+      "name": "DeviceAlreadySet",
+      "msg": "Device already set"
+    },
+    {
+      "code": 18,
+      "name": "DeviceNotSet",
+      "msg": "Device not set"
+    },
+    {
+      "code": 19,
+      "name": "InvalidAccountCode",
+      "msg": "Invalid account code"
+    },
+    {
+      "code": 20,
+      "name": "MaxUsersExceeded",
+      "msg": "Max users exceeded"
+    },
+    {
+      "code": 21,
+      "name": "InvalidLastAccessEpoch",
+      "msg": "Invalid last access epoch"
+    },
+    {
+      "code": 22,
+      "name": "Unauthorized",
+      "msg": "Unauthorized"
+    },
+    {
+      "code": 23,
+      "name": "InvalidSolanaPubkey",
+      "msg": "Invalid Solana Validator Pubkey"
+    },
+    {
+      "code": 24,
+      "name": "InterfaceNotFound",
+      "msg": "InterfaceNotFound"
+    },
+    {
+      "code": 25,
+      "name": "AccessPassUnauthorized",
+      "msg": "Invalid Access Pass"
+    },
+    {
+      "code": 26,
+      "name": "InvalidClientIp",
+      "msg": "Invalid Client IP"
+    },
+    {
+      "code": 27,
+      "name": "InvalidDzIp",
+      "msg": "Invalid DZ IP"
+    },
+    {
+      "code": 28,
+      "name": "InvalidTunnelNet",
+      "msg": "Invalid Tunnel Network"
+    },
+    {
+      "code": 29,
+      "name": "InvalidTunnelId",
+      "msg": "Invalid Tunnel ID"
+    },
+    {
+      "code": 30,
+      "name": "InvalidTunnelIp",
+      "msg": "Invalid Tunnel IP"
+    },
+    {
+      "code": 31,
+      "name": "InvalidBandwidth",
+      "msg": "Invalid Bandwidth"
+    },
+    {
+      "code": 32,
+      "name": "InvalidDelay",
+      "msg": "Invalid Delay"
+    },
+    {
+      "code": 33,
+      "name": "InvalidJitter",
+      "msg": "Invalid Jitter"
+    },
+    {
+      "code": 34,
+      "name": "CodeTooLong",
+      "msg": "Code too long"
+    },
+    {
+      "code": 35,
+      "name": "NoDzPrefixes",
+      "msg": "No DZ Prefixes"
+    },
+    {
+      "code": 36,
+      "name": "InvalidLocation",
+      "msg": "Invalid Location"
+    },
+    {
+      "code": 37,
+      "name": "InvalidExchange",
+      "msg": "Invalid Exchange"
+    },
+    {
+      "code": 38,
+      "name": "InvalidDzPrefix",
+      "msg": "Invalid DZ Prefix"
+    },
+    {
+      "code": 39,
+      "name": "NameTooLong",
+      "msg": "Name too long"
+    },
+    {
+      "code": 40,
+      "name": "InvalidLatitude",
+      "msg": "Invalid Latitude"
+    },
+    {
+      "code": 41,
+      "name": "InvalidLongitude",
+      "msg": "Invalid Longitude"
+    },
+    {
+      "code": 42,
+      "name": "InvalidLocId",
+      "msg": "Invalid Location ID"
+    },
+    {
+      "code": 43,
+      "name": "InvalidCountryCode",
+      "msg": "Invalid Country Code"
+    },
+    {
+      "code": 44,
+      "name": "InvalidLocalAsn",
+      "msg": "Invalid Local ASN"
+    },
+    {
+      "code": 45,
+      "name": "InvalidRemoteAsn",
+      "msg": "Invalid Remote ASN"
+    },
+    {
+      "code": 46,
+      "name": "InvalidMtu",
+      "msg": "Invalid MTU"
+    },
+    {
+      "code": 47,
+      "name": "InvalidInterfaceIp",
+      "msg": "Invalid Interface IP"
+    },
+    {
+      "code": 48,
+      "name": "InvalidInterfaceIpNet",
+      "msg": "Invalid Interface IP Net"
+    },
+    {
+      "code": 49,
+      "name": "InvalidVlanId",
+      "msg": "Invalid VLAN ID"
+    },
+    {
+      "code": 50,
+      "name": "InvalidMaxBandwidth",
+      "msg": "Invalid Max Bandwidth"
+    },
+    {
+      "code": 51,
+      "name": "InvalidMulticastIp",
+      "msg": "Invalid Multicast IP"
+    },
+    {
+      "code": 52,
+      "name": "InvalidAccountOwner",
+      "msg": "Invalid Account Owner"
+    },
+    {
+      "code": 53,
+      "name": "AccessPassNotFound",
+      "msg": "Access Pass not found"
+    },
+    {
+      "code": 54,
+      "name": "UserAccountNotFound",
+      "msg": "User account not found"
+    },
+    {
+      "code": 55,
+      "name": "InvalidBgpCommunity",
+      "msg": "Invalid BGP Community"
+    },
+    {
+      "code": 56,
+      "name": "InterfaceAlreadyExists",
+      "msg": "Interface already exists"
+    },
+    {
+      "code": 57,
+      "name": "InvalidInterfaceType",
+      "msg": "Invalid Interface Type"
+    },
+    {
+      "code": 58,
+      "name": "InvalidLoopbackType",
+      "msg": "Invalid Loopback Type"
+    },
+    {
+      "code": 59,
+      "name": "InvalidMinCompatibleVersion",
+      "msg": "Invalid Minimum Compatible Version"
+    },
+    {
+      "code": 60,
+      "name": "InvalidActualLocation",
+      "msg": "Invalid Actual Location"
+    },
+    {
+      "code": 61,
+      "name": "InvalidUserPubkey",
+      "msg": "Invalid User Pubkey"
+    },
+    {
+      "code": 62,
+      "name": "InvalidPublicIp",
+      "msg": "Invalid Public IP: IP conflicts with DZ prefix"
+    },
+    {
+      "code": 63,
+      "name": "AllocationFailed",
+      "msg": "Allocation failed, resource exhausted"
+    },
+    {
+      "code": 64,
+      "name": "SerializationFailure",
+      "msg": "Serialization failed"
+    },
+    {
+      "code": 65,
+      "name": "InvalidArgument",
+      "msg": "Invalid argument"
+    },
+    {
+      "code": 66,
+      "name": "InvalidFoundationAllowlist",
+      "msg": "Invalid Foundation Allowlist: cannot be empty"
+    },
+    {
+      "code": 67,
+      "name": "Deprecated",
+      "msg": "Deprecated error"
+    },
+    {
+      "code": 68,
+      "name": "ImmutableField",
+      "msg": "Immutable Field"
+    },
+    {
+      "code": 69,
+      "name": "CyoaRequiresPhysical",
+      "msg": "CYOA can only be set on physical interfaces"
+    },
+    {
+      "code": 70,
+      "name": "DeviceHasInterfaces",
+      "msg": "Device can only be removed if it has no interfaces"
+    },
+    {
+      "code": 71,
+      "name": "MulticastGroupNotEmpty",
+      "msg": "MulticastGroup can only be deleted if it has no active publishers or subscribers"
+    },
+    {
+      "code": 72,
+      "name": "AccessPassInUse",
+      "msg": "Access Pass is in use (non-zero connection_count)"
+    },
+    {
+      "code": 73,
+      "name": "InvalidTenantPubkey",
+      "msg": "You are trying to assign a Pubkey that does not correspond to a Tenant"
+    },
+    {
+      "code": 74,
+      "name": "InvalidVrfId",
+      "msg": "Invalid VRF ID"
+    },
+    {
+      "code": 75,
+      "name": "VrfIdTooLong",
+      "msg": "VRF ID too long"
+    },
+    {
+      "code": 76,
+      "name": "AdministratorAlreadyExists",
+      "msg": "Administrator already exists"
+    },
+    {
+      "code": 77,
+      "name": "AdministratorNotFound",
+      "msg": "Administrator not found"
+    },
+    {
+      "code": 78,
+      "name": "InvalidPaymentStatus",
+      "msg": "Invalid Payment Status"
+    },
+    {
+      "code": 79,
+      "name": "TenantNotInAccessPassAllowlist",
+      "msg": "Tenant not in access-pass tenant_allowlist"
+    },
+    {
+      "code": 80,
+      "name": "InvalidTunnelEndpoint",
+      "msg": "Invalid Tunnel Endpoint"
+    },
+    {
+      "code": 81,
+      "name": "MaxUnicastUsersExceeded",
+      "msg": "Max unicast users exceeded"
+    },
+    {
+      "code": 82,
+      "name": "MaxMulticastSubscribersExceeded",
+      "msg": "Max multicast subscribers exceeded"
+    },
+    {
+      "code": 83,
+      "name": "InterfaceHasEdgeAssignment",
+      "msg": "Interface cannot have both a link and a CYOA or DIA assignment"
+    },
+    {
+      "code": 84,
+      "name": "FeatureNotEnabled",
+      "msg": "Feature not enabled"
+    },
+    {
+      "code": 85,
+      "name": "MaxMulticastPublishersExceeded",
+      "msg": "Max multicast publishers exceeded"
+    },
+    {
+      "code": 86,
+      "name": "ArithmeticOverflow",
+      "msg": "Arithmetic overflow"
+    },
+    {
+      "code": 87,
+      "name": "InvalidName",
+      "msg": "Invalid name"
+    },
+    {
+      "code": 88,
+      "name": "InvalidDeviceTunnelBlock",
+      "msg": "Device tunnel block must be a private or link-local address"
+    },
+    {
+      "code": 89,
+      "name": "AccessPassMaxUnicastUsersExceeded",
+      "msg": "Access pass max unicast users exceeded"
+    },
+    {
+      "code": 90,
+      "name": "AccessPassMaxMulticastUsersExceeded",
+      "msg": "Access pass max multicast users exceeded"
+    },
+    {
+      "code": 91,
+      "name": "MetroMismatch",
+      "msg": "Device exchange (metro) is not covered by any feed on the access pass"
+    },
+    {
+      "code": 92,
+      "name": "FeedAccountRequired",
+      "msg": "A Feed account is required for this EdgeSeat access pass"
+    },
+    {
+      "code": 93,
+      "name": "FeedNotOnAccessPass",
+      "msg": "Feed is not provisioned on the access pass"
+    },
+    {
+      "code": 94,
+      "name": "GroupNotInFeed",
+      "msg": "Target multicast group is not joinable via the feed for this exchange"
+    },
+    {
+      "code": 95,
+      "name": "FeedSeatFull",
+      "msg": "Feed seat is full (per-feed concurrent-user cap reached)"
+    },
+    {
+      "code": 96,
+      "name": "FeedMaxUsersZero",
+      "msg": "Feed max_users must be greater than zero"
+    },
+    {
+      "code": 97,
+      "name": "FeedMaxUsersBelowCurrentUsers",
+      "msg": "Feed max_users cannot be below the seat's current_users"
+    },
+    {
+      "code": 98,
+      "name": "FeedMaxFutureUsersBelowMaxUsers",
+      "msg": "Feed max_future_users cannot be below max_users"
+    },
+    {
+      "code": 99,
+      "name": "FeedInvalidAnniversaryDay",
+      "msg": "Feed anniversary_day must be in 1..=31"
+    },
+    {
+      "code": 100,
+      "name": "FeedInvalidBillingWindow",
+      "msg": "Feed billing window is invalid (window_end must be in the future and <= terminates_at)"
+    },
+    {
+      "code": 101,
+      "name": "EdgeSeatRequired",
+      "msg": "Feed subscriptions require an EdgeSeat access pass"
+    },
+    {
+      "code": 102,
+      "name": "UserDeviceMismatch",
+      "msg": "The passed Device account is not the user's device"
+    },
+    {
+      "code": 103,
+      "name": "UserFeedLimitExceeded",
+      "msg": "User would hold more feeds than an access pass may carry"
+    },
+    {
+      "code": 104,
+      "name": "EdgeSeatIsMulticastOnly",
+      "msg": "An EdgeSeat feed seat is only held by a Multicast user"
+    },
+    {
+      "code": 105,
+      "name": "IpOwnershipProofRequired",
+      "msg": "An IP ownership proof is required to create a user"
+    },
+    {
+      "code": 106,
+      "name": "IpVerifierNotConfigured",
+      "msg": "No IP verifier authority is configured in global state"
+    },
+    {
+      "code": 107,
+      "name": "IpProofPayerMismatch",
+      "msg": "IP ownership proof was issued for a different payer"
+    },
+    {
+      "code": 108,
+      "name": "IpProofClientIpMismatch",
+      "msg": "IP ownership proof was issued for a different client IP"
+    },
+    {
+      "code": 109,
+      "name": "IpProofUserTypeMismatch",
+      "msg": "IP ownership proof was issued for a different user type"
+    },
+    {
+      "code": 110,
+      "name": "IpProofEpochOutOfWindow",
+      "msg": "IP ownership proof epoch is outside the freshness window"
+    },
+    {
+      "code": 111,
+      "name": "IpProofInstructionsSysvarMissing",
+      "msg": "The Instructions sysvar account is required to validate an IP ownership proof"
+    },
+    {
+      "code": 112,
+      "name": "IpProofEd25519InstructionMissing",
+      "msg": "The transaction carries no matching Ed25519 signature verification instruction"
+    },
+    {
+      "code": 113,
+      "name": "IpProofEd25519OffsetsInvalid",
+      "msg": "The Ed25519 instruction's offsets are malformed or point outside the instruction"
+    },
+    {
+      "code": 114,
+      "name": "IpProofSignatureCountInvalid",
+      "msg": "The Ed25519 instruction must carry exactly one signature"
+    },
+    {
+      "code": 115,
+      "name": "IpProofVerifierKeyMismatch",
+      "msg": "The Ed25519 instruction verifies a key other than the IP verifier authority"
+    },
+    {
+      "code": 116,
+      "name": "IpProofSignatureMismatch",
+      "msg": "The Ed25519 instruction verifies a signature other than the proof's"
+    },
+    {
+      "code": 117,
+      "name": "IpProofMessageMismatch",
+      "msg": "The Ed25519 instruction verifies a message other than the IP ownership proof"
+    },
+    {
+      "code": 118,
+      "name": "IpProofVersionUnsupported",
+      "msg": "IP ownership proof carries an unsupported layout version"
+    },
+    {
+      "code": 119,
+      "name": "BondMirrorMissing",
+      "msg": "A bonded feed must present the builder's bond mirror account"
+    },
+    {
+      "code": 120,
+      "name": "BondDoesNotCoverRate",
+      "msg": "The builder's bond does not cover the rate this feed commits to"
+    },
+    {
+      "code": 121,
+      "name": "BondAlreadyBacksFeed",
+      "msg": "This bond already backs a feed; RFC-29 is one feed per bond"
+    },
+    {
+      "code": 122,
+      "name": "BondedFeedCannotBeDeleted",
+      "msg": "A bonded feed must be retired, not deleted; deleting it would strand its bond"
+    },
+    {
+      "code": 123,
+      "name": "FeedNotActive",
+      "msg": "This feed is not publishing, so it admits no new subscribers"
+    },
+    {
+      "code": 124,
+      "name": "FeedNotHaltable",
+      "msg": "Only an active feed can be halted"
+    },
+    {
+      "code": 125,
+      "name": "FeedNotResumable",
+      "msg": "Only a halted feed can be resumed"
+    },
+    {
+      "code": 126,
+      "name": "FeedNotRetirable",
+      "msg": "This feed is already retiring or retired"
+    },
+    {
+      "code": 127,
+      "name": "FeedNotRetiring",
+      "msg": "This feed has no retirement to finish"
+    },
+    {
+      "code": 128,
+      "name": "RetirementNoticeNotElapsed",
+      "msg": "The retirement notice has not elapsed"
+    },
+    {
+      "code": 129,
+      "name": "RetiringFeedCannotBeDeleted",
+      "msg": "A retiring feed must finish its notice before it can be deleted"
+    },
+    {
+      "code": 130,
+      "name": "FeedNotActivatable",
+      "msg": "This feed has no conformance verdict outstanding"
+    },
+    {
+      "code": 131,
+      "name": "InvalidAccessPassType",
+      "msg": "This instruction is for a different access pass type"
+    },
+    {
+      "code": 132,
+      "name": "BondGroupLimitReached",
+      "msg": "This bond has created as many multicast groups as one bond may"
+    },
+    {
+      "code": 133,
+      "name": "GroupNotOnBond",
+      "msg": "A bonded feed may list only its builder's own multicast groups, on its bond or with none"
+    },
+    {
+      "code": 134,
+      "name": "AccessPassCountsChanged",
+      "msg": "The access pass counts are not the expected current values; read the pass again and recount"
+    },
+    {
+      "code": 135,
+      "name": "InvalidAgentIp",
+      "msg": "Invalid Agent IP: not a public IPv4 address"
+    },
+    {
+      "code": 136,
+      "name": "MulticastGroupMaxPublishersExceeded",
+      "msg": "This multicast group already has as many publishers as its max_publishers allows"
+    },
+    {
+      "code": 137,
+      "name": "MulticastGroupMaxSubscribersExceeded",
+      "msg": "This multicast group already has as many subscribers as its max_subscribers allows"
+    },
+    {
+      "code": 138,
+      "name": "PrivateGroupInFeed",
+      "msg": "A feed cannot list a private multicast group"
+    },
+    {
+      "code": 139,
+      "name": "GroupListedByFeed",
+      "msg": "A multicast group that a feed lists cannot become private"
+    },
+    {
+      "code": 140,
+      "name": "FeedGroupsChanged",
+      "msg": "The feed's groups changed after the caller read them"
+    },
+    {
+      "code": 141,
+      "name": "FeedCountChanged",
+      "msg": "The group's feed count changed after the caller read it"
+    },
+    {
+      "code": 142,
+      "name": "PrivateCapsChanged",
+      "msg": "The group's private flag or caps changed after the caller read them"
+    },
+    {
+      "code": 143,
+      "name": "FeedAlreadyOnAccessPass",
+      "msg": "The feed is already on the access pass"
+    },
+    {
+      "code": 144,
+      "name": "MulticastRoleRequiresMulticastUser",
+      "msg": "Only a Multicast user can take a publisher or subscriber role in a multicast group"
+    },
+    {
+      "code": 145,
+      "name": "DeviceAccountTooLarge",
+      "msg": "Device account must stay within 3840 bytes, the most the telemetry and geolocation programs can load"
+    },
+    {
+      "code": 146,
+      "name": "FeedNotOnBondStream",
+      "msg": "This bond backs another stream. A feed with another code needs another bond"
+    },
+    {
+      "code": 147,
+      "name": "BondFeedLimitReached",
+      "msg": "This bond has created the most feeds one bond may create"
+    },
+    {
+      "code": 148,
+      "name": "AccessPassGrantsNoMulticast",
+      "msg": "A multicast user needs an access pass that lists a multicast group or a feed"
+    },
+    {
+      "code": 149,
+      "name": "DuplicateFeed",
+      "msg": "Each feed may appear only once in the call"
+    },
+    {
+      "code": 150,
+      "name": "FeedListsNoGroup",
+      "msg": "Each feed in the call must list at least one multicast group in the call"
+    },
+    {
+      "code": 151,
+      "name": "FeedNameClaimMissing",
+      "msg": "A feed's builder must pass the Index account of each feed name the call claims or gives back"
+    },
+    {
+      "code": 152,
+      "name": "FeedExchangeInvalid",
+      "msg": "A bonded feed must pass the account of its exchange, and the exchange must be activated"
+    },
+    {
+      "code": 153,
+      "name": "UserOnTransitDevice",
+      "msg": "A user can connect only to a hybrid or edge device, not to a transit device"
+    },
+    {
+      "code": 154,
+      "name": "MulticastGroupCodeClaimMissing",
+      "msg": "A group's builder must pass the Index accounts of the current and the new code, and the code it read"
+    }
+  ],
+  "metadata": {
+    "origin": "shank",
+    "address": "ser2VaTMAcYTaauMrTSfSrxBaUDq7BLNs2xfUugTAGv"
+  }
+}

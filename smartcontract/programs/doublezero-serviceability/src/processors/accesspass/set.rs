@@ -16,6 +16,7 @@ use crate::{
 use borsh::BorshSerialize;
 use borsh_incremental::BorshDeserializeIncremental;
 use core::fmt;
+use shank::ShankType;
 use solana_program::{
     account_info::{next_account_info, AccountInfo},
     clock::Clock,
@@ -27,10 +28,11 @@ use solana_program::{
 
 use std::net::Ipv4Addr;
 
-#[derive(BorshSerialize, BorshDeserializeIncremental, PartialEq, Clone)]
+#[derive(BorshSerialize, BorshDeserializeIncremental, PartialEq, Clone, ShankType)]
 pub struct SetAccessPassArgs {
     pub accesspass_type: AccessPassType, // 1 or 33
     #[incremental(default = Ipv4Addr::UNSPECIFIED)]
+    #[idl_type("[u8; 4]")]
     pub client_ip: Ipv4Addr, // 4
     pub last_access_epoch: u64,          // 8
     pub allow_multiple_ip: bool,         // 1
@@ -214,10 +216,10 @@ pub fn process_set_access_pass(
             owner: *payer_account.key,
             mgroup_pub_allowlist: vec![],
             mgroup_sub_allowlist: vec![],
-            tenant_allowlist: if let Some(acc) = tenant_add_account {
-                vec![*acc.key]
-            } else {
-                vec![]
+            // The default pubkey in the tenant_add slot means no tenant, as on the update path.
+            tenant_allowlist: match tenant_add_account {
+                Some(acc) if acc.key != &Pubkey::default() => vec![*acc.key],
+                _ => vec![],
             },
             flags,
             unicast_user_count: 0,

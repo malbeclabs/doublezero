@@ -90,7 +90,10 @@ var rootCmd = &cobra.Command{
 	Use:   "doublezero-internet-latency-collector",
 	Short: "DoubleZero internet latency collector",
 	Long: `DoubleZero collector gathers internet latency data from RIPE Atlas
-and Wheresitup services for the DoubleZero network.`,
+and Wheresitup services for the DoubleZero network.
+
+In cloud mode, selected by --cloud-node-file, it measures cloud regions with
+RIPE Atlas only and writes the results to ClickHouse.`,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		log := collector.NewLogger(collector.LogLevel(logLevel))
 
@@ -118,7 +121,11 @@ var runCmd = &cobra.Command{
 	Use:   "run",
 	Short: "Run ongoing data collection operations (service mode)",
 	Long: `Run continuous collector that creates WhereItUp jobs every interval,
-RIPE Atlas measurements hourly, and exports RIPE Atlas results periodically.`,
+RIPE Atlas measurements hourly, and exports RIPE Atlas results periodically.
+
+With --cloud-node-file, it measures the cloud regions in that file with RIPE
+Atlas only, writes the results to the ClickHouse table cloud_region_latency,
+and needs no keypair.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		log := collector.NewLogger(collector.LogLevel(logLevel))
 
@@ -585,8 +592,8 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&env, "env", "", "Environment to run in (devnet, testnet, mainnet-beta)")
 	rootCmd.PersistentFlags().DurationVar(&ledgerRPCTimeout, "ledger-rpc-timeout", defaultLedgerRPCTimeout, "Per-request timeout for ledger RPC calls; bounds how long a request may block so a stale blockhash fails fast and retries")
 	rootCmd.PersistentFlags().IntVar(&ledgerRPCMaxConns, "ledger-rpc-max-conns", defaultLedgerRPCMaxConns, "Maximum concurrent connections to the ledger RPC host")
-	rootCmd.PersistentFlags().StringVar(&keypairPath, "keypair", "", "Path to keypair for publishing metrics")
-	rootCmd.PersistentFlags().StringVar(&stateDir, "state-dir", defaultStateDir, "Directory to store state files (timestamps, processed job IDs)")
+	rootCmd.PersistentFlags().StringVar(&keypairPath, "keypair", "", "Path to keypair for publishing metrics to the ledger. Cloud mode does not use it")
+	rootCmd.PersistentFlags().StringVar(&stateDir, "state-dir", defaultStateDir, "Directory to store state files (timestamps, processed job IDs). Cloud mode keeps its own timestamp file, "+ripeatlas.CloudTimestampFileName)
 	rootCmd.PersistentFlags().StringVar(&logLevel, "log-level", defaultLogLevel, "Log level (debug, info, warn, error)")
 	rootCmd.PersistentFlags().StringVar(&locationFile, "location-file", "", "CSV file containing locations (LocationCode,Latitude,Longitude)")
 	rootCmd.PersistentFlags().BoolVar(&dryRun, "dry-run", false, "Log what would be created without actually creating measurements or jobs")

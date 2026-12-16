@@ -4,12 +4,15 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/db/clickhouse/migrations"
 	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/exporter"
+	"github.com/malbeclabs/doublezero/controlplane/internet-latency-collector/internal/metrics"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -186,6 +189,45 @@ func TestInternetLatency_Main_NewCollectorConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Cloud mode runs no WheresItUp collector. Its metrics must not be exported, or the credit balance
+// reads zero and the alert on it fires.
+func TestInternetLatency_Main_CloudModeExportsNoWheresitupMetrics(t *testing.T) {
+	// Not parallel: this test changes the default Prometheus registry.
+	register := func() {
+		for _, collector := range metrics.WheresitupMetrics {
+			if err := prometheus.Register(collector); err != nil {
+				var registered prometheus.AlreadyRegisteredError
+				require.ErrorAs(t, err, &registered)
+			}
+		}
+	}
+	register()
+	t.Cleanup(register)
+
+	wheresitupFamilies := func() []string {
+		families, err := prometheus.DefaultGatherer.Gather()
+		require.NoError(t, err)
+		var names []string
+		for _, family := range families {
+			if strings.HasPrefix(family.GetName(), "doublezero_internet_latency_collector_wheresitup_") {
+				names = append(names, family.GetName())
+			}
+		}
+		return names
+	}
+
+	log := slog.New(slog.DiscardHandler)
+
+	_, err := newCollectorConfig(log, nil, "")
+	require.NoError(t, err)
+	require.Contains(t, wheresitupFamilies(), "doublezero_internet_latency_collector_wheresitup_credit_balance",
+		"exchange mode exports the WheresItUp metrics")
+
+	_, err = newCollectorConfig(log, nil, testNodeFile)
+	require.NoError(t, err)
+	require.Empty(t, wheresitupFamilies(), "cloud mode must not export the WheresItUp metrics")
 }
 
 // Cloud mode applies the migration set of the collector before it opens the exporter, so a

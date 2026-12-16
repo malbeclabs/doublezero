@@ -481,6 +481,10 @@ func newCollectorConfig(log *slog.Logger, exp exporter.Exporter, nodeFile string
 		cfg.Wheresitup = wheresitup.NewCollector(log, exp, env, func(ctx context.Context) []collector.LocationMatch {
 			return collector.GetLocations(ctx, log, serviceabilityClient)
 		})
+	} else {
+		// Cloud mode builds no WheresItUp collector, so its metrics leave /metrics. At zero they
+		// would fire the alert on the WheresItUp credit balance.
+		metrics.UnregisterWheresitup()
 	}
 
 	return cfg, nil

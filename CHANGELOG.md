@@ -8,6 +8,48 @@ All notable changes to this project will be documented in this file.
 
 ### Changes
 
+## [v0.53.0](https://github.com/malbeclabs/doublezero/compare/client/v0.52.0...client/v0.53.0) - 2026-12-16
+
+### Breaking
+
+- SDK
+  - `UpdateMulticastGroupCommand` has a new field `builder_bond`. Code that builds it field by field must set it.
+  - `MulticastGroupUpdateArgs` has a new field `expected_code`, and `UpdateMulticastGroupCommand` has a new field `expected_code`. Code that builds them field by field must set them. The `update_multicast_group` instruction builder takes the code the caller read, and sends it as `expected_code` with every code change. The `delete_multicast_group` instruction builder takes the group's code.
+
+### Changes
+
+- Collector
+  - The RIPE Atlas collector lists measurements that RIPE has accepted but not yet started (`Specified`). RIPE can hold a new measurement there for over an hour. The collector did not see it, created a replacement every hour and stopped none, so testnet lost its RIPE Atlas samples and spent credits on measurements it no longer tracked. When a target has two measurements, the collector keeps the one it holds metadata for. The staleness check skips a measurement that RIPE has not started. A measurement that the collector saw waiting gets its hour to export from the time RIPE starts it, not from the time it was created. The silent-sources gauge skips a measurement that RIPE has not started and counts its age from the same start.
+- SDK
+  - The Rust and Go SDKs send the payer's Permission PDA with `CreateUser` when the payer holds a Permission account. A payer without one sends the same accounts as before. The Rust SDK reads the Permission account again for each `CreateUser`, so a long-lived client sees a grant that another key made.
+  - `DoubleZeroClient` has a new method, `get_account_uncached`, that reads one account from the RPC without the client's Permission account cache.
+  - New instruction builder `rename_multicast_group_as_builder`. `UpdateMulticastGroupCommand` sends the bond's mirror with every code change to a bonded group that the payer owns, so `doublezero multicast group update --code` works for the builder. A builder change to another field then fails with the builder's message, not with the admin check. A caller that gives the code it read reads nothing, and it sets the new field `builder_bond` to take the builder path. `doublezero multicast group update` sets both from its own read.
+  - `UpdateMulticastGroupCommand` reads the group when it changes the code and has no `expected_code`, and sends the code it read. `CreateMulticastGroupCommand` and `UpdateMulticastGroupCommand` refuse a code longer than 32 bytes before they send anything.
+- CLI
+  - `doublezero permission audit` no longer warns that `CreateUser` cannot carry a Permission account.
+  - `doublezero device create --device-type transit` no longer requires `--public-ip`. Without it, the command creates the transit device with the public IP 0.0.0.0. A hybrid or edge device still requires `--public-ip`. `doublezero device update --public-ip 0.0.0.0` removes the public IP of a transit device. Several transit devices can have 0.0.0.0, so the duplicate and dz_prefix checks skip it.
+  - `doublezero device update --public-ip 0.0.0.0` refuses to remove a global public IP unless the agent IP or an interface IP is the same address. Without that address, allowlist-sync drops the device from the gNMI and Cloudflare allowlists, and its telemetry stops. Before you remove the public IP of a live transit device, set `--agent-ip` to that IP if its agents connect from it.
+  - New `doublezero migrate group-code` claims the code of each multicast group that has no claim. It sends an `UpdateMulticastGroup` to the code it read, so the program refuses the claim when someone renamed the group since, and it reads each claim back. It lists the codes that it cannot claim, such as a code that two groups share, a code longer than 32 bytes or a claim whose group no longer uses the code, and it takes `--dry-run` and `--yes`.
+  - Deploy the serviceability program first, then release the CLI and the SDK. After the deploy, run `doublezero migrate group-code --dry-run`, then run it with `--yes`.
+- Serviceability
+  - `CreateUser` and `CreateSubscribeUser` refuse a user on a transit device with the new error `UserOnTransitDevice` (custom error 153). A QA or foundation holder cannot bypass this. Before, only `max_users` kept users off a transit device, and a QA payer bypassed it.
+  - `UpdateDevice` refuses to change a device that has users to a transit device, with `UserOnTransitDevice`. It reads the stored user count, so an update that also sets `users_count` to 0 is refused too.
+  - `UpdateMulticastGroup` lets the builder of a group created on its bond change the group's code. The program finds the bond's mirror by address, and the builder path applies when the mirror names the payer as its builder, the payer owns the group and the cluster allows bonded feeds. An admin who gives the group to another owner stops the builder. A builder cannot change a group that is not activated. (#4639)
+  - On the builder path the builder may change the code and nothing else. Any other field gives `NotAllowed`. A builder's rename must pass the Index accounts of the current and the new code and the code it read, and the program refuses it otherwise with the new error `MulticastGroupCodeClaimMissing` (154).
+  - A builder's rename frees the old code at once. A consumer keyed on the code stops matching the group, and it can match another builder's group that takes the old code.
+  - Everyone else keeps the `MULTICAST_ADMIN` check, and the admin's account list does not change.
+  - `CreateMulticastGroup` refuses a code that another group already uses, in any ASCII case, with `AccountAlreadyInitialized`, on the admin path as well as the bond path. Each group claims its code with an Index account.
+  - `CreateMulticastGroup` and a code change in `UpdateMulticastGroup` refuse a code longer than 32 bytes with `CodeTooLong` (34), because its Index account has no address. No group on testnet or mainnet-beta has a longer code.
+  - When doublezero-feeds moves its doublezero pin past this release, the feed oracle's group change check must compare codes without ASCII case, because the program refuses a taken code with an error that is not a custom error, and the oracle retries such an error.
+  - On the admin path the Index account comes after the payer's Permission account. A program from before this change ignores it there, and a client from an older release can leave it off. Such a create claims no code.
+  - `UpdateMulticastGroup` with a new code moves the claim and refuses a code that another group holds. It takes the Index accounts of the current and the new code, both or neither. An update to the same code, in any ASCII case, claims the code when the group has no claim yet.
+  - `UpdateMulticastGroup` takes an optional `expected_code` and fails when the group's code differs, so a caller with a stale read cannot undo a newer rename.
+  - `DeleteMulticastGroup` gives the code back, so a new group can take it. The rent of the claim goes to the group's owner.
+- Controller
+  - The controller uses the VPNv4 loopback as the BGP router-id of the unicast VRFs when the device has no public IP. Before, it rendered `router-id 0.0.0.0` for such a transit device.
+- Client
+  - `doublezerod` and `doublezero connect` no longer use the public IP 0.0.0.0 of a transit device as a tunnel endpoint or to match a service to its device.
+
 ## [v0.52.0](https://github.com/malbeclabs/doublezero/compare/client/v0.51.0...client/v0.52.0) - 2026-12-11
 
 ### Breaking

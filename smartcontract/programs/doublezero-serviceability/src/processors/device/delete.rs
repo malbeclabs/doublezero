@@ -8,6 +8,7 @@ use crate::{
     state::{
         accounttype::AccountType, contributor::Contributor, device::*, exchange::Exchange,
         globalstate::GlobalState, location::Location, permission::permission_flags,
+        resource_extension::ResourceExtensionBorrowed,
     },
 };
 use borsh::BorshSerialize;
@@ -171,8 +172,23 @@ pub fn process_delete_device(
             return Err(DoubleZeroError::InvalidOwnerPubkey.into());
         }
 
+        // Every resource account must be closed with the device, or the missing ones are orphaned.
+        let expected_count = device.dz_prefixes.len() + 1;
+        if resource_accounts.len() != expected_count {
+            msg!(
+                "DeleteDevice needs {} resource accounts (TunnelIds plus one DzPrefixBlock per dz_prefix), found {}",
+                expected_count,
+                resource_accounts.len()
+            );
+            return Err(DoubleZeroError::InvalidArgument.into());
+        }
+
         // Validate resource/owner accounts: TunnelIds first, then the DzPrefixBlocks.
-        for (idx, account) in resource_accounts.iter().enumerate() {
+        for (idx, (account, res_owner_account)) in resource_accounts
+            .iter()
+            .zip(res_owner_accounts.iter())
+            .enumerate()
+        {
             assert_eq!(account.owner, program_id, "Invalid Resource Account Owner");
             assert!(account.is_writable, "Resource Account is not writable");
             let (pda, _, _) = get_resource_extension_pda(
@@ -188,6 +204,18 @@ pub fn process_delete_device(
                     account.key
                 );
                 return Err(ProgramError::InvalidSeeds);
+            }
+
+            // The rent goes back to the account that paid for the resource.
+            let mut data = account.data.borrow_mut();
+            let resource = ResourceExtensionBorrowed::inplace_from(&mut data[..])?;
+            if resource.owner != *res_owner_account.key {
+                msg!(
+                    "Resource account {idx} must refund its owner {}, found {}",
+                    resource.owner,
+                    res_owner_account.key
+                );
+                return Err(DoubleZeroError::InvalidOwnerPubkey.into());
             }
         }
 

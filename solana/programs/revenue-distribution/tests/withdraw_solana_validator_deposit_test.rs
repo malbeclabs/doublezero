@@ -12,13 +12,12 @@ use doublezero_revenue_distribution::{
     types::{DoubleZeroEpoch, SolanaValidatorDebt},
     ID,
 };
+use solana_instruction_error::InstructionError;
+use solana_keypair::Keypair;
 use solana_program_test::{tokio, BanksClientError};
 use solana_pubkey::Pubkey;
-use solana_sdk::{
-    instruction::InstructionError,
-    signature::{Keypair, Signer},
-    transaction::TransactionError,
-};
+use solana_signer::Signer;
+use solana_transaction_error::TransactionError;
 use svm_hash::merkle::{merkle_root_from_indexed_pod_leaves, MerkleProof};
 
 //
@@ -302,7 +301,7 @@ async fn test_cannot_withdraw_solana_validator_deposit_to_beneficiary_without_si
     .unwrap();
     withdraw_ix
         .accounts
-        .push(solana_sdk::instruction::AccountMeta::new(
+        .push(solana_instruction::AccountMeta::new(
             Pubkey::new_unique(),
             false,
         ));

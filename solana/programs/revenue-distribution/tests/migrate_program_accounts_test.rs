@@ -11,15 +11,14 @@ use doublezero_revenue_distribution::{
     types::DoubleZeroEpoch,
     DOUBLEZERO_MINT_KEY, ID,
 };
+use solana_account::Account;
+use solana_instruction_error::InstructionError;
+use solana_keypair::Keypair;
 use solana_program_pack::Pack;
 use solana_program_test::tokio;
-use solana_sdk::{
-    account::Account,
-    instruction::InstructionError,
-    rent::Rent,
-    signature::{Keypair, Signer},
-    transaction::TransactionError,
-};
+use solana_rent::Rent;
+use solana_signer::Signer;
+use solana_transaction_error::TransactionError;
 use spl_token_interface::state::{Account as TokenAccount, AccountState as SplTokenAccountState};
 
 //

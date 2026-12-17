@@ -12,13 +12,12 @@ use doublezero_passport::{
     ID,
 };
 use doublezero_program_tools::{instruction::try_build_instruction, zero_copy};
+use solana_instruction_error::InstructionError;
+use solana_keypair::Keypair;
 use solana_program_test::{tokio, BanksClientError};
 use solana_pubkey::Pubkey;
-use solana_sdk::{
-    instruction::InstructionError,
-    signature::{Keypair, Signer},
-    transaction::TransactionError,
-};
+use solana_signer::Signer;
+use solana_transaction_error::TransactionError;
 
 //
 // Setup.

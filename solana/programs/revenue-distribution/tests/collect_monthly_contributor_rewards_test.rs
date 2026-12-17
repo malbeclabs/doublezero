@@ -12,11 +12,11 @@ use doublezero_revenue_distribution::{
     ID,
 };
 use mock_rewards_integration::state::MockMonthlyRewardsBucket;
+use solana_instruction_error::InstructionError;
+use solana_keypair::Keypair;
 use solana_program_test::{tokio, BanksClientError};
 use solana_pubkey::Pubkey;
-use solana_sdk::{
-    instruction::InstructionError, signature::Keypair, transaction::TransactionError,
-};
+use solana_transaction_error::TransactionError;
 use svm_hash::sha2::Hash;
 
 //
@@ -544,7 +544,7 @@ async fn test_cannot_collect_monthly_contributor_rewards_when_nothing_moves() {
         TransactionError::InstructionError(0, InstructionError::InvalidAccountData)
     );
     assert_eq!(
-        program_logs.get(12).unwrap(),
+        program_logs.get(11).unwrap(),
         &format!(
             "Program log: Integration {} transferred no 2Z",
             mock_rewards_integration::ID

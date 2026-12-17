@@ -11,11 +11,11 @@ use doublezero_revenue_distribution::{
     integration::{find_integration_bucket_address, find_integration_distribution_address},
     types::DoubleZeroEpoch,
 };
+use solana_instruction_error::InstructionError;
+use solana_keypair::Keypair;
 use solana_program_test::tokio;
 use solana_pubkey::Pubkey;
-use solana_sdk::{
-    instruction::InstructionError, signature::Keypair, transaction::TransactionError,
-};
+use solana_transaction_error::TransactionError;
 
 //
 // Setup.

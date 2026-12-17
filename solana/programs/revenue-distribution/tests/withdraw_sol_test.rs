@@ -8,9 +8,10 @@ use doublezero_revenue_distribution::{
     types::{DoubleZeroEpoch, SolanaValidatorDebt},
     DOUBLEZERO_MINT_KEY,
 };
+use solana_keypair::Keypair;
 use solana_program_test::tokio;
 use solana_pubkey::Pubkey;
-use solana_sdk::signature::{Keypair, Signer};
+use solana_signer::Signer;
 use svm_hash::merkle::{merkle_root_from_indexed_pod_leaves, MerkleProof};
 
 //

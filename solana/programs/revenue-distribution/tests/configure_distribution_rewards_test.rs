@@ -6,8 +6,8 @@ use doublezero_revenue_distribution::{
     state::{self, Distribution},
     types::{BurnRate, DoubleZeroEpoch, ValidatorFee},
 };
+use solana_keypair::Keypair;
 use solana_program_test::tokio;
-use solana_sdk::signature::Keypair;
 use svm_hash::sha2::Hash;
 
 //

@@ -3,8 +3,9 @@ mod common;
 //
 
 use doublezero_passport::state::ProgramConfig;
+use solana_keypair::Keypair;
 use solana_program_test::tokio;
-use solana_sdk::{signature::Keypair, signer::Signer};
+use solana_signer::Signer;
 
 //
 // Setup.

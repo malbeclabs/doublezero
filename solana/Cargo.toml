@@ -28,7 +28,19 @@ env_logger = "0.11"
 itertools = "0.14"
 log = "0.4"
 ruint = { version = "<=1.16", features = ["bytemuck"] }
+solana-account = "5"
 solana-account-info = ">=2,<=3"
+solana-clock = "4"
+solana-hash = "4"
+solana-instruction-error = "3"
+solana-keypair = "4"
+solana-message = { version = "6", features = ["wincode"] }
+solana-packet = "4"
+solana-rent = "4"
+solana-signature = { version = "3", features = ["rand"] }
+solana-signer = "4"
+solana-transaction = "6"
+solana-transaction-error = "4"
 solana-cpi = ">=2,<=3"
 solana-instruction = ">=2,<=3"
 solana-loader-v3-interface = ">=5,<=6"
@@ -46,8 +58,7 @@ svm-hash = ">=0.1,<=0.2"
 
 ### Please keep these packages pinned for now.
 sha2-const-stable = "=0.1.0"
-solana-program-test = "=3.0.12"
-solana-sdk = "=3.0"
+solana-program-test = { version = "=4.5.1", features = ["agave-unstable-api"] }
 
 [workspace.dependencies.doublezero-builder-bond]
 path = "programs/builder-bond"

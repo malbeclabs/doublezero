@@ -11,6 +11,9 @@ env ?= localnet
 # Passing --tools-version is not enough on its own to get v1.54: see the sbf-tools
 # target below and the header of scripts/install-sbf-tools.sh.
 SBF_TOOLS_VERSION ?= v1.54
+
+# The ledger programs run on the DoubleZero Ledger, so they stay SBPF v0. cargo-build-sbf 4.5 builds v3 by default.
+SBF_ARCH ?= v0
 ROOT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 
 UNAME_S := $(shell uname -s)
@@ -62,10 +65,10 @@ sbf-tools:
 # Serviceability runs before telemetry, whose test helper loads the
 # serviceability .so through add_program with no processor.
 test-sbf: sbf-tools
-	cd programs/doublezero-record && cargo test-sbf --tools-version $(SBF_TOOLS_VERSION)
-	cd programs/doublezero-serviceability && cargo test-sbf --tools-version $(SBF_TOOLS_VERSION)
-	cd programs/doublezero-telemetry && cargo test-sbf --tools-version $(SBF_TOOLS_VERSION)
-	cd programs/doublezero-geolocation && cargo test-sbf --tools-version $(SBF_TOOLS_VERSION)
+	cd programs/doublezero-record && cargo test-sbf --arch $(SBF_ARCH) --tools-version $(SBF_TOOLS_VERSION)
+	cd programs/doublezero-serviceability && cargo test-sbf --arch $(SBF_ARCH) --tools-version $(SBF_TOOLS_VERSION)
+	cd programs/doublezero-telemetry && cargo test-sbf --arch $(SBF_ARCH) --tools-version $(SBF_TOOLS_VERSION)
+	cd programs/doublezero-geolocation && cargo test-sbf --arch $(SBF_ARCH) --tools-version $(SBF_TOOLS_VERSION)
 
 .PHONY: lint
 lint: lint-programs
@@ -89,10 +92,10 @@ build: build-programs
 
 .PHONY: build-programs
 build-programs: sbf-tools
-	cd programs/doublezero-record && cargo build-sbf --tools-version $(SBF_TOOLS_VERSION)
-	cd programs/doublezero-serviceability && cargo build-sbf --tools-version $(SBF_TOOLS_VERSION)
-	cd programs/doublezero-telemetry && cargo build-sbf --tools-version $(SBF_TOOLS_VERSION) --features $(env)
-	cd programs/doublezero-geolocation && cargo build-sbf --tools-version $(SBF_TOOLS_VERSION) --features $(env)
+	cd programs/doublezero-record && cargo build-sbf --arch $(SBF_ARCH) --tools-version $(SBF_TOOLS_VERSION)
+	cd programs/doublezero-serviceability && cargo build-sbf --arch $(SBF_ARCH) --tools-version $(SBF_TOOLS_VERSION)
+	cd programs/doublezero-telemetry && cargo build-sbf --arch $(SBF_ARCH) --tools-version $(SBF_TOOLS_VERSION) --features $(env)
+	cd programs/doublezero-geolocation && cargo build-sbf --arch $(SBF_ARCH) --tools-version $(SBF_TOOLS_VERSION) --features $(env)
 
 # Serviceability IDL, extracted by shank-cli from the #[account] and ShankType/ShankAccount
 # annotations, then reduced by scripts/prune_shank_idl.py to the annotated instructions and the

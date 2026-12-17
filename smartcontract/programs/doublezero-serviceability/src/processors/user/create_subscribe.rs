@@ -252,6 +252,17 @@ pub fn process_create_subscribe_user(
     } else {
         Vec::new()
     };
+    // A multicast user must end up with a group role or a feed. The private-group check above only
+    // covers a call that names a private group; with public groups and both roles false, nothing
+    // else would be added, and the user would hold a device slot and a pass slot for no group.
+    if value.user_type == UserType::Multicast
+        && !value.publisher
+        && !value.subscriber
+        && feed_groups.is_empty()
+    {
+        msg!("A multicast user must be a publisher, a subscriber, or hold a feed");
+        return Err(DoubleZeroError::InvalidArgument.into());
+    }
     if !feed_groups.is_empty() {
         add_feeds_to_user(program_id, &mut result, feed_accounts, &feed_groups)?;
     }

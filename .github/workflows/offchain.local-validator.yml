@@ -25,7 +25,7 @@ on:
       - '.github/workflows/offchain.local-validator.yml'
 
 env:
-  SOLANA_CLI: v3.0.12
+  SOLANA_CLI: v4.5.1
 
 # Every cargo invocation names its package. The root workspace sets
 # `default-members = []`, so a bare `cargo build --bin X` selects nothing and

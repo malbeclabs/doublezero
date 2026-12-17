@@ -8,8 +8,9 @@ use doublezero_revenue_distribution::{
     types::{BurnRate, DoubleZeroEpoch, ValidatorFee},
     DOUBLEZERO_MINT_KEY,
 };
+use solana_keypair::Keypair;
 use solana_program_test::tokio;
-use solana_sdk::signature::{Keypair, Signer};
+use solana_signer::Signer;
 use spl_associated_token_account_interface::address::get_associated_token_address;
 
 //

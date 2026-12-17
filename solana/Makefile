@@ -24,9 +24,9 @@ clean:
 
 .PHONY: build-sbf
 build-sbf:
-	cargo build-sbf --features $(CARGO_FEATURES) --manifest-path $(BUILDER_BOND_PATH)
-	cargo build-sbf --features $(CARGO_FEATURES) --manifest-path $(PASSPORT_PATH)
-	cargo build-sbf --features $(CARGO_FEATURES) --manifest-path $(REVENUE_DISTRIBUTION_PATH)
+	cargo build-sbf --arch v3 --features $(CARGO_FEATURES) --manifest-path $(BUILDER_BOND_PATH)
+	cargo build-sbf --arch v3 --features $(CARGO_FEATURES) --manifest-path $(PASSPORT_PATH)
+	cargo build-sbf --arch v3 --features $(CARGO_FEATURES) --manifest-path $(REVENUE_DISTRIBUTION_PATH)
 
 artifacts-$(NETWORK):
 	DOCKER_BUILDKIT=1 docker build $(DOCKER_BUILD_FLAGS) \
@@ -52,9 +52,9 @@ build-sbf-mock:
 
 .PHONY: test-sbf
 test-sbf: build-sbf-mock
-	cargo test-sbf --features $(CARGO_FEATURES) --manifest-path $(BUILDER_BOND_PATH)
-	cargo test-sbf --features $(CARGO_FEATURES) --manifest-path $(PASSPORT_PATH)
-	cargo test-sbf --features $(CARGO_FEATURES) --manifest-path $(REVENUE_DISTRIBUTION_PATH)
+	cargo test-sbf --arch v3 --features $(CARGO_FEATURES) --manifest-path $(BUILDER_BOND_PATH)
+	cargo test-sbf --arch v3 --features $(CARGO_FEATURES) --manifest-path $(PASSPORT_PATH)
+	cargo test-sbf --arch v3 --features $(CARGO_FEATURES) --manifest-path $(REVENUE_DISTRIBUTION_PATH)
 
 .PHONY: test-sbf-debug
 test-sbf-debug:

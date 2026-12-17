@@ -3,8 +3,10 @@ mod common;
 //
 
 use doublezero_builder_bond::state::BuilderBond;
+use solana_instruction_error::InstructionError;
+use solana_program_error::ProgramError;
 use solana_program_test::tokio;
-use solana_sdk::{instruction::InstructionError, program_error::ProgramError, signature::Signer};
+use solana_signer::Signer;
 
 const ONE_GBPS: u64 = 1_000_000_000;
 const FIVE_GBPS: u64 = 5_000_000_000;

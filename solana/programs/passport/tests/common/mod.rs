@@ -33,17 +33,17 @@ use doublezero_passport::{
 use doublezero_program_tools::{
     instruction::try_build_instruction, zero_copy::checked_from_bytes_with_discriminator,
 };
+use solana_account::Account;
+use solana_hash::Hash;
+use solana_instruction::Instruction;
+use solana_keypair::Keypair;
 use solana_loader_v3_interface::{get_program_data_address, state::UpgradeableLoaderState};
+use solana_message::{v0::Message, VersionedMessage};
 use solana_program_test::{BanksClient, BanksClientError, ProgramTest, ProgramTestBanksClientExt};
 use solana_pubkey::Pubkey;
-use solana_sdk::{
-    account::Account,
-    hash::Hash,
-    instruction::Instruction,
-    message::{v0::Message, VersionedMessage},
-    signature::{Keypair, Signer},
-    transaction::{TransactionError, VersionedTransaction},
-};
+use solana_signer::Signer;
+use solana_transaction::versioned::VersionedTransaction;
+use solana_transaction_error::TransactionError;
 
 pub struct TestAccount {
     pub key: Pubkey,

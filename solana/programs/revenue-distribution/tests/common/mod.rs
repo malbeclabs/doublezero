@@ -52,21 +52,22 @@ use doublezero_revenue_distribution::{
     types::{DoubleZeroEpoch, RewardShare, SolanaValidatorDebt},
     DOUBLEZERO_MINT_KEY, ID,
 };
+use solana_account::Account;
+use solana_clock::Clock;
+use solana_hash::Hash;
+use solana_instruction::Instruction;
+use solana_keypair::Keypair;
 use solana_loader_v3_interface::{get_program_data_address, state::UpgradeableLoaderState};
+use solana_message::{v0::Message, VersionedMessage};
+use solana_packet::PACKET_DATA_SIZE;
 use solana_program_pack::Pack;
 use solana_program_test::{
     BanksClient, BanksClientError, ProgramTest, ProgramTestBanksClientExt, ProgramTestContext,
 };
 use solana_pubkey::Pubkey;
-use solana_sdk::{
-    account::Account,
-    clock::Clock,
-    hash::Hash,
-    instruction::Instruction,
-    message::{v0::Message, VersionedMessage},
-    signature::{Keypair, Signer},
-    transaction::{TransactionError, VersionedTransaction},
-};
+use solana_signer::Signer;
+use solana_transaction::versioned::VersionedTransaction;
+use solana_transaction_error::TransactionError;
 use spl_token_interface::{
     instruction as token_instruction,
     state::{Account as TokenAccount, AccountState as SplTokenAccountState, Mint},
@@ -955,10 +956,31 @@ impl ProgramTestWithOwner {
             })
             .collect::<Vec<_>>();
 
+        // The test server drops a transaction larger than one packet, so send the proofs in as
+        // few transactions as fit.
+        let mut batch = Vec::new();
+        for ix in verify_distribution_merkle_root_ixs {
+            batch.push(ix);
+            let transaction = new_transaction(&batch, &[payer_signer], Hash::default());
+            if batch.len() > 1
+                && transaction.message.serialize().len() + 1 + 64 * transaction.signatures.len()
+                    > PACKET_DATA_SIZE
+            {
+                let last_ix = batch.pop().unwrap();
+                self.context.last_blockhash = process_instructions_for_test(
+                    &mut self.context.banks_client,
+                    &self.context.last_blockhash,
+                    &batch,
+                    &[payer_signer],
+                )
+                .await?;
+                batch = vec![last_ix];
+            }
+        }
         self.context.last_blockhash = process_instructions_for_test(
             &mut self.context.banks_client,
             &self.context.last_blockhash,
-            &verify_distribution_merkle_root_ixs,
+            &batch,
             &[payer_signer],
         )
         .await?;

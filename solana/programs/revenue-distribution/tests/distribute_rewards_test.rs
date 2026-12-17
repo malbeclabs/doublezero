@@ -15,13 +15,12 @@ use doublezero_revenue_distribution::{
     types::{BurnRate, DoubleZeroEpoch, RewardShare, SolanaValidatorDebt, ValidatorFee},
     DOUBLEZERO_MINT_KEY, ID,
 };
+use solana_instruction_error::InstructionError;
+use solana_keypair::Keypair;
 use solana_program_test::{tokio, BanksClientError};
 use solana_pubkey::Pubkey;
-use solana_sdk::{
-    instruction::InstructionError,
-    signature::{Keypair, Signer},
-    transaction::TransactionError,
-};
+use solana_signer::Signer;
+use solana_transaction_error::TransactionError;
 use spl_associated_token_account_interface::address::get_associated_token_address;
 use svm_hash::merkle::{merkle_root_from_indexed_pod_leaves, MerkleProof};
 

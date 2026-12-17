@@ -77,7 +77,7 @@ const _: () = assert!(
 #[cfg(test)]
 mod tests {
     use borsh::BorshSerialize;
-    use solana_sdk::signature::Signature;
+    use solana_signature::Signature;
 
     use crate::instruction::SolanaValidatorAttestation;
 

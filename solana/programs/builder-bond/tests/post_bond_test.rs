@@ -3,10 +3,11 @@ mod common;
 //
 
 use doublezero_builder_bond::state::{self, BuilderBond, ProgramConfig};
+use solana_instruction_error::InstructionError;
+use solana_program_error::ProgramError;
 use solana_program_test::tokio;
-use solana_sdk::{
-    instruction::InstructionError, program_error::ProgramError, pubkey::Pubkey, signature::Signer,
-};
+use solana_pubkey::Pubkey;
+use solana_signer::Signer;
 
 const ONE_GBPS: u64 = 1_000_000_000;
 
@@ -247,13 +248,13 @@ async fn test_post_bond_into_another_builders_bond_rejected() {
 
     // The payer signs, holding its own 2Z, and points at the builder's bond.
     let payer = t.context.payer.insecure_clone();
-    let stranger_2z = solana_sdk::pubkey::Pubkey::new_unique();
+    let stranger_2z = solana_pubkey::Pubkey::new_unique();
     let account = common::token_account(&payer.pubkey(), 1_000);
     t.context.set_account(&stranger_2z, &account.into());
 
     let mut ix = common::post_bond(&builder.pubkey(), 0, &stranger_2z, 500);
     // Re-point the signer at the payer while leaving the bond as the builder's.
-    ix.accounts[1] = solana_sdk::instruction::AccountMeta::new_readonly(payer.pubkey(), true);
+    ix.accounts[1] = solana_instruction::AccountMeta::new_readonly(payer.pubkey(), true);
 
     let err = t
         .send(ix, &[])

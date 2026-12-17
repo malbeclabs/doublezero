@@ -37,7 +37,17 @@ mock-rewards-integration.workspace = true
 mock-swap-sol-2z.workspace = true
 solana-loader-v3-interface.workspace = true
 solana-program-test.workspace = true
-solana-sdk.workspace = true
+solana-account.workspace = true
+solana-clock.workspace = true
+solana-hash.workspace = true
+solana-instruction-error.workspace = true
+solana-keypair.workspace = true
+solana-message.workspace = true
+solana-packet.workspace = true
+solana-rent.workspace = true
+solana-signer.workspace = true
+solana-transaction.workspace = true
+solana-transaction-error.workspace = true
 
 [features]
 default = []

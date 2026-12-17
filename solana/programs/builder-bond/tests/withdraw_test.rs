@@ -3,11 +3,12 @@ mod common;
 //
 
 use doublezero_builder_bond::state::BuilderBond;
+use solana_instruction_error::InstructionError;
+use solana_program_error::ProgramError;
 use solana_program_test::tokio;
-use solana_sdk::{
-    instruction::InstructionError, program_error::ProgramError, pubkey::Pubkey, signature::Signer,
-    transaction::TransactionError,
-};
+use solana_pubkey::Pubkey;
+use solana_signer::Signer;
+use solana_transaction_error::TransactionError;
 
 const ONE_GBPS: u64 = 1_000_000_000;
 
@@ -231,7 +232,7 @@ async fn test_only_the_builder_can_withdraw() {
     // The payer signs in the builder's place, pointing at the builder's bond.
     let payer = t.context.payer.insecure_clone();
     let mut ix = common::withdraw(&builder_key, 0, &destination, 500);
-    ix.accounts[1] = solana_sdk::instruction::AccountMeta::new_readonly(payer.pubkey(), true);
+    ix.accounts[1] = solana_instruction::AccountMeta::new_readonly(payer.pubkey(), true);
 
     let err = t
         .send(ix, &[])

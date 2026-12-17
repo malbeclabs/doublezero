@@ -10,12 +10,12 @@ use doublezero_revenue_distribution::{
     state::RewardsIntegration,
     DOUBLEZERO_MINT_KEY, ID,
 };
+use solana_instruction_error::InstructionError;
+use solana_keypair::Keypair;
 use solana_program_test::tokio;
 use solana_pubkey::Pubkey;
-use solana_sdk::{
-    instruction::InstructionError, signature::Keypair, signer::Signer,
-    transaction::TransactionError,
-};
+use solana_signer::Signer;
+use solana_transaction_error::TransactionError;
 
 //
 // Setup.
@@ -44,7 +44,7 @@ async fn setup_for_initialize_rewards_integration() -> InitializeRewardsIntegrat
 
 fn build_initialize_rewards_integration_ix(
     accounts: InitializeRewardsIntegrationAccounts,
-) -> solana_sdk::instruction::Instruction {
+) -> solana_instruction::Instruction {
     try_build_instruction(
         &ID,
         accounts,

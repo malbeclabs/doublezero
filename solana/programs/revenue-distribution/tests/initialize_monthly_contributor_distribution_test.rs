@@ -11,10 +11,11 @@ use doublezero_revenue_distribution::{
     state::{self, MonthlyContributorDistribution},
     DOUBLEZERO_MINT_KEY, ID,
 };
+use solana_instruction_error::InstructionError;
 use solana_program_test::{tokio, BanksClientError};
-use solana_sdk::{
-    instruction::InstructionError, rent::Rent, signature::Signer, transaction::TransactionError,
-};
+use solana_rent::Rent;
+use solana_signer::Signer;
+use solana_transaction_error::TransactionError;
 
 //
 // Setup.

@@ -12,9 +12,10 @@ use doublezero_revenue_distribution::{
     types::{BurnRate, DoubleZeroEpoch, SolanaValidatorDebt, ValidatorFee},
     ID,
 };
+use solana_instruction_error::InstructionError;
 use solana_program_test::tokio;
 use solana_pubkey::Pubkey;
-use solana_sdk::{instruction::InstructionError, transaction::TransactionError};
+use solana_transaction_error::TransactionError;
 use svm_hash::merkle::{merkle_root_from_indexed_pod_leaves, MerkleProof};
 
 //

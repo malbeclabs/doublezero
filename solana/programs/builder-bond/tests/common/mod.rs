@@ -9,18 +9,18 @@ use doublezero_builder_bond::{
     state::{BuilderBond, ProgramConfig},
     DOUBLEZERO_MINT_KEY, ID,
 };
+use solana_account::Account;
+use solana_instruction::Instruction;
+use solana_instruction_error::InstructionError;
+use solana_keypair::Keypair;
 use solana_loader_v3_interface::{get_program_data_address, state::UpgradeableLoaderState};
-use solana_program_test::{ProgramTest, ProgramTestContext};
-use solana_sdk::{
-    account::Account,
-    instruction::{Instruction, InstructionError},
-    program_pack::Pack,
-    pubkey::Pubkey,
-    signature::{Keypair, Signer},
-    transaction::{Transaction, TransactionError},
-    transport::TransportError,
-};
+use solana_program_pack::Pack;
+use solana_program_test::{BanksClientError, ProgramTest, ProgramTestContext};
+use solana_pubkey::Pubkey;
+use solana_signer::Signer;
 use solana_system_interface::program as system_program;
+use solana_transaction::Transaction;
+use solana_transaction_error::TransactionError;
 use spl_token_interface::state::{
     Account as TokenAccount, AccountState as SplTokenAccountState, Mint,
 };
@@ -152,9 +152,9 @@ pub fn assert_logged(logs: &[String], expected: &str) {
 
 /// Assert a transaction failed with exactly `expected` at instruction 0. Without this a test that
 /// expects one rejection passes on any other, and a later change can move the real reject.
-pub fn assert_instruction_error(err: TransportError, expected: InstructionError) {
+pub fn assert_instruction_error(err: BanksClientError, expected: InstructionError) {
     match err {
-        TransportError::TransactionError(TransactionError::InstructionError(0, actual)) => {
+        BanksClientError::TransactionError(TransactionError::InstructionError(0, actual)) => {
             assert_eq!(actual, expected)
         }
         other => panic!("expected InstructionError(0, {expected:?}), got {other:?}"),
@@ -190,7 +190,7 @@ impl TestSetup {
         &mut self,
         ix: Instruction,
         signers: &[&Keypair],
-    ) -> Result<(), TransportError> {
+    ) -> Result<(), BanksClientError> {
         let blockhash = self.context.get_new_latest_blockhash().await.unwrap();
         let payer = self.context.payer.insecure_clone();
 
@@ -198,11 +198,7 @@ impl TestSetup {
         all.extend_from_slice(signers);
 
         let tx = Transaction::new_signed_with_payer(&[ix], Some(&payer.pubkey()), &all, blockhash);
-        self.context
-            .banks_client
-            .process_transaction(tx)
-            .await
-            .map_err(Into::into)
+        self.context.banks_client.process_transaction(tx).await
     }
 
     /// Initialize, set the admin, set the tier table, and unpause. The state every test that

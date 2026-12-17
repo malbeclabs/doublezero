@@ -558,6 +558,7 @@ func checkMulticastPostConnect(t *testing.T, log *slog.Logger, mode string, dn *
 				},
 				"mtu":               float64(1476),
 				"qdisc":             "noqueue",
+				"txqlen":            float64(1000),
 				"operstate":         "UNKNOWN",
 				"linkmode":          "DEFAULT",
 				"group":             "default",

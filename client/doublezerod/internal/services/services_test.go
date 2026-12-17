@@ -1,7 +1,11 @@
 package services_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"syscall"
 	"testing"
@@ -77,6 +81,11 @@ type MockNetlink struct {
 	ruleAdded     []*routing.IPRule
 	ruleRemoved   []*routing.IPRule
 	rpFilter      map[string]int
+	groOff        []string
+	greDropped    []string
+	tunAddErr     error
+	groErr        error
+	greDropErr    error
 	callLog       []string
 }
 
@@ -87,7 +96,7 @@ type MockTunAddr struct {
 
 func (m *MockNetlink) TunnelAdd(t *routing.Tunnel) error {
 	m.tunAdded = t
-	return nil
+	return m.tunAddErr
 }
 
 func (m *MockNetlink) TunnelDown(t *routing.Tunnel) error {
@@ -107,6 +116,7 @@ func (m *MockNetlink) TunnelAddrAdd(t *routing.Tunnel, ip string, scope int) err
 }
 
 func (m *MockNetlink) TunnelUp(t *routing.Tunnel) error {
+	m.callLog = append(m.callLog, "TunnelUp")
 	m.tunUp = true
 	return nil
 }
@@ -147,6 +157,18 @@ func (m *MockNetlink) LinkSetRPFilter(ifname string, mode int) error {
 	}
 	m.rpFilter[ifname] = mode
 	return nil
+}
+
+func (m *MockNetlink) LinkDisableGRO(ifname string) error {
+	m.callLog = append(m.callLog, "LinkDisableGRO")
+	m.groOff = append(m.groOff, ifname)
+	return m.groErr
+}
+
+func (m *MockNetlink) LinkDropGRE(ifname string) error {
+	m.callLog = append(m.callLog, "LinkDropGRE")
+	m.greDropped = append(m.greDropped, ifname)
+	return m.greDropErr
 }
 
 type MockPIMServer struct{}
@@ -725,6 +747,16 @@ func TestServices(t *testing.T) {
 				}
 			})
 
+			t.Run("check_gro_off_and_gre_dropped", func(t *testing.T) {
+				want := []string{tt.wantTunAdded.Name}
+				if diff := cmp.Diff(want, mockNetlink.groOff); diff != "" {
+					t.Errorf("unexpected GRO off calls (-want +got):\n%s", diff)
+				}
+				if diff := cmp.Diff(want, mockNetlink.greDropped); diff != "" {
+					t.Errorf("unexpected GRE drop calls (-want +got):\n%s", diff)
+				}
+			})
+
 			t.Run("check_rules_added", func(t *testing.T) {
 				if diff := cmp.Diff(mockNetlink.ruleAdded, tt.wantRulesAdded); diff != "" {
 					t.Errorf("unexpected rules added (-want +got):\n%s", diff)
@@ -767,6 +799,82 @@ func TestServices(t *testing.T) {
 					t.Errorf("unexpected rules removed (-want +got):\n%s", diff)
 				}
 			})
+		})
+	}
+}
+
+type logRecord struct {
+	Level  string `json:"level"`
+	Msg    string `json:"msg"`
+	Tunnel string `json:"tunnel"`
+	Error  string `json:"error"`
+}
+
+// The tunnel must come up even when GRO or the GRE drop cannot be set.
+func TestServices_TunnelSettingsAreBestEffort(t *testing.T) {
+	tests := []struct {
+		name     string
+		nl       *MockNetlink
+		wantLogs []logRecord
+	}{
+		{
+			name:     "gro_fails",
+			nl:       &MockNetlink{groErr: errors.New("gro")},
+			wantLogs: []logRecord{{Level: "WARN", Msg: "tunnel: could not turn off GRO", Tunnel: "doublezero0", Error: "gro"}},
+		},
+		{
+			name:     "gre_drop_fails",
+			nl:       &MockNetlink{greDropErr: errors.New("gre")},
+			wantLogs: []logRecord{{Level: "WARN", Msg: "tunnel: could not add filter to drop received GRE", Tunnel: "doublezero0", Error: "gre"}},
+		},
+		{
+			name:     "tunnel_exists",
+			nl:       &MockNetlink{tunAddErr: routing.ErrTunnelExists},
+			wantLogs: []logRecord{{Level: "ERROR", Msg: "tunnel: tunnel already exists", Tunnel: "doublezero0"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			svc := services.NewIBRLService(&MockBgpServer{}, tt.nl)
+			err := svc.Setup(&api.ProvisionRequest{
+				UserType:     api.UserTypeIBRL,
+				TunnelSrc:    net.IPv4(192, 168, 1, 1),
+				TunnelDst:    net.IPv4(192, 168, 1, 2),
+				TunnelNet:    &net.IPNet{IP: net.IPv4(169, 254, 0, 0), Mask: net.CIDRMask(31, 32)},
+				DoubleZeroIP: net.IPv4(192, 168, 1, 1),
+				BgpLocalAsn:  65000,
+				BgpRemoteAsn: 65001,
+			})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if diff := cmp.Diff([]string{"LinkDisableGRO", "LinkDropGRE", "TunnelUp"}, tt.nl.callLog); diff != "" {
+				t.Errorf("unexpected calls (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff([]string{"doublezero0"}, tt.nl.groOff); diff != "" {
+				t.Errorf("unexpected GRO off calls (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff([]string{"doublezero0"}, tt.nl.greDropped); diff != "" {
+				t.Errorf("unexpected GRE drop calls (-want +got):\n%s", diff)
+			}
+
+			var gotLogs []logRecord
+			dec := json.NewDecoder(&logs)
+			for dec.More() {
+				var r logRecord
+				if err := dec.Decode(&r); err != nil {
+					t.Fatalf("decode log: %v", err)
+				}
+				gotLogs = append(gotLogs, r)
+			}
+			if diff := cmp.Diff(tt.wantLogs, gotLogs); diff != "" {
+				t.Errorf("unexpected warning logs (-want +got):\n%s", diff)
+			}
 		})
 	}
 }

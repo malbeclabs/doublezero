@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -19,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	rt "runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -241,6 +243,43 @@ func runIBRLTest(t *testing.T, userType api.UserType, provisioningRequest map[st
 			if v := strings.TrimSpace(string(got)); v != "2" {
 				t.Fatalf("rp_filter should be 2 (loose); got %s", v)
 			}
+		})
+
+		verifyGROIsOff(t, "doublezero0")
+		verifyGREIsDropped(t, "doublezero0")
+
+		t.Run("verify_gre_received_in_tunnel_is_dropped", func(t *testing.T) {
+			filters, err := greDropFilters("doublezero0")
+			require.NoError(t, err)
+			before := filters[unix.ETH_P_IP]
+			errc := make(chan error, 1)
+			go func() {
+				// Never unlocked, so the thread exits with this goroutine and does not return to the pool in the peer namespace.
+				rt.LockOSThread()
+				peerNS, err := netns.GetFromName("doublezero-peer")
+				if err != nil {
+					errc <- err
+					return
+				}
+				defer peerNS.Close()
+				if err := netns.Set(peerNS); err != nil {
+					errc <- err
+					return
+				}
+				conn, err := net.DialIP("ip4:47", nil, &net.IPAddr{IP: net.IPv4(169, 254, 0, 1)})
+				if err != nil {
+					errc <- err
+					return
+				}
+				defer conn.Close()
+				_, err = conn.Write([]byte{0x00, 0x00, 0x08, 0x00}) // GRE header, inner protocol IPv4
+				errc <- err
+			}()
+			require.NoError(t, <-errc)
+			require.Eventually(t, func() bool {
+				filters, err := greDropFilters("doublezero0")
+				return err == nil && filters[unix.ETH_P_IP] > before
+			}, 5*time.Second, 100*time.Millisecond)
 		})
 
 		t.Run("verify_routes_are_installed", func(t *testing.T) {
@@ -759,6 +798,9 @@ func TestMulticastPublisher(t *testing.T) {
 			t.Fatalf("tunnel mtu should be 1476; got %d", tun.Attrs().MTU)
 		}
 	})
+
+	verifyGROIsOff(t, "doublezero1")
+	verifyGREIsDropped(t, "doublezero1")
 
 	t.Run("verify_doublezero_ip_is_added_to_tunnel", func(t *testing.T) {
 		tun, err := nl.LinkByName("doublezero1")
@@ -1745,6 +1787,51 @@ func verifyTunnelIsUp(t *testing.T, tunName string) {
 			t.Fatalf("tunnel mtu should be 1476; got %d", tun.Attrs().MTU)
 		}
 	})
+}
+
+func verifyGROIsOff(t *testing.T, tunName string) {
+	t.Run("verify_gro_is_off", func(t *testing.T) {
+		out, err := exec.Command("ethtool", "-k", tunName).CombinedOutput()
+		require.NoError(t, err, string(out))
+		require.Contains(t, string(out), "generic-receive-offload: off")
+	})
+}
+
+func verifyGREIsDropped(t *testing.T, tunName string) {
+	t.Run("verify_gre_drop_filters", func(t *testing.T) {
+		got, err := greDropFilters(tunName)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []uint16{unix.ETH_P_IP, unix.ETH_P_IPV6}, slices.Collect(maps.Keys(got)))
+	})
+}
+
+// greDropFilters maps the ethertype of each ingress filter on tunName that drops GRE to its drop count.
+func greDropFilters(tunName string) (map[uint16]uint64, error) {
+	link, err := nl.LinkByName(tunName)
+	if err != nil {
+		return nil, err
+	}
+	filters, err := nl.FilterList(link, nl.HANDLE_MIN_INGRESS)
+	if err != nil {
+		return nil, err
+	}
+	got := map[uint16]uint64{}
+	for _, f := range filters {
+		fl, ok := f.(*nl.Flower)
+		if !ok || fl.IPProto == nil || *fl.IPProto != unix.IPPROTO_GRE || len(fl.Actions) != 1 {
+			continue
+		}
+		act, ok := fl.Actions[0].(*nl.GenericAction)
+		if !ok || act.Action != nl.TC_ACT_SHOT {
+			continue
+		}
+		var n uint64
+		if st := act.Statistics; st != nil && st.Basic != nil {
+			n = uint64(st.Basic.Packets)
+		}
+		got[fl.EthType] = n
+	}
+	return got, nil
 }
 
 func verifyTunnelIsRemoved(t *testing.T, tunName string) {

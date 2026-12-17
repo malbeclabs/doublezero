@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"syscall"
+	"unsafe"
 
 	nl "github.com/vishvananda/netlink"
 	nlmsg "github.com/vishvananda/netlink/nl"
@@ -32,6 +33,8 @@ type Netlinker interface {
 	RuleDel(*IPRule) error
 	RouteByProtocol(int) ([]*Route, error)
 	LinkSetRPFilter(ifname string, mode int) error
+	LinkDisableGRO(ifname string) error
+	LinkDropGRE(ifname string) error
 }
 
 func (n Netlink) TunnelAdd(t *Tunnel) error {
@@ -129,6 +132,74 @@ func (n Netlink) LinkSetRPFilter(ifname string, mode int) error {
 
 	_, err = req.Execute(unix.NETLINK_ROUTE, 0)
 	return err
+}
+
+// ethtoolValue is struct ethtool_value from linux/ethtool.h.
+type ethtoolValue struct {
+	cmd  uint32
+	data uint32
+}
+
+// ifreqData is struct ifreq with ifr_data set. The kernel copies the full
+// struct, so the padding must cover the rest of its 24-byte union.
+type ifreqData struct {
+	name [unix.IFNAMSIZ]byte
+	data unsafe.Pointer
+	_    [16]byte
+}
+
+// LinkDisableGRO turns off GRO on ifname. Tunnel traffic gains nothing from GRO.
+func (n Netlink) LinkDisableGRO(ifname string) error {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+
+	val := ethtoolValue{cmd: unix.ETHTOOL_SGRO}
+	ifr := ifreqData{data: unsafe.Pointer(&val)}
+	copy(ifr.name[:unix.IFNAMSIZ-1], ifname)
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), unix.SIOCETHTOOL, uintptr(unsafe.Pointer(&ifr))); errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+// LinkDropGRE drops GRE packets received on ifname with tc ingress filters.
+// GRE-in-GRE is never valid DoubleZero traffic.
+func (n Netlink) LinkDropGRE(ifname string) error {
+	link, err := nl.LinkByName(ifname)
+	if err != nil {
+		return err
+	}
+	idx := link.Attrs().Index
+	err = nl.QdiscReplace(&nl.Clsact{QdiscAttrs: nl.QdiscAttrs{
+		LinkIndex: idx,
+		Handle:    nl.MakeHandle(0xffff, 0),
+		Parent:    nl.HANDLE_CLSACT,
+	}})
+	if err != nil {
+		return fmt.Errorf("clsact qdisc: %w", err)
+	}
+	gre := nlmsg.IPProto(unix.IPPROTO_GRE)
+	for i, proto := range []uint16{unix.ETH_P_IP, unix.ETH_P_IPV6} {
+		err := nl.FilterReplace(&nl.Flower{
+			FilterAttrs: nl.FilterAttrs{
+				LinkIndex: idx,
+				Parent:    nl.HANDLE_MIN_INGRESS,
+				Priority:  uint16(i + 1),
+				Protocol:  proto,
+				Handle:    1,
+			},
+			EthType: proto,
+			IPProto: &gre,
+			Actions: []nl.Action{&nl.GenericAction{ActionAttrs: nl.ActionAttrs{Action: nl.TC_ACT_SHOT}}},
+		})
+		if err != nil {
+			return fmt.Errorf("flower filter for ethertype %#06x: %w", proto, err)
+		}
+	}
+	return nil
 }
 
 // RouteAdd adds a route to the kernel routing table via netlink.

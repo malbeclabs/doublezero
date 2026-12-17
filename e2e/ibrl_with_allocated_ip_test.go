@@ -236,6 +236,7 @@ func checkIBRLWithAllocatedIPPostConnect(t *testing.T, dn *TestDevnet, device *d
 				},
 				"mtu":               float64(1476),
 				"qdisc":             "noqueue",
+				"txqlen":            float64(1000),
 				"operstate":         "UNKNOWN",
 				"linkmode":          "DEFAULT",
 				"group":             "default",

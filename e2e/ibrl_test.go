@@ -225,6 +225,7 @@ func checkIBRLPostConnect(t *testing.T, dn *TestDevnet, device *devnet.Device, c
 				},
 				"mtu":               float64(1476),
 				"qdisc":             "noqueue",
+				"txqlen":            float64(1000),
 				"operstate":         "UNKNOWN",
 				"linkmode":          "DEFAULT",
 				"group":             "default",

@@ -1,5 +1,4 @@
 ARG RUST_VERSION=1.99
-ARG SOLANA_VERSION=v4.5.1
 ARG CARGO_BUILD_SBF_VERSION=4.5.0
 
 FROM rust:${RUST_VERSION}-slim AS builder
@@ -12,11 +11,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl-dev \
     make \
     pkg-config
-
-ARG SOLANA_VERSION
-RUN sh -c "$(curl -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)"
-ENV PATH="/root/.local/share/solana/install/active_release/bin:${PATH}"
-RUN solana --version
 
 ARG CARGO_BUILD_SBF_VERSION
 RUN cargo install cargo-build-sbf --version ${CARGO_BUILD_SBF_VERSION} --locked

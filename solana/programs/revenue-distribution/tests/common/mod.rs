@@ -26,18 +26,19 @@ use doublezero_revenue_distribution::{
     instruction::{
         account::{
             CollectIntegrationRewardsAccounts, CollectMonthlyContributorRewardsAccounts,
-            ConfigureContributorRewardsAccounts, ConfigureDistributionDebtAccounts,
-            ConfigureDistributionRewardsAccounts,
-            ConfigureMonthlyContributorDistributionRewardsAccounts, ConfigureProgramAccounts,
+            CollectMonthlyContributorTopUpAccounts, ConfigureContributorRewardsAccounts,
+            ConfigureDistributionDebtAccounts, ConfigureDistributionRewardsAccounts,
+            ConfigureMonthlyContributorDistributionRewardsAccounts,
+            ConfigureMonthlyContributorTopUpRewardsAccounts, ConfigureProgramAccounts,
             DistributeMonthlyContributorRewardsAccounts, DistributeRewardsAccounts,
             EnableSolanaValidatorDebtWriteOffAccounts, FinalizeDistributionDebtAccounts,
             FinalizeDistributionRewardsAccounts,
             FinalizeMonthlyContributorDistributionRewardsAccounts,
             InitializeContributorRewardsAccounts, InitializeDistributionAccounts,
             InitializeJournalAccounts, InitializeMonthlyContributorDistributionAccounts,
-            InitializeProgramAccounts, InitializeRewardsIntegrationAccounts,
-            InitializeSolanaValidatorDepositAccounts, InitializeSwapDestinationAccounts,
-            PaySolanaValidatorDebtAccounts, SetAdminAccounts,
+            InitializeMonthlyContributorTopUpAccounts, InitializeProgramAccounts,
+            InitializeRewardsIntegrationAccounts, InitializeSolanaValidatorDepositAccounts,
+            InitializeSwapDestinationAccounts, PaySolanaValidatorDebtAccounts, SetAdminAccounts,
             SetDistributionEconomicBurnRateAccounts, SetRewardsManagerAccounts,
             SweepDistributionTokensAccounts, VerifyDistributionMerkleRootAccounts,
             WithdrawSolanaValidatorDepositAccounts, WriteOffSolanaValidatorDebtAccounts,
@@ -47,7 +48,7 @@ use doublezero_revenue_distribution::{
     },
     state::{
         self, ContributorRewards, Distribution, Journal, MonthlyContributorDistribution,
-        ProgramConfig, RewardsIntegration, SolanaValidatorDeposit,
+        MonthlyContributorTopUp, ProgramConfig, RewardsIntegration, SolanaValidatorDeposit,
     },
     types::{DoubleZeroEpoch, RewardShare, SolanaValidatorDebt},
     DOUBLEZERO_MINT_KEY, ID,
@@ -807,6 +808,101 @@ impl ProgramTestWithOwner {
         Ok(self)
     }
 
+    pub async fn initialize_monthly_contributor_top_up(
+        &mut self,
+        year: u16,
+        month: u8,
+        integration_program_id: &Pubkey,
+        integration_rewards_bucket_key: &Pubkey,
+    ) -> Result<&mut Self, BanksClientError> {
+        let payer_signer = &self.context.payer;
+
+        let initialize_ix = try_build_instruction(
+            &ID,
+            InitializeMonthlyContributorTopUpAccounts::new(
+                &payer_signer.pubkey(),
+                year,
+                month,
+                &DOUBLEZERO_MINT_KEY,
+                integration_program_id,
+                integration_rewards_bucket_key,
+            ),
+            &RevenueDistributionInstructionData::InitializeMonthlyContributorTopUp { year, month },
+        )
+        .unwrap();
+
+        self.context.last_blockhash = process_instructions_for_test(
+            &mut self.context.banks_client,
+            &self.context.last_blockhash,
+            &[initialize_ix],
+            &[payer_signer],
+        )
+        .await?;
+
+        Ok(self)
+    }
+
+    pub async fn collect_monthly_contributor_top_up(
+        &mut self,
+        year: u16,
+        month: u8,
+    ) -> Result<&mut Self, BanksClientError> {
+        let payer_signer = &self.context.payer;
+
+        let collect_ix = try_build_instruction(
+            &ID,
+            CollectMonthlyContributorTopUpAccounts::new(year, month),
+            &RevenueDistributionInstructionData::CollectMonthlyContributorTopUp,
+        )
+        .unwrap();
+
+        self.context.last_blockhash = process_instructions_for_test(
+            &mut self.context.banks_client,
+            &self.context.last_blockhash,
+            &[collect_ix],
+            &[payer_signer],
+        )
+        .await?;
+
+        Ok(self)
+    }
+
+    pub async fn configure_monthly_contributor_top_up_rewards(
+        &mut self,
+        year: u16,
+        month: u8,
+        rewards_accountant_signer: &Keypair,
+        total_contributors: u32,
+        merkle_root: Hash,
+    ) -> Result<&mut Self, BanksClientError> {
+        let payer_signer = &self.context.payer;
+
+        let configure_ix = try_build_instruction(
+            &ID,
+            ConfigureMonthlyContributorTopUpRewardsAccounts::new(
+                &rewards_accountant_signer.pubkey(),
+                year,
+                month,
+                &payer_signer.pubkey(),
+            ),
+            &RevenueDistributionInstructionData::ConfigureMonthlyContributorTopUpRewards {
+                total_contributors,
+                merkle_root,
+            },
+        )
+        .unwrap();
+
+        self.context.last_blockhash = process_instructions_for_test(
+            &mut self.context.banks_client,
+            &self.context.last_blockhash,
+            &[configure_ix],
+            &[payer_signer, rewards_accountant_signer],
+        )
+        .await?;
+
+        Ok(self)
+    }
+
     pub async fn distribute_rewards(
         &mut self,
         dz_epoch: DoubleZeroEpoch,
@@ -1369,6 +1465,31 @@ impl ProgramTestWithOwner {
         Ok(self)
     }
 
+    pub async fn mock_set_monthly_payment_count(
+        &mut self,
+        year: u16,
+        month: u8,
+        payment_count: u32,
+    ) -> Result<&mut Self, BanksClientError> {
+        let payer_signer = &self.context.payer;
+
+        let ix = mock_rewards_integration::instruction::set_monthly_payment_count(
+            year,
+            month,
+            payment_count,
+        );
+
+        self.context.last_blockhash = process_instructions_for_test(
+            &mut self.context.banks_client,
+            &self.context.last_blockhash,
+            &[ix],
+            &[payer_signer],
+        )
+        .await?;
+
+        Ok(self)
+    }
+
     pub async fn mock_buy_sol(
         &mut self,
         source_2z_token_account_key: &Pubkey,
@@ -1560,6 +1681,43 @@ impl ProgramTestWithOwner {
             *monthly_distribution,
             remaining_data.to_vec(),
             monthly_distribution_account_info.lamports,
+            TokenAccount::unpack(&token_pda_data).unwrap(),
+        )
+    }
+
+    pub async fn fetch_monthly_contributor_top_up(
+        &self,
+        year: u16,
+        month: u8,
+    ) -> (Pubkey, MonthlyContributorTopUp, Vec<u8>, u64, TokenAccount) {
+        let top_up_key = MonthlyContributorTopUp::find_address(year, month).0;
+
+        let top_up_account_info = self
+            .context
+            .banks_client
+            .get_account(top_up_key)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let (top_up, remaining_data) =
+            checked_from_bytes_with_discriminator(&top_up_account_info.data).unwrap();
+
+        let token_pda_key = state::find_2z_token_pda_address(&top_up_key).0;
+        let token_pda_data = self
+            .context
+            .banks_client
+            .get_account(token_pda_key)
+            .await
+            .unwrap()
+            .unwrap()
+            .data;
+
+        (
+            top_up_key,
+            *top_up,
+            remaining_data.to_vec(),
+            top_up_account_info.lamports,
             TokenAccount::unpack(&token_pda_data).unwrap(),
         )
     }

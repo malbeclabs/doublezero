@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- add per-calendar-month contributor top-ups for the 2Z of late reseller batches: initialize from the month's finalized root, or with no root once the integration confirms nobody can still pay for the month, collect new 2Z, and post a root to a top-up that has none (malbeclabs/infra#4213)
+
 ## [v0.4.0]
 
 - forward the integration's program config to `WithdrawMonthlyContributorRewards`, so the feed-subscription program can refuse a monthly withdraw while it is paused (malbeclabs/infra#3110)

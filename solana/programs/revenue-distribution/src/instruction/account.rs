@@ -8,7 +8,8 @@ use crate::{
     state::{
         find_2z_token_pda_address, find_swap_authority_address,
         find_withdraw_sol_authority_address, ContributorRewards, Distribution, Journal,
-        MonthlyContributorDistribution, ProgramConfig, RewardsIntegration, SolanaValidatorDeposit,
+        MonthlyContributorDistribution, MonthlyContributorTopUp, ProgramConfig, RewardsIntegration,
+        SolanaValidatorDeposit,
     },
     types::DoubleZeroEpoch,
 };
@@ -1423,6 +1424,146 @@ impl From<DistributeMonthlyContributorRewardsAccounts> for Vec<AccountMeta> {
         accounts.extend(recipient_ata_accounts);
 
         accounts
+    }
+}
+
+/// The monthly distribution address may hold no account. The bucket is the
+/// monthly contributor rewards program's account, and rev-distr reads it only
+/// through `VerifyNoMonthlyContributorRewards`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitializeMonthlyContributorTopUpAccounts {
+    pub program_config_key: Pubkey,
+    pub payer_key: Pubkey,
+    pub monthly_distribution_key: Pubkey,
+    pub monthly_contributor_rewards_program_key: Pubkey,
+    pub integration_rewards_bucket_key: Pubkey,
+    pub new_top_up_key: Pubkey,
+    pub new_top_up_2z_token_pda_key: Pubkey,
+    pub dz_mint_key: Pubkey,
+}
+
+impl InitializeMonthlyContributorTopUpAccounts {
+    pub fn new(
+        payer_key: &Pubkey,
+        year: u16,
+        month: u8,
+        dz_mint_key: &Pubkey,
+        monthly_contributor_rewards_program_id: &Pubkey,
+        integration_rewards_bucket_key: &Pubkey,
+    ) -> Self {
+        let new_top_up_key = MonthlyContributorTopUp::find_address(year, month).0;
+
+        Self {
+            program_config_key: ProgramConfig::find_address().0,
+            payer_key: *payer_key,
+            monthly_distribution_key: MonthlyContributorDistribution::find_address(year, month).0,
+            monthly_contributor_rewards_program_key: *monthly_contributor_rewards_program_id,
+            integration_rewards_bucket_key: *integration_rewards_bucket_key,
+            new_top_up_key,
+            new_top_up_2z_token_pda_key: find_2z_token_pda_address(&new_top_up_key).0,
+            dz_mint_key: *dz_mint_key,
+        }
+    }
+}
+
+impl From<InitializeMonthlyContributorTopUpAccounts> for Vec<AccountMeta> {
+    fn from(accounts: InitializeMonthlyContributorTopUpAccounts) -> Self {
+        let InitializeMonthlyContributorTopUpAccounts {
+            program_config_key,
+            payer_key,
+            monthly_distribution_key,
+            monthly_contributor_rewards_program_key,
+            integration_rewards_bucket_key,
+            new_top_up_key,
+            new_top_up_2z_token_pda_key,
+            dz_mint_key,
+        } = accounts;
+
+        vec![
+            AccountMeta::new_readonly(program_config_key, false),
+            AccountMeta::new(payer_key, true),
+            AccountMeta::new_readonly(monthly_distribution_key, false),
+            AccountMeta::new_readonly(monthly_contributor_rewards_program_key, false),
+            AccountMeta::new_readonly(integration_rewards_bucket_key, false),
+            AccountMeta::new(new_top_up_key, false),
+            AccountMeta::new(new_top_up_2z_token_pda_key, false),
+            AccountMeta::new_readonly(dz_mint_key, false),
+            AccountMeta::new_readonly(spl_token_interface::ID, false),
+            AccountMeta::new_readonly(system_program::ID, false),
+        ]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectMonthlyContributorTopUpAccounts {
+    pub program_config_key: Pubkey,
+    pub top_up_key: Pubkey,
+    pub top_up_2z_token_pda_key: Pubkey,
+}
+
+impl CollectMonthlyContributorTopUpAccounts {
+    pub fn new(year: u16, month: u8) -> Self {
+        let top_up_key = MonthlyContributorTopUp::find_address(year, month).0;
+
+        Self {
+            program_config_key: ProgramConfig::find_address().0,
+            top_up_key,
+            top_up_2z_token_pda_key: find_2z_token_pda_address(&top_up_key).0,
+        }
+    }
+}
+
+impl From<CollectMonthlyContributorTopUpAccounts> for Vec<AccountMeta> {
+    fn from(accounts: CollectMonthlyContributorTopUpAccounts) -> Self {
+        let CollectMonthlyContributorTopUpAccounts {
+            program_config_key,
+            top_up_key,
+            top_up_2z_token_pda_key,
+        } = accounts;
+
+        vec![
+            AccountMeta::new_readonly(program_config_key, false),
+            AccountMeta::new(top_up_key, false),
+            AccountMeta::new_readonly(top_up_2z_token_pda_key, false),
+        ]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigureMonthlyContributorTopUpRewardsAccounts {
+    pub program_config_key: Pubkey,
+    pub rewards_accountant_key: Pubkey,
+    pub top_up_key: Pubkey,
+    pub payer_key: Pubkey,
+}
+
+impl ConfigureMonthlyContributorTopUpRewardsAccounts {
+    pub fn new(rewards_accountant_key: &Pubkey, year: u16, month: u8, payer_key: &Pubkey) -> Self {
+        Self {
+            program_config_key: ProgramConfig::find_address().0,
+            rewards_accountant_key: *rewards_accountant_key,
+            top_up_key: MonthlyContributorTopUp::find_address(year, month).0,
+            payer_key: *payer_key,
+        }
+    }
+}
+
+impl From<ConfigureMonthlyContributorTopUpRewardsAccounts> for Vec<AccountMeta> {
+    fn from(accounts: ConfigureMonthlyContributorTopUpRewardsAccounts) -> Self {
+        let ConfigureMonthlyContributorTopUpRewardsAccounts {
+            program_config_key,
+            rewards_accountant_key,
+            top_up_key,
+            payer_key,
+        } = accounts;
+
+        vec![
+            AccountMeta::new_readonly(program_config_key, false),
+            AccountMeta::new_readonly(rewards_accountant_key, true),
+            AccountMeta::new(top_up_key, false),
+            AccountMeta::new(payer_key, true),
+            AccountMeta::new_readonly(system_program::ID, false),
+        ]
     }
 }
 

@@ -13,7 +13,10 @@ pub struct MockMonthlyRewardsBucket {
     pub year: u16,
     pub month: u8,
     pub bump_seed: u8,
-    _padding: [u8; 4],
+
+    // The feed program refuses `VerifyNoMonthlyContributorRewards` while its bucket expects a feed
+    // or a private group. The mock refuses while this count is above zero.
+    pub payment_count: u32,
 
     // Reserved for future flags.
     _flags: Flags,

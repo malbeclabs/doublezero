@@ -32,13 +32,14 @@ use crate::{
         ProgramFlagConfiguration, RevenueDistributionInstructionData,
     },
     integration::{
-        IntegrationInstructionData, WithdrawIntegrationRewardsAccounts,
-        WithdrawMonthlyContributorRewardsAccounts,
+        IntegrationInstructionData, VerifyNoMonthlyContributorRewardsAccounts,
+        WithdrawIntegrationRewardsAccounts, WithdrawMonthlyContributorRewardsAccounts,
     },
     state::{
         self, CommunityBurnRateParameters, ContributorRewards, Distribution, Journal,
-        MonthlyContributorDistribution, ProgramConfig, RecipientShare, RecipientShares,
-        RelayParameters, RewardsIntegration, SolanaValidatorDeposit, SolanaValidatorFeeParameters,
+        MonthlyContributorDistribution, MonthlyContributorTopUp, ProgramConfig, RecipientShare,
+        RecipientShares, RelayParameters, RewardsIntegration, SolanaValidatorDeposit,
+        SolanaValidatorFeeParameters,
     },
     types::{BurnRate, ByteFlags, DoubleZeroEpoch, RewardShare, SolanaValidatorDebt, ValidatorFee},
     DOUBLEZERO_MINT_KEY, ID,
@@ -53,6 +54,7 @@ use crate::{
 const _: () = assert!(size_of::<ContributorRewards>() == 600);
 const _: () = assert!(size_of::<Distribution>() == 448);
 const _: () = assert!(size_of::<MonthlyContributorDistribution>() == 208);
+const _: () = assert!(size_of::<MonthlyContributorTopUp>() == 192);
 const _: () = assert!(size_of::<RewardsIntegration>() == 176);
 const _: () = assert!(size_of::<SolanaValidatorDeposit>() == 96);
 
@@ -174,6 +176,20 @@ fn try_process_instruction(
             unit_share,
             proof,
         } => try_distribute_monthly_contributor_rewards(accounts, unit_share, proof),
+        RevenueDistributionInstructionData::InitializeMonthlyContributorTopUp { year, month } => {
+            try_initialize_monthly_contributor_top_up(accounts, year, month)
+        }
+        RevenueDistributionInstructionData::CollectMonthlyContributorTopUp => {
+            try_collect_monthly_contributor_top_up(accounts)
+        }
+        RevenueDistributionInstructionData::ConfigureMonthlyContributorTopUpRewards {
+            total_contributors,
+            merkle_root,
+        } => try_configure_monthly_contributor_top_up_rewards(
+            accounts,
+            total_contributors,
+            merkle_root,
+        ),
     }
 }
 
@@ -3625,6 +3641,374 @@ fn try_distribute_monthly_contributor_rewards(
         .checked_add(total_transferred_share_amount)
         .expect("MonthlyContributorDistribution.distributed_2z_amount overflowed");
     monthly_distribution.distributed_rewards_count += 1;
+
+    Ok(())
+}
+
+fn try_initialize_monthly_contributor_top_up(
+    accounts: &[AccountInfo],
+    year: u16,
+    month: u8,
+) -> ProgramResult {
+    msg!("Initialize monthly contributor top-up");
+
+    // We expect the following accounts for this instruction:
+    // - 0: Program config.
+    // - 1: Payer.
+    // - 2: Monthly distribution.
+    // - 3: Monthly contributor rewards program.
+    // - 4: Integration's rewards bucket.
+    // - 5: New top-up.
+    // - 6: New top-up's 2Z token account.
+    // - 7: 2Z mint.
+    // - 8: SPL Token program.
+    // - 9: System program.
+    let mut accounts_iter = accounts.iter().enumerate();
+
+    // Account 0 must be the program config.
+    let program_config =
+        ZeroCopyAccount::<ProgramConfig>::try_next_accounts(&mut accounts_iter, Some(&ID))?;
+
+    // Make sure the program is not paused.
+    program_config.try_require_unpaused()?;
+
+    if !(1..=12).contains(&month) {
+        msg!("Invalid month: {}", month);
+        return Err(ProgramError::InvalidInstructionData);
+    }
+
+    // Account 1 must be a signer and writable because it will send lamports to
+    // the new accounts. The create-account workflow enforces both.
+    let (_, payer_info) = try_next_enumerated_account(&mut accounts_iter, Default::default())?;
+
+    // Account 2 must be the month's monthly distribution. Its address may hold
+    // no account, so the address is checked before the account is read.
+    let (monthly_distribution_index, monthly_distribution_info) =
+        try_next_enumerated_account(&mut accounts_iter, Default::default())?;
+    if monthly_distribution_info.key != &MonthlyContributorDistribution::find_address(year, month).0
+    {
+        msg!(
+            "Invalid seeds for monthly contributor distribution (account {})",
+            monthly_distribution_index
+        );
+        return Err(ProgramError::InvalidSeeds);
+    }
+
+    let finalized_rewards = if monthly_distribution_info.owner == &ID {
+        let monthly_distribution =
+            ZeroCopyAccount::<MonthlyContributorDistribution>::try_from_account_info(
+                monthly_distribution_index,
+                monthly_distribution_info,
+                Some(&ID),
+            )?;
+
+        monthly_distribution
+            .is_rewards_calculation_finalized()
+            .then_some((
+                monthly_distribution.rewards_merkle_root,
+                monthly_distribution.total_contributors,
+            ))
+    } else {
+        None
+    };
+
+    // Account 3 must be the monthly contributor rewards program the admin
+    // configured. The CPI below targets only that program.
+    let (integration_program_index, integration_program_info) =
+        try_next_enumerated_account(&mut accounts_iter, Default::default())?;
+
+    // Account 4 must be the integration's rewards bucket. It is opaque to
+    // rev-distr and forwarded to the CPI, where the integration checks it.
+    let (_, integration_rewards_bucket_info) =
+        try_next_enumerated_account(&mut accounts_iter, Default::default())?;
+
+    // When the month's monthly distribution has a finalized root, the top-up
+    // copies it. Otherwise the integration checks the month's bucket. It
+    // refuses unless the bucket expects 0 feeds and 0 private groups after the
+    // 4-day payment window. A bucket that expects a payment means that a
+    // finalized root is still to come.
+    if finalized_rewards.is_none() {
+        // Until the payment window closes, a payment can still arrive and give the month a
+        // finalized root. This check does not depend on the integration's own window.
+        let payment_window_end = state::checked_month_end_timestamp(year, month)
+            .and_then(|month_end| {
+                month_end.checked_add(MonthlyContributorTopUp::PAYMENT_WINDOW_SECONDS)
+            })
+            .ok_or(ProgramError::InvalidInstructionData)?;
+        if Clock::get().unwrap().unix_timestamp < payment_window_end {
+            msg!("Payment window for {}-{:02} has not closed", year, month);
+            return Err(ProgramError::InvalidAccountData);
+        }
+
+        let monthly_contributor_rewards_program_id =
+            program_config.monthly_contributor_rewards_program_id;
+
+        if monthly_contributor_rewards_program_id == Pubkey::default() {
+            msg!("Monthly contributor rewards program is not set");
+            return Err(ProgramError::InvalidAccountData);
+        }
+
+        if integration_program_info.key != &monthly_contributor_rewards_program_id {
+            msg!(
+                "Account {} must be the monthly contributor rewards program",
+                integration_program_index
+            );
+            return Err(ProgramError::IncorrectProgramId);
+        }
+
+        let verify_ix = try_build_instruction(
+            &monthly_contributor_rewards_program_id,
+            VerifyNoMonthlyContributorRewardsAccounts {
+                integration_rewards_bucket_key: *integration_rewards_bucket_info.key,
+            },
+            &IntegrationInstructionData::VerifyNoMonthlyContributorRewards { year, month },
+        )
+        .unwrap();
+
+        invoke_signed_unchecked(&verify_ix, accounts, &[])?;
+    }
+
+    let total_contributors =
+        finalized_rewards.map_or(0, |(_, total_contributors)| total_contributors);
+
+    // Account 5 must be the new top-up. The create-account workflow requires
+    // that this account does not exist yet and is writable.
+    let (account_index, new_top_up_info) =
+        try_next_enumerated_account(&mut accounts_iter, Default::default())?;
+
+    let (expected_top_up_key, top_up_bump) = MonthlyContributorTopUp::find_address(year, month);
+
+    // Enforce this account location and seed validity.
+    if new_top_up_info.key != &expected_top_up_key {
+        msg!(
+            "Invalid seeds for monthly contributor top-up (account {})",
+            account_index
+        );
+        return Err(ProgramError::InvalidSeeds);
+    }
+
+    let rent_sysvar = Rent::get().unwrap();
+
+    try_create_account(
+        Invoker::Signer(payer_info.key),
+        Invoker::Pda {
+            key: &expected_top_up_key,
+            signer_seeds: &[
+                MonthlyContributorTopUp::SEED_PREFIX,
+                &year.to_le_bytes(),
+                &[month],
+                &[top_up_bump],
+            ],
+        },
+        new_top_up_info.lamports(),
+        zero_copy::data_end::<MonthlyContributorTopUp>().saturating_add(
+            MonthlyContributorTopUp::paid_amounts_len(total_contributors),
+        ),
+        &ID,
+        accounts,
+        CreateAccountOptions {
+            rent_sysvar: Some(&rent_sysvar),
+            additional_lamports: None,
+        },
+    )?;
+
+    // Account 6 must be the new 2Z token account. The create-account workflow
+    // requires that this account does not exist yet and is writable.
+    let (_, new_token_2z_pda_info, token_2z_pda_bump) = try_next_2z_token_pda_info(
+        &mut accounts_iter,
+        &expected_top_up_key,
+        "top-up's",
+        None, // bump_seed
+    )?;
+
+    // Account 7 must be the 2Z mint.
+    try_next_2z_mint_info(&mut accounts_iter)?;
+
+    // Account 8 must be the SPL Token program.
+    try_next_token_program_info(&mut accounts_iter)?;
+
+    try_create_token_account(
+        Invoker::Signer(payer_info.key),
+        Invoker::Pda {
+            key: new_token_2z_pda_info.key,
+            signer_seeds: &[
+                state::TOKEN_2Z_PDA_SEED_PREFIX,
+                expected_top_up_key.as_ref(),
+                &[token_2z_pda_bump],
+            ],
+        },
+        &DOUBLEZERO_MINT_KEY,
+        &expected_top_up_key,
+        new_token_2z_pda_info.lamports(),
+        accounts,
+        Some(&rent_sysvar),
+    )?;
+
+    let (mut top_up, _) = zero_copy::try_initialize::<MonthlyContributorTopUp>(new_top_up_info)?;
+    top_up.year = year;
+    top_up.month = month;
+    top_up.bump_seed = top_up_bump;
+    top_up.token_2z_pda_bump_seed = token_2z_pda_bump;
+
+    if let Some((merkle_root, total_contributors)) = finalized_rewards {
+        msg!("Copied rewards_merkle_root: {}", merkle_root);
+        top_up.rewards_merkle_root = merkle_root;
+
+        msg!("Copied total_contributors: {}", total_contributors);
+        top_up.total_contributors = total_contributors;
+    }
+
+    msg!(
+        "Initialized monthly contributor top-up for {}-{:02}",
+        year,
+        month
+    );
+
+    Ok(())
+}
+
+/// Anyone can collect, and a collect that finds no new 2Z changes nothing, so
+/// two callers can collect at the same time.
+fn try_collect_monthly_contributor_top_up(accounts: &[AccountInfo]) -> ProgramResult {
+    msg!("Collect monthly contributor top-up");
+
+    // We expect the following accounts for this instruction:
+    // - 0: Program config.
+    // - 1: Top-up.
+    // - 2: Top-up's 2Z token account.
+    let mut accounts_iter = accounts.iter().enumerate();
+
+    // Account 0 must be the program config.
+    let program_config =
+        ZeroCopyAccount::<ProgramConfig>::try_next_accounts(&mut accounts_iter, Some(&ID))?;
+
+    // Make sure the program is not paused.
+    program_config.try_require_unpaused()?;
+
+    // Account 1 must be the top-up.
+    let mut top_up = ZeroCopyMutAccount::<MonthlyContributorTopUp>::try_next_accounts(
+        &mut accounts_iter,
+        Some(&ID),
+    )?;
+    msg!("Month: {}-{:02}", top_up.year, top_up.month);
+
+    // Account 2 must be the top-up's 2Z token account.
+    let (_, top_up_2z_token_pda_info, _) = try_next_2z_token_pda_info(
+        &mut accounts_iter,
+        top_up.info.key,
+        "top-up's",
+        Some(top_up.token_2z_pda_bump_seed),
+    )?;
+
+    // The 2Z that the top-up paid out left its token account, so the token
+    // account balance alone is less than what the top-up received.
+    let received_amount = try_token_account_amount(top_up_2z_token_pda_info)?
+        .checked_add(top_up.distributed_2z_amount)
+        .expect("MonthlyContributorTopUp received 2Z overflowed");
+
+    let new_amount = received_amount
+        .checked_sub(top_up.collected_2z_amount)
+        .ok_or_else(|| {
+            msg!("Top-up's 2Z balance is below the 2Z it collected");
+            ProgramError::InvalidAccountData
+        })?;
+
+    if new_amount == 0 {
+        msg!("No new 2Z to collect");
+        return Ok(());
+    }
+
+    top_up.collected_2z_amount = top_up
+        .collected_2z_amount
+        .checked_add(new_amount)
+        .expect("MonthlyContributorTopUp.collected_2z_amount overflowed");
+
+    msg!("Collected {} 2Z", new_amount);
+
+    Ok(())
+}
+
+fn try_configure_monthly_contributor_top_up_rewards(
+    accounts: &[AccountInfo],
+    total_contributors: u32,
+    merkle_root: Hash,
+) -> ProgramResult {
+    msg!("Configure monthly contributor top-up rewards");
+
+    // We expect the following accounts for this instruction:
+    // - 0: Program config.
+    // - 1: Rewards accountant.
+    // - 2: Top-up.
+    // - 3: Payer.
+    // - 4: System program.
+    let mut accounts_iter = accounts.iter().enumerate();
+
+    // Accounts 0 and 1 must be the program config and its rewards accountant,
+    // who must sign.
+    let authorized_use = VerifiedProgramAuthority::try_next_accounts(
+        &mut accounts_iter,
+        Authority::RewardsAccountant,
+    )?;
+
+    // Make sure the program is not paused.
+    authorized_use.program_config.try_require_unpaused()?;
+
+    // Account 2 must be the top-up.
+    let mut top_up = ZeroCopyMutAccount::<MonthlyContributorTopUp>::try_next_accounts(
+        &mut accounts_iter,
+        Some(&ID),
+    )?;
+    msg!("Month: {}-{:02}", top_up.year, top_up.month);
+
+    // Initialize leaves the root null only after the monthly contributor
+    // rewards program confirms that the month never gets a finalized root. So
+    // a null root is the only proof this instruction needs.
+    if top_up.has_rewards_merkle_root() {
+        msg!("Top-up already has a rewards root");
+        return Err(ProgramError::InvalidAccountData);
+    }
+
+    // A null root would leave the top-up waiting for a root, and zero
+    // contributors would leave no leaf to pay its 2Z to.
+    if merkle_root == Hash::default() || total_contributors == 0 {
+        msg!("Rewards root cannot be null or empty");
+        return Err(ProgramError::InvalidInstructionData);
+    }
+
+    msg!("Set total_contributors: {}", total_contributors);
+    top_up.total_contributors = total_contributors;
+
+    msg!("Set rewards_merkle_root: {}", merkle_root);
+    top_up.rewards_merkle_root = merkle_root;
+
+    // Avoid borrowing while in mutable borrow state.
+    let top_up_info = top_up.info;
+    drop(top_up);
+
+    let new_data_len =
+        top_up_info
+            .data_len()
+            .saturating_add(MonthlyContributorTopUp::paid_amounts_len(
+                total_contributors,
+            ));
+    top_up_info.resize(new_data_len)?;
+
+    let additional_lamports_for_resize = Rent::get()
+        .unwrap()
+        .minimum_balance(new_data_len)
+        .saturating_sub(top_up_info.lamports());
+
+    // Account 3 must be the payer. In order to transfer lamports from the payer
+    // to the top-up, this account must be writable.
+    let (_, payer_info) = try_next_enumerated_account(&mut accounts_iter, Default::default())?;
+
+    let transfer_ix = system_instruction::transfer(
+        payer_info.key,
+        top_up_info.key,
+        additional_lamports_for_resize,
+    );
+
+    invoke_signed_unchecked(&transfer_ix, accounts, &[])?;
 
     Ok(())
 }

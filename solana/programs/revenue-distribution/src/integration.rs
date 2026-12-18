@@ -68,6 +68,12 @@ pub enum IntegrationInstructionData {
     /// `ContributorRewardsBucket`. See
     /// [`WithdrawMonthlyContributorRewardsAccounts`] for the account list.
     WithdrawMonthlyContributorRewards,
+
+    /// Refuse unless no feed and no private group can still pay for the month,
+    /// so the month never gets a finalized root. The feed-subscription program
+    /// implements this for its `ContributorRewardsBucket`. See
+    /// [`VerifyNoMonthlyContributorRewardsAccounts`] for the account list.
+    VerifyNoMonthlyContributorRewards { year: u16, month: u8 },
 }
 
 impl IntegrationInstructionData {
@@ -75,6 +81,8 @@ impl IntegrationInstructionData {
         Discriminator::new_sha2(b"dz::integration_ix::withdraw_integration_rewards");
     pub const WITHDRAW_MONTHLY_CONTRIBUTOR_REWARDS: Discriminator<DISCRIMINATOR_LEN> =
         Discriminator::new_sha2(b"dz::integration_ix::withdraw_monthly_contributor_rewards");
+    pub const VERIFY_NO_MONTHLY_CONTRIBUTOR_REWARDS: Discriminator<DISCRIMINATOR_LEN> =
+        Discriminator::new_sha2(b"dz::integration_ix::verify_no_monthly_contributor_rewards");
 }
 
 impl BorshDeserialize for IntegrationInstructionData {
@@ -83,6 +91,12 @@ impl BorshDeserialize for IntegrationInstructionData {
             Self::WITHDRAW_INTEGRATION_REWARDS => Ok(Self::WithdrawIntegrationRewards),
             Self::WITHDRAW_MONTHLY_CONTRIBUTOR_REWARDS => {
                 Ok(Self::WithdrawMonthlyContributorRewards)
+            }
+            Self::VERIFY_NO_MONTHLY_CONTRIBUTOR_REWARDS => {
+                let year = BorshDeserialize::deserialize_reader(reader)?;
+                let month = BorshDeserialize::deserialize_reader(reader)?;
+
+                Ok(Self::VerifyNoMonthlyContributorRewards { year, month })
             }
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -100,6 +114,11 @@ impl BorshSerialize for IntegrationInstructionData {
             }
             Self::WithdrawMonthlyContributorRewards => {
                 Self::WITHDRAW_MONTHLY_CONTRIBUTOR_REWARDS.serialize(writer)
+            }
+            Self::VerifyNoMonthlyContributorRewards { year, month } => {
+                Self::VERIFY_NO_MONTHLY_CONTRIBUTOR_REWARDS.serialize(writer)?;
+                year.serialize(writer)?;
+                month.serialize(writer)
             }
         }
     }
@@ -323,9 +342,49 @@ impl<'a, 'b> TryNextAccounts<'a, 'b, (u16, u8)>
     }
 }
 
+/// Accounts rev-distr passes to the feed-subscription program's
+/// `VerifyNoMonthlyContributorRewards`. The bucket address may hold no account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyNoMonthlyContributorRewardsAccounts {
+    pub integration_rewards_bucket_key: Pubkey,
+}
+
+impl From<VerifyNoMonthlyContributorRewardsAccounts> for Vec<AccountMeta> {
+    fn from(accounts: VerifyNoMonthlyContributorRewardsAccounts) -> Self {
+        let VerifyNoMonthlyContributorRewardsAccounts {
+            integration_rewards_bucket_key,
+        } = accounts;
+
+        vec![AccountMeta::new_readonly(
+            integration_rewards_bucket_key,
+            false,
+        )]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verify_no_monthly_contributor_rewards_borsh_roundtrip() {
+        let ix = IntegrationInstructionData::VerifyNoMonthlyContributorRewards {
+            year: 2027,
+            month: 3,
+        };
+
+        let serialized = borsh::to_vec(&ix).unwrap();
+        let mut expected =
+            borsh::to_vec(&IntegrationInstructionData::VERIFY_NO_MONTHLY_CONTRIBUTOR_REWARDS)
+                .unwrap();
+        expected.extend_from_slice(&2027_u16.to_le_bytes());
+        expected.push(3);
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            IntegrationInstructionData::try_from_slice(&serialized).unwrap(),
+            ix
+        );
+    }
 
     #[test]
     fn withdraw_integration_rewards_borsh_roundtrip() {

@@ -155,6 +155,25 @@ pub enum RevenueDistributionInstructionData {
         unit_share: u32,
         proof: MerkleProof,
     },
+
+    /// Creates the `MonthlyContributorTopUp` of a month. When the month's
+    /// `MonthlyContributorDistribution` has a finalized root, the top-up copies
+    /// that root. Otherwise rev-distr CPIs into the monthly contributor rewards
+    /// program's `VerifyNoMonthlyContributorRewards`, and the top-up waits for
+    /// `ConfigureMonthlyContributorTopUpRewards`.
+    InitializeMonthlyContributorTopUp {
+        year: u16,
+        month: u8,
+    },
+
+    /// Adds the 2Z that arrived in the top-up's 2Z token account since the
+    /// last collect.
+    CollectMonthlyContributorTopUp,
+
+    ConfigureMonthlyContributorTopUpRewards {
+        total_contributors: u32,
+        merkle_root: Hash,
+    },
 }
 
 impl RevenueDistributionInstructionData {
@@ -218,6 +237,12 @@ impl RevenueDistributionInstructionData {
         Discriminator::new_sha2(b"dz::ix::collect_monthly_contributor_rewards");
     pub const DISTRIBUTE_MONTHLY_CONTRIBUTOR_REWARDS: Discriminator<DISCRIMINATOR_LEN> =
         Discriminator::new_sha2(b"dz::ix::distribute_monthly_contributor_rewards");
+    pub const INITIALIZE_MONTHLY_CONTRIBUTOR_TOP_UP: Discriminator<DISCRIMINATOR_LEN> =
+        Discriminator::new_sha2(b"dz::ix::initialize_monthly_contributor_top_up");
+    pub const COLLECT_MONTHLY_CONTRIBUTOR_TOP_UP: Discriminator<DISCRIMINATOR_LEN> =
+        Discriminator::new_sha2(b"dz::ix::collect_monthly_contributor_top_up");
+    pub const CONFIGURE_MONTHLY_CONTRIBUTOR_TOP_UP_REWARDS: Discriminator<DISCRIMINATOR_LEN> =
+        Discriminator::new_sha2(b"dz::ix::configure_monthly_contributor_top_up_rewards");
 
     //
     // Versioned instruction selectors.
@@ -342,6 +367,22 @@ impl BorshDeserialize for RevenueDistributionInstructionData {
                 let proof = BorshDeserialize::deserialize_reader(reader)?;
 
                 Ok(Self::DistributeMonthlyContributorRewards { unit_share, proof })
+            }
+            Self::INITIALIZE_MONTHLY_CONTRIBUTOR_TOP_UP => {
+                let year = BorshDeserialize::deserialize_reader(reader)?;
+                let month = BorshDeserialize::deserialize_reader(reader)?;
+
+                Ok(Self::InitializeMonthlyContributorTopUp { year, month })
+            }
+            Self::COLLECT_MONTHLY_CONTRIBUTOR_TOP_UP => Ok(Self::CollectMonthlyContributorTopUp),
+            Self::CONFIGURE_MONTHLY_CONTRIBUTOR_TOP_UP_REWARDS => {
+                let total_contributors = BorshDeserialize::deserialize_reader(reader)?;
+                let merkle_root = BorshDeserialize::deserialize_reader(reader)?;
+
+                Ok(Self::ConfigureMonthlyContributorTopUpRewards {
+                    total_contributors,
+                    merkle_root,
+                })
             }
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -472,6 +513,22 @@ impl BorshSerialize for RevenueDistributionInstructionData {
                 Self::DISTRIBUTE_MONTHLY_CONTRIBUTOR_REWARDS.serialize(writer)?;
                 unit_share.serialize(writer)?;
                 proof.serialize(writer)
+            }
+            Self::InitializeMonthlyContributorTopUp { year, month } => {
+                Self::INITIALIZE_MONTHLY_CONTRIBUTOR_TOP_UP.serialize(writer)?;
+                year.serialize(writer)?;
+                month.serialize(writer)
+            }
+            Self::CollectMonthlyContributorTopUp => {
+                Self::COLLECT_MONTHLY_CONTRIBUTOR_TOP_UP.serialize(writer)
+            }
+            Self::ConfigureMonthlyContributorTopUpRewards {
+                total_contributors,
+                merkle_root,
+            } => {
+                Self::CONFIGURE_MONTHLY_CONTRIBUTOR_TOP_UP_REWARDS.serialize(writer)?;
+                total_contributors.serialize(writer)?;
+                merkle_root.serialize(writer)
             }
         }
     }

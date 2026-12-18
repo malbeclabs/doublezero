@@ -27,6 +27,13 @@ pub enum MockRewardsIntegrationInstructionData {
 
     /// Create the mock's monthly rewards bucket PDA.
     InitializeMonthlyRewardsBucket { year: u16, month: u8 },
+
+    /// Set the number of payments the mock's monthly rewards bucket expects.
+    SetMonthlyPaymentCount {
+        year: u16,
+        month: u8,
+        payment_count: u32,
+    },
 }
 
 impl MockRewardsIntegrationInstructionData {
@@ -34,6 +41,8 @@ impl MockRewardsIntegrationInstructionData {
         Discriminator::new([1, 0, 0, 0, 0, 0, 0, 0]);
     pub const INITIALIZE_MONTHLY_REWARDS_BUCKET: Discriminator<DISCRIMINATOR_LEN> =
         Discriminator::new([2, 0, 0, 0, 0, 0, 0, 0]);
+    pub const SET_MONTHLY_PAYMENT_COUNT: Discriminator<DISCRIMINATOR_LEN> =
+        Discriminator::new([3, 0, 0, 0, 0, 0, 0, 0]);
 }
 
 impl BorshDeserialize for MockRewardsIntegrationInstructionData {
@@ -47,6 +56,16 @@ impl BorshDeserialize for MockRewardsIntegrationInstructionData {
                 let year = BorshDeserialize::deserialize_reader(reader)?;
                 let month = BorshDeserialize::deserialize_reader(reader)?;
                 Ok(Self::InitializeMonthlyRewardsBucket { year, month })
+            }
+            Self::SET_MONTHLY_PAYMENT_COUNT => {
+                let year = BorshDeserialize::deserialize_reader(reader)?;
+                let month = BorshDeserialize::deserialize_reader(reader)?;
+                let payment_count = BorshDeserialize::deserialize_reader(reader)?;
+                Ok(Self::SetMonthlyPaymentCount {
+                    year,
+                    month,
+                    payment_count,
+                })
             }
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -67,6 +86,16 @@ impl BorshSerialize for MockRewardsIntegrationInstructionData {
                 Self::INITIALIZE_MONTHLY_REWARDS_BUCKET.serialize(writer)?;
                 year.serialize(writer)?;
                 month.serialize(writer)
+            }
+            Self::SetMonthlyPaymentCount {
+                year,
+                month,
+                payment_count,
+            } => {
+                Self::SET_MONTHLY_PAYMENT_COUNT.serialize(writer)?;
+                year.serialize(writer)?;
+                month.serialize(writer)?;
+                payment_count.serialize(writer)
             }
         }
     }
@@ -115,6 +144,22 @@ pub fn initialize_monthly_rewards_bucket(payer_key: &Pubkey, year: u16, month: u
             AccountMeta::new_readonly(system_program::ID, false),
         ],
         &MockRewardsIntegrationInstructionData::InitializeMonthlyRewardsBucket { year, month },
+    )
+    .unwrap()
+}
+
+pub fn set_monthly_payment_count(year: u16, month: u8, payment_count: u32) -> Instruction {
+    try_build_instruction(
+        &ID,
+        vec![AccountMeta::new(
+            MockMonthlyRewardsBucket::find_address(year, month).0,
+            false,
+        )],
+        &MockRewardsIntegrationInstructionData::SetMonthlyPaymentCount {
+            year,
+            month,
+            payment_count,
+        },
     )
     .unwrap()
 }

@@ -4,7 +4,7 @@ use doublezero_program_tools::{
     recipe::{
         create_account::try_create_account, create_token_account::try_create_token_account, Invoker,
     },
-    zero_copy::{self, ZeroCopyAccount},
+    zero_copy::{self, ZeroCopyAccount, ZeroCopyMutAccount},
 };
 use doublezero_revenue_distribution::{
     integration::{
@@ -48,6 +48,9 @@ fn try_process_instruction(
             IntegrationInstructionData::WithdrawMonthlyContributorRewards => {
                 try_withdraw_monthly_contributor_rewards(accounts)
             }
+            IntegrationInstructionData::VerifyNoMonthlyContributorRewards { year, month } => {
+                try_verify_no_monthly_contributor_rewards(accounts, year, month)
+            }
         },
         Err(_) => {
             let ix = BorshDeserialize::try_from_slice(data)
@@ -60,6 +63,11 @@ fn try_process_instruction(
                     year,
                     month,
                 } => try_initialize_monthly_rewards_bucket(accounts, year, month),
+                MockRewardsIntegrationInstructionData::SetMonthlyPaymentCount {
+                    year,
+                    month,
+                    payment_count,
+                } => try_set_monthly_payment_count(accounts, year, month, payment_count),
             }
         }
     }
@@ -352,6 +360,70 @@ fn try_withdraw_monthly_contributor_rewards(accounts: &[AccountInfo]) -> Program
         year,
         month
     );
+
+    Ok(())
+}
+
+fn try_set_monthly_payment_count(
+    accounts: &[AccountInfo],
+    year: u16,
+    month: u8,
+    payment_count: u32,
+) -> ProgramResult {
+    msg!("Set monthly payment count");
+
+    let mut accounts_iter = accounts.iter().enumerate();
+    let mut monthly_rewards_bucket =
+        ZeroCopyMutAccount::<MockMonthlyRewardsBucket>::try_next_accounts(
+            &mut accounts_iter,
+            Some(&ID),
+        )?;
+    if (monthly_rewards_bucket.year, monthly_rewards_bucket.month) != (year, month) {
+        msg!("Bucket is not for {}-{:02}", year, month);
+        return Err(ProgramError::InvalidAccountData);
+    }
+
+    monthly_rewards_bucket.payment_count = payment_count;
+
+    Ok(())
+}
+
+fn try_verify_no_monthly_contributor_rewards(
+    accounts: &[AccountInfo],
+    year: u16,
+    month: u8,
+) -> ProgramResult {
+    msg!("Verify no monthly contributor rewards");
+
+    let mut accounts_iter = accounts.iter().enumerate();
+    let (bucket_index, monthly_rewards_bucket_info) =
+        try_next_enumerated_account(&mut accounts_iter, Default::default())?;
+    if monthly_rewards_bucket_info.key != &MockMonthlyRewardsBucket::find_address(year, month).0 {
+        msg!("Invalid seeds for monthly rewards bucket");
+        return Err(ProgramError::InvalidSeeds);
+    }
+
+    // A month with no bucket can never be paid for.
+    let payment_count = if monthly_rewards_bucket_info.owner == &ID {
+        ZeroCopyAccount::<MockMonthlyRewardsBucket>::try_from_account_info(
+            bucket_index,
+            monthly_rewards_bucket_info,
+            Some(&ID),
+        )?
+        .payment_count
+    } else {
+        0
+    };
+
+    if payment_count != 0 {
+        msg!(
+            "Bucket for {}-{:02} expects {} payments",
+            year,
+            month,
+            payment_count
+        );
+        return Err(ProgramError::InvalidAccountData);
+    }
 
     Ok(())
 }

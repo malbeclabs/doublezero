@@ -182,7 +182,7 @@ func (r *Receiver) Run(ctx context.Context) error {
 			continue
 		}
 
-		r.metrics.ControlPacketsRX.WithLabelValues(ifname, localIP4, ctrl.ClientVersion.String()).Inc()
+		r.metrics.ControlPacketsRX.WithLabelValues(ifname, localIP4).Inc()
 
 		// Populate the peer descriptor: identifies which local interface/IP
 		// the packet arrived on and the remote endpoint that sent it.

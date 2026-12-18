@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -159,4 +160,41 @@ func TestClient_Liveness_Receiver_SocketClosed_ReturnsError(t *testing.T) {
 	err = <-errCh
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "socket closed")
+}
+
+func TestClient_Liveness_Receiver_RXMetricIgnoresPeerVersion(t *testing.T) {
+	t.Parallel()
+	udp, err := ListenUDP("127.0.0.1", 0)
+	require.NoError(t, err)
+	defer udp.Close()
+
+	metrics := newMetrics()
+	calls := int32(0)
+	rx := NewReceiver(newTestLogger(t), udp, func(*ControlPacket, Peer) { atomic.AddInt32(&calls, 1) }, metrics)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = rx.Run(ctx) }()
+
+	cl, err := net.DialUDP("udp4", nil, udp.LocalAddr().(*net.UDPAddr))
+	require.NoError(t, err)
+	defer cl.Close()
+
+	// Each packet advertises a different client version.
+	const packets = 50
+	for i := range packets {
+		pkt := (&ControlPacket{
+			Version:       1,
+			State:         StateInit,
+			DetectMult:    1,
+			Length:        40,
+			ClientVersion: ClientVersion{Major: uint8(i), Minor: uint8(i), Patch: uint8(i)},
+		}).Marshal()
+		_, err = cl.Write(pkt)
+		require.NoError(t, err)
+	}
+
+	require.Eventually(t, func() bool { return atomic.LoadInt32(&calls) == packets }, 2*time.Second, 10*time.Millisecond)
+	require.Equal(t, 1, testutil.CollectAndCount(metrics.ControlPacketsRX))
+	require.Equal(t, float64(packets), testutil.ToFloat64(metrics.ControlPacketsRX))
 }

@@ -35,6 +35,10 @@ impl PrecomputedDiscriminator for MonthlyContributorTopUp {
 impl MonthlyContributorTopUp {
     pub const SEED_PREFIX: &'static [u8] = b"monthly_contributor_top_up";
 
+    // A buyer can pay for a month until 4 days after the month ends. This is the same window as
+    // the feed program's `FINALIZE_FEED_DISTRIBUTION_GRACE_SECONDS`.
+    pub const PAYMENT_WINDOW_SECONDS: i64 = 4 * 86_400;
+
     // The remaining data holds one u64 per contributor: the 2Z paid to that
     // contributor so far, at the contributor's leaf index.
     pub const PAID_AMOUNT_LEN: usize = size_of::<u64>();

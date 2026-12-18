@@ -3728,6 +3728,18 @@ fn try_initialize_monthly_contributor_top_up(
     // 4-day payment window. A bucket that expects a payment means that a
     // finalized root is still to come.
     if finalized_rewards.is_none() {
+        // Until the payment window closes, a payment can still arrive and give the month a
+        // finalized root. This check does not depend on the integration's own window.
+        let payment_window_end = state::checked_month_end_timestamp(year, month)
+            .and_then(|month_end| {
+                month_end.checked_add(MonthlyContributorTopUp::PAYMENT_WINDOW_SECONDS)
+            })
+            .ok_or(ProgramError::InvalidInstructionData)?;
+        if Clock::get().unwrap().unix_timestamp < payment_window_end {
+            msg!("Payment window for {}-{:02} has not closed", year, month);
+            return Err(ProgramError::InvalidAccountData);
+        }
+
         let monthly_contributor_rewards_program_id =
             program_config.monthly_contributor_rewards_program_id;
 

@@ -31,8 +31,8 @@ use svm_hash::sha2::Hash;
 
 const YEAR: u16 = 2026;
 const MONTH: u8 = 9;
-/// 2026-10-01T00:00:00Z.
-const MONTH_END_TIMESTAMP: i64 = 1_790_812_800;
+/// 2026-10-05T00:00:00Z, 4 days after September ends, when its payment window closes.
+const PAYMENT_WINDOW_END_TIMESTAMP: i64 = 1_790_812_800 + 4 * 86_400;
 const ONE_2Z: u64 = u64::pow(10, 8);
 
 struct TopUpSetup {
@@ -55,7 +55,7 @@ async fn setup_for_top_up() -> TopUpSetup {
         )
         .await
         .unwrap()
-        .set_unix_timestamp(MONTH_END_TIMESTAMP)
+        .set_unix_timestamp(PAYMENT_WINDOW_END_TIMESTAMP)
         .await
         .unwrap();
 
@@ -279,6 +279,37 @@ async fn test_cannot_initialize_monthly_contributor_top_up_while_bucket_expects_
         program_logs.get(4).unwrap(),
         "Program log: Bucket for 2026-09 expects 1 payments"
     );
+}
+
+#[tokio::test]
+async fn test_cannot_initialize_monthly_contributor_top_up_without_root_before_payment_window_closes(
+) {
+    let TopUpSetup { mut test_setup, .. } = setup_for_top_up().await;
+
+    test_setup
+        .mock_initialize_monthly_rewards_bucket(YEAR, MONTH)
+        .await
+        .unwrap()
+        .set_unix_timestamp(PAYMENT_WINDOW_END_TIMESTAMP - 1)
+        .await
+        .unwrap();
+
+    let (tx_err, program_logs) =
+        simulate_initialize(&mut test_setup, &mock_rewards_integration::ID).await;
+    assert_eq!(
+        tx_err,
+        TransactionError::InstructionError(0, InstructionError::InvalidAccountData)
+    );
+    assert_eq!(
+        program_logs.get(2).unwrap(),
+        "Program log: Payment window for 2026-09 has not closed"
+    );
+
+    test_setup
+        .set_unix_timestamp(PAYMENT_WINDOW_END_TIMESTAMP)
+        .await
+        .unwrap();
+    initialize_top_up(&mut test_setup).await;
 }
 
 #[tokio::test]

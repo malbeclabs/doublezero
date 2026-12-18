@@ -39,6 +39,32 @@ pub struct MonthlyContributorDistribution {
     _storage_gap: StorageGap<4>,
 }
 
+/// Unix timestamp of the first second after the month ends (UTC), or `None`
+/// if the month is not 1 through 12.
+pub fn checked_month_end_timestamp(year: u16, month: u8) -> Option<i64> {
+    if !(1..=12).contains(&month) {
+        return None;
+    }
+
+    let (year, month) = if month == 12 {
+        (i64::from(year) + 1, 1)
+    } else {
+        (i64::from(year), i64::from(month) + 1)
+    };
+
+    // Days from 1970-01-01 to the first of the next month, using Howard
+    // Hinnant's days_from_civil (years start in March so leap days fall last).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+
+    Some(days * 86_400)
+}
+
 impl PrecomputedDiscriminator for MonthlyContributorDistribution {
     const DISCRIMINATOR: Discriminator<8> =
         Discriminator::new_sha2(b"dz::account::monthly_contributor_distribution");
@@ -83,27 +109,7 @@ impl MonthlyContributorDistribution {
     /// Unix timestamp of the first second after this month ends (UTC), or
     /// `None` if the month is not 1 through 12.
     pub fn checked_month_end_timestamp(&self) -> Option<i64> {
-        if !(1..=12).contains(&self.month) {
-            return None;
-        }
-
-        let (year, month) = if self.month == 12 {
-            (i64::from(self.year) + 1, 1)
-        } else {
-            (i64::from(self.year), i64::from(self.month) + 1)
-        };
-
-        // Days from 1970-01-01 to the first of the next month, using Howard
-        // Hinnant's days_from_civil (years start in March so leap days fall last).
-        let y = if month <= 2 { year - 1 } else { year };
-        let era = y.div_euclid(400);
-        let yoe = y - era * 400;
-        let mp = (month + 9) % 12;
-        let doy = (153 * mp + 2) / 5;
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        let days = era * 146_097 + doe - 719_468;
-
-        Some(days * 86_400)
+        checked_month_end_timestamp(self.year, self.month)
     }
 
     #[inline]

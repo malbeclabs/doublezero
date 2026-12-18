@@ -1855,6 +1855,13 @@ struct DrainedOperatorDevice {
 
 impl DrainedOperatorDevice {
     async fn setup() -> Self {
+        Self::setup_with_dz_prefixes("100.1.0.0/23").await
+    }
+
+    /// The same device with `dz_prefixes`, one DzPrefixBlock each.
+    async fn setup_with_dz_prefixes(dz_prefixes: &str) -> Self {
+        let dz_prefixes: doublezero_program_common::types::NetworkV4List =
+            dz_prefixes.parse().unwrap();
         let (
             mut banks_client,
             payer,
@@ -1896,8 +1903,12 @@ impl DrainedOperatorDevice {
         let (device, _) = get_device_pda(&program_id, gs.account_index + 1);
         let (tunnel_ids, _, _) =
             get_resource_extension_pda(&program_id, ResourceType::TunnelIds(device, 0));
-        let (dz_prefix_block, _, _) =
-            get_resource_extension_pda(&program_id, ResourceType::DzPrefixBlock(device, 0));
+        let dz_prefix_block_pdas: Vec<Pubkey> = (0..dz_prefixes.len())
+            .map(|i| {
+                get_resource_extension_pda(&program_id, ResourceType::DzPrefixBlock(device, i)).0
+            })
+            .collect();
+        let dz_prefix_block = dz_prefix_block_pdas[0];
         let (config_pubkey, _) = get_globalconfig_pda(&program_id);
 
         execute_transaction(
@@ -1908,23 +1919,29 @@ impl DrainedOperatorDevice {
                 code: "dev1".to_string(),
                 device_type: DeviceType::Hybrid,
                 public_ip: [100, 0, 0, 1].into(),
-                dz_prefixes: "100.1.0.0/23".parse().unwrap(),
+                dz_prefixes: dz_prefixes.clone(),
                 metrics_publisher_pk: Pubkey::default(),
                 mgmt_vrf: "mgmt".to_string(),
                 desired_status: Some(DeviceDesiredStatus::Activated),
-                resource_count: 2,
+                resource_count: dz_prefixes.len() as u8 + 1,
                 agent_ip: std::net::Ipv4Addr::UNSPECIFIED,
             }),
-            vec![
-                AccountMeta::new(device, false),
-                AccountMeta::new(contributor, false),
-                AccountMeta::new(location, false),
-                AccountMeta::new(exchange, false),
-                AccountMeta::new(globalstate, false),
-                AccountMeta::new(config_pubkey, false),
-                AccountMeta::new(tunnel_ids, false),
-                AccountMeta::new(dz_prefix_block, false),
-            ],
+            [
+                vec![
+                    AccountMeta::new(device, false),
+                    AccountMeta::new(contributor, false),
+                    AccountMeta::new(location, false),
+                    AccountMeta::new(exchange, false),
+                    AccountMeta::new(globalstate, false),
+                    AccountMeta::new(config_pubkey, false),
+                    AccountMeta::new(tunnel_ids, false),
+                ],
+                dz_prefix_block_pdas
+                    .iter()
+                    .map(|pk| AccountMeta::new(*pk, false))
+                    .collect(),
+            ]
+            .concat(),
             &payer,
         )
         .await;
@@ -2126,6 +2143,101 @@ async fn test_delete_device_refunds_resource_owner_after_operator_rebuilds_dz_pr
         .await
         .unwrap();
     assert_eq!(t.snapshot().await, vec![None, None, None]);
+}
+
+impl DrainedOperatorDevice {
+    /// `signer` moves the device from two dz_prefixes to one, which closes DzPrefixBlock 1.
+    async fn shrink_to_one_dz_prefix(
+        &mut self,
+        signer_is_operator: bool,
+    ) -> Result<(), BanksClientError> {
+        let (globalconfig, _) = get_globalconfig_pda(&self.program_id);
+        let (second_block, _, _) = get_resource_extension_pda(
+            &self.program_id,
+            ResourceType::DzPrefixBlock(self.device, 1),
+        );
+        let recent_blockhash = wait_for_new_blockhash(&mut self.banks_client).await;
+        let signer = if signer_is_operator {
+            &self.operator
+        } else {
+            &self.payer
+        };
+        try_execute_transaction(
+            &mut self.banks_client,
+            recent_blockhash,
+            self.program_id,
+            DoubleZeroInstruction::UpdateDevice(DeviceUpdateArgs {
+                dz_prefixes: Some("100.1.0.0/23".parse().unwrap()),
+                resource_count: 3,
+                ..DeviceUpdateArgs::default()
+            }),
+            vec![
+                AccountMeta::new(self.device, false),
+                AccountMeta::new(self.contributor, false),
+                AccountMeta::new(self.globalstate, false),
+                AccountMeta::new(globalconfig, false),
+                AccountMeta::new(self.tunnel_ids, false),
+                AccountMeta::new(self.dz_prefix_block, false),
+                AccountMeta::new(second_block, false),
+            ],
+            signer,
+        )
+        .await
+    }
+}
+
+const TWO_DZ_PREFIXES: &str = "100.1.0.0/23,100.3.0.0/23";
+
+#[tokio::test]
+async fn test_update_device_refuses_operator_shrink_of_blocks_it_did_not_fund() {
+    let mut t = DrainedOperatorDevice::setup_with_dz_prefixes(TWO_DZ_PREFIXES).await;
+    let (second_block, _, _) =
+        get_resource_extension_pda(&t.program_id, ResourceType::DzPrefixBlock(t.device, 1));
+    let mut before = t.snapshot().await;
+    before.push(t.banks_client.get_account(second_block).await.unwrap());
+
+    // The payer funded both blocks, so the operator cannot close one and take its rent.
+    let result = t.shrink_to_one_dz_prefix(true).await;
+
+    assert_eq!(
+        result.unwrap_err().unwrap(),
+        TransactionError::InstructionError(
+            0,
+            InstructionError::Custom(1) // InvalidOwnerPubkey
+        )
+    );
+    let mut after = t.snapshot().await;
+    after.push(t.banks_client.get_account(second_block).await.unwrap());
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn test_update_device_shrink_refunds_the_block_owner() {
+    let mut t = DrainedOperatorDevice::setup_with_dz_prefixes(TWO_DZ_PREFIXES).await;
+    let (second_block, _, _) =
+        get_resource_extension_pda(&t.program_id, ResourceType::DzPrefixBlock(t.device, 1));
+    let rent = t
+        .banks_client
+        .get_account(second_block)
+        .await
+        .unwrap()
+        .unwrap()
+        .lamports;
+    let payer = t.payer.pubkey();
+    let payer_before = t.banks_client.get_balance(payer).await.unwrap();
+
+    // The payer funded the block, so it can close it and gets its rent back.
+    t.shrink_to_one_dz_prefix(false).await.unwrap();
+
+    assert_eq!(
+        t.banks_client.get_account(second_block).await.unwrap(),
+        None
+    );
+    // The payer also paid the fee of its one signature.
+    assert_eq!(
+        t.banks_client.get_balance(payer).await.unwrap(),
+        payer_before + rent - 5_000
+    );
 }
 
 // Note: legacy `test_delete_device_atomic_close_from_pending` was removed because devices

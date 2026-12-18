@@ -15,6 +15,7 @@ use doublezero_serviceability::{
         accounttype::AccountType,
         contributor::ContributorStatus,
         device::*,
+        resource_extension::ResourceExtensionBorrowed,
         user::{UserCYOA, UserType},
     },
 };
@@ -1832,6 +1833,299 @@ async fn test_delete_device_rejects_globalstate_as_tunnel_ids_from_contributor_o
 #[tokio::test]
 async fn test_delete_device_rejects_globalstate_as_dz_prefix_block_from_contributor_owner() {
     assert_delete_device_rejects_globalstate_in_slot(true, 1).await;
+}
+
+/// A drained device with one dz_prefix, created and paid for by the foundation payer for a
+/// contributor whose owner (`operator`) holds no admin rights. The payer is the device owner and
+/// the stored owner of both resource accounts.
+struct DrainedOperatorDevice {
+    banks_client: BanksClient,
+    payer: Keypair,
+    operator: Keypair,
+    program_id: Pubkey,
+    recent_blockhash: Hash,
+    globalstate: Pubkey,
+    location: Pubkey,
+    exchange: Pubkey,
+    contributor: Pubkey,
+    device: Pubkey,
+    tunnel_ids: Pubkey,
+    dz_prefix_block: Pubkey,
+}
+
+impl DrainedOperatorDevice {
+    async fn setup() -> Self {
+        let (
+            mut banks_client,
+            payer,
+            program_id,
+            globalstate,
+            location,
+            exchange,
+            _foundation_contributor,
+        ) = setup_program_with_location_and_exchange().await;
+        let recent_blockhash = wait_for_new_blockhash(&mut banks_client).await;
+
+        let operator = Keypair::new();
+        transfer(
+            &mut banks_client,
+            &payer,
+            &operator.pubkey(),
+            10_000_000_000,
+        )
+        .await;
+        let gs = get_globalstate(&mut banks_client, globalstate).await;
+        let (contributor, _) = get_contributor_pda(&program_id, gs.account_index + 1);
+        execute_transaction(
+            &mut banks_client,
+            recent_blockhash,
+            program_id,
+            DoubleZeroInstruction::CreateContributor(ContributorCreateArgs {
+                code: "operator".to_string(),
+            }),
+            vec![
+                AccountMeta::new(contributor, false),
+                AccountMeta::new(operator.pubkey(), false),
+                AccountMeta::new(globalstate, false),
+            ],
+            &payer,
+        )
+        .await;
+
+        let gs = get_globalstate(&mut banks_client, globalstate).await;
+        let (device, _) = get_device_pda(&program_id, gs.account_index + 1);
+        let (tunnel_ids, _, _) =
+            get_resource_extension_pda(&program_id, ResourceType::TunnelIds(device, 0));
+        let (dz_prefix_block, _, _) =
+            get_resource_extension_pda(&program_id, ResourceType::DzPrefixBlock(device, 0));
+        let (config_pubkey, _) = get_globalconfig_pda(&program_id);
+
+        execute_transaction(
+            &mut banks_client,
+            recent_blockhash,
+            program_id,
+            DoubleZeroInstruction::CreateDevice(DeviceCreateArgs {
+                code: "dev1".to_string(),
+                device_type: DeviceType::Hybrid,
+                public_ip: [100, 0, 0, 1].into(),
+                dz_prefixes: "100.1.0.0/23".parse().unwrap(),
+                metrics_publisher_pk: Pubkey::default(),
+                mgmt_vrf: "mgmt".to_string(),
+                desired_status: Some(DeviceDesiredStatus::Activated),
+                resource_count: 2,
+                agent_ip: std::net::Ipv4Addr::UNSPECIFIED,
+            }),
+            vec![
+                AccountMeta::new(device, false),
+                AccountMeta::new(contributor, false),
+                AccountMeta::new(location, false),
+                AccountMeta::new(exchange, false),
+                AccountMeta::new(globalstate, false),
+                AccountMeta::new(config_pubkey, false),
+                AccountMeta::new(tunnel_ids, false),
+                AccountMeta::new(dz_prefix_block, false),
+            ],
+            &payer,
+        )
+        .await;
+        execute_transaction(
+            &mut banks_client,
+            recent_blockhash,
+            program_id,
+            DoubleZeroInstruction::UpdateDevice(DeviceUpdateArgs {
+                status: Some(DeviceStatus::Drained),
+                desired_status: Some(DeviceDesiredStatus::Drained),
+                ..DeviceUpdateArgs::default()
+            }),
+            vec![
+                AccountMeta::new(device, false),
+                AccountMeta::new(contributor, false),
+                AccountMeta::new(location, false),
+                AccountMeta::new(location, false),
+                AccountMeta::new(globalstate, false),
+            ],
+            &operator,
+        )
+        .await;
+
+        Self {
+            banks_client,
+            payer,
+            operator,
+            program_id,
+            recent_blockhash,
+            globalstate,
+            location,
+            exchange,
+            contributor,
+            device,
+            tunnel_ids,
+            dz_prefix_block,
+        }
+    }
+
+    /// The operator deletes the device atomically, closing `resources` and refunding each one to
+    /// the matching entry of `refunds`.
+    async fn delete(
+        &mut self,
+        resources: &[Pubkey],
+        refunds: &[Pubkey],
+    ) -> Result<(), BanksClientError> {
+        let mut accounts = vec![
+            AccountMeta::new(self.device, false),
+            AccountMeta::new(self.contributor, false),
+            AccountMeta::new(self.globalstate, false),
+            AccountMeta::new(self.location, false),
+            AccountMeta::new(self.exchange, false),
+        ];
+        accounts.extend(resources.iter().map(|pk| AccountMeta::new(*pk, false)));
+        accounts.extend(refunds.iter().map(|pk| AccountMeta::new(*pk, false)));
+        accounts.push(AccountMeta::new(self.payer.pubkey(), false));
+        try_execute_transaction(
+            &mut self.banks_client,
+            self.recent_blockhash,
+            self.program_id,
+            DoubleZeroInstruction::DeleteDevice(DeviceDeleteArgs {
+                resource_count: resources.len() as u8,
+            }),
+            accounts,
+            &self.operator,
+        )
+        .await
+    }
+
+    async fn snapshot(&mut self) -> Vec<Option<solana_sdk::account::Account>> {
+        let mut out = vec![];
+        for key in [self.device, self.tunnel_ids, self.dz_prefix_block] {
+            out.push(self.banks_client.get_account(key).await.unwrap());
+        }
+        out
+    }
+}
+
+#[tokio::test]
+async fn test_delete_device_rejects_missing_dz_prefix_block() {
+    let mut t = DrainedOperatorDevice::setup().await;
+    let before = t.snapshot().await;
+    let payer = t.payer.pubkey();
+
+    let result = t.delete(&[t.tunnel_ids], &[payer]).await;
+
+    assert_eq!(
+        result.unwrap_err().unwrap(),
+        TransactionError::InstructionError(
+            0,
+            InstructionError::Custom(65) // InvalidArgument
+        )
+    );
+    assert_eq!(t.snapshot().await, before);
+}
+
+#[tokio::test]
+async fn test_delete_device_rejects_refund_to_another_account() {
+    let mut t = DrainedOperatorDevice::setup().await;
+    let before = t.snapshot().await;
+    let (payer, operator) = (t.payer.pubkey(), t.operator.pubkey());
+
+    // The payer funded both resources, so the operator cannot take either refund.
+    for refunds in [[operator, payer], [payer, operator]] {
+        let result = t.delete(&[t.tunnel_ids, t.dz_prefix_block], &refunds).await;
+        assert_eq!(
+            result.unwrap_err().unwrap(),
+            TransactionError::InstructionError(
+                0,
+                InstructionError::Custom(1) // InvalidOwnerPubkey
+            )
+        );
+    }
+    assert_eq!(t.snapshot().await, before);
+}
+
+#[tokio::test]
+async fn test_delete_device_refunds_resource_owner() {
+    let mut t = DrainedOperatorDevice::setup().await;
+    let payer = t.payer.pubkey();
+    let before = t.snapshot().await;
+    let rent: u64 = before.iter().map(|a| a.as_ref().unwrap().lamports).sum();
+    let payer_before = t.banks_client.get_balance(payer).await.unwrap();
+
+    t.delete(&[t.tunnel_ids, t.dz_prefix_block], &[payer, payer])
+        .await
+        .unwrap();
+
+    assert_eq!(t.snapshot().await, vec![None, None, None]);
+    // The operator signed and paid the fee, so the payer gets back exactly the rent it funded.
+    assert_eq!(
+        t.banks_client.get_balance(payer).await.unwrap(),
+        payer_before + rent
+    );
+}
+
+#[tokio::test]
+async fn test_delete_device_refunds_resource_owner_after_operator_rebuilds_dz_prefix_block() {
+    let mut t = DrainedOperatorDevice::setup().await;
+    let payer = t.payer.pubkey();
+    let (globalconfig, _) = get_globalconfig_pda(&t.program_id);
+
+    // The operator moves the device to another dz_prefix, which rebuilds the DzPrefixBlock that
+    // the payer funded. The operator signs and pays for the rebuild.
+    let recent_blockhash = wait_for_new_blockhash(&mut t.banks_client).await;
+    execute_transaction(
+        &mut t.banks_client,
+        recent_blockhash,
+        t.program_id,
+        DoubleZeroInstruction::UpdateDevice(DeviceUpdateArgs {
+            dz_prefixes: Some("100.2.0.0/23".parse().unwrap()),
+            resource_count: 2,
+            ..DeviceUpdateArgs::default()
+        }),
+        vec![
+            AccountMeta::new(t.device, false),
+            AccountMeta::new(t.contributor, false),
+            AccountMeta::new(t.location, false),
+            AccountMeta::new(t.location, false),
+            AccountMeta::new(t.globalstate, false),
+            AccountMeta::new(globalconfig, false),
+            AccountMeta::new(t.tunnel_ids, false),
+            AccountMeta::new(t.dz_prefix_block, false),
+        ],
+        &t.operator,
+    )
+    .await;
+
+    let device = t.banks_client.get_account(t.device).await.unwrap().unwrap();
+    assert_eq!(
+        Device::try_from(&device.data[..]).unwrap().dz_prefixes,
+        "100.2.0.0/23".parse().unwrap()
+    );
+
+    // The rebuilt account still names the payer that funded it.
+    let account = t
+        .banks_client
+        .get_account(t.dz_prefix_block)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut data = account.data.clone();
+    let resource = ResourceExtensionBorrowed::inplace_from(&mut data[..]).unwrap();
+    assert_eq!(resource.owner, payer);
+
+    // So the operator still cannot take its rent, and the payer still can.
+    let operator = t.operator.pubkey();
+    let result = t
+        .delete(&[t.tunnel_ids, t.dz_prefix_block], &[payer, operator])
+        .await;
+    assert_eq!(
+        result.unwrap_err().unwrap(),
+        TransactionError::InstructionError(
+            0,
+            InstructionError::Custom(1) // InvalidOwnerPubkey
+        )
+    );
+    t.delete(&[t.tunnel_ids, t.dz_prefix_block], &[payer, payer])
+        .await
+        .unwrap();
+    assert_eq!(t.snapshot().await, vec![None, None, None]);
 }
 
 // Note: legacy `test_delete_device_atomic_close_from_pending` was removed because devices

@@ -2,7 +2,7 @@ use doublezero_serviceability::{
     instructions::DoubleZeroInstruction,
     pda::{get_globalstate_pda, get_program_config_pda},
     programversion::ProgramVersion,
-    state::{accounttype::AccountType, programconfig::ProgramConfig},
+    state::{accounttype::AccountType, globalstate::GlobalState, programconfig::ProgramConfig},
 };
 use solana_program::rent::Rent;
 use solana_program_test::*;
@@ -43,6 +43,19 @@ async fn test_write_account_realloc_funds_from_payer() {
         SolanaAccount {
             lamports: old_lamports,
             data: vec![0u8; smaller_space],
+            owner: program_id,
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+
+    // The program was initialized before, so InitGlobalState only rewrites ProgramConfig.
+    let globalstate_data = borsh::to_vec(&GlobalState::default()).unwrap();
+    program_test.add_account(
+        globalstate_pda,
+        SolanaAccount {
+            lamports: rent.minimum_balance(globalstate_data.len()),
+            data: globalstate_data,
             owner: program_id,
             executable: false,
             rent_epoch: 0,

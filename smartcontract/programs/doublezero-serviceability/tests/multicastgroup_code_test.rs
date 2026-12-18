@@ -363,6 +363,28 @@ async fn test_a_code_longer_than_32_bytes_is_refused() {
 }
 
 #[tokio::test]
+async fn test_a_code_with_a_non_ascii_character_is_refused() {
+    let mut c = cluster().await;
+    let invalid = custom(DoubleZeroError::InvalidAccountCode);
+
+    // A Cyrillic `а` (U+0430) looks like a Latin `a`, but the code claim would treat it as a
+    // different code. Only ASCII codes are accepted.
+    let alpha = c.create("alpha").await.unwrap();
+    for look_alike in ["\u{0430}lpha", "alph\u{0430}", "caf\u{00e9}"] {
+        assert_eq!(
+            c.create(look_alike).await,
+            Err(invalid.clone()),
+            "{look_alike}"
+        );
+    }
+
+    // A rename into a look-alike is refused too, and the group keeps its code and claim.
+    assert_eq!(c.rename(alpha, "\u{0430}lpha", "alpha").await, Err(invalid));
+    assert_eq!(c.code(alpha).await, "alpha");
+    assert_eq!(c.holder("alpha").await, Some(alpha));
+}
+
+#[tokio::test]
 async fn test_an_update_to_the_same_code_claims_it() {
     let mut c = cluster().await;
     let foundation = c.foundation.insecure_clone();

@@ -92,6 +92,12 @@ pub fn process_create_multicastgroup(
     // Validate and normalize code
     let code =
         validate_account_code(&value.code).map_err(|_| DoubleZeroError::InvalidAccountCode)?;
+    // The code claim folds ASCII case only, so a non-ASCII look-alike (a Cyrillic `а` for a Latin
+    // `a`) would claim a different code. Group codes are ASCII.
+    if !code.is_ascii() {
+        msg!("Multicast group code must be ASCII");
+        return Err(DoubleZeroError::InvalidAccountCode.into());
+    }
     check_code_len(&code)?;
 
     // Check the owner of the accounts

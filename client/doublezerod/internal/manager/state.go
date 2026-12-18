@@ -28,6 +28,9 @@ type State struct {
 	// disable nor an enable without one clears it. Returning a host to discovery means
 	// pinning a different address, or clearing this field and restarting the daemon.
 	ClientIP string `json:"client_ip,omitempty"`
+	// Owner is the base58 keypair that owns onchain user accounts for this host,
+	// empty when no owner filter is pinned.
+	Owner string `json:"owner,omitempty"`
 }
 
 // LoadOrMigrateState loads the reconciler enabled state from the state file.

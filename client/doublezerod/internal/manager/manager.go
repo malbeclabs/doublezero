@@ -17,6 +17,7 @@ import (
 	"github.com/malbeclabs/doublezero/client/doublezerod/internal/routing"
 	"github.com/malbeclabs/doublezero/client/doublezerod/internal/services"
 	"github.com/malbeclabs/doublezero/smartcontract/sdk/go/serviceability"
+	"github.com/mr-tron/base58"
 )
 
 const (
@@ -83,6 +84,24 @@ func WithClientIP(ip net.IP) Option {
 func WithPinnedClientIP(ip string) Option {
 	return func(n *NetlinkManager) {
 		n.pinnedClientIP = ip
+	}
+}
+
+// WithPinnedOwner records the base58 owner keypair restored from the state file.
+// Empty or invalid values leave the owner filter unset.
+func WithPinnedOwner(owner string) Option {
+	return func(n *NetlinkManager) {
+		if owner == "" {
+			return
+		}
+		pk, err := parseOwnerPubkey(owner)
+		if err != nil {
+			slog.Warn("reconciler: ignoring invalid pinned owner", "owner", owner, "error", err)
+			return
+		}
+		n.pinnedOwner = owner
+		n.owner = pk
+		n.hasOwner = true
 	}
 }
 
@@ -178,6 +197,9 @@ type NetlinkManager struct {
 	// from it — because the two can differ: the daemon's own -client-ip flag outranks a pin at
 	// startup, leaving a pin recorded but dormant.
 	pinnedClientIP string
+	pinnedOwner    string
+	owner          [32]byte
+	hasOwner       bool
 	clientIPMu     sync.RWMutex
 	// flagClientIP is the address given to the daemon's own -client-ip flag, nil when the flag
 	// is unset. Parsed at construction and compared with net.IP.Equal rather than kept as the
@@ -495,6 +517,45 @@ func (n *NetlinkManager) PinnedClientIP() string {
 	return n.pinnedClientIP
 }
 
+// PinnedOwner returns the operator-pinned base58 owner keypair, or empty when there is none.
+func (n *NetlinkManager) PinnedOwner() string {
+	n.clientIPMu.RLock()
+	defer n.clientIPMu.RUnlock()
+	return n.pinnedOwner
+}
+
+// Owner returns the pinned owner pubkey and whether an owner filter is active.
+func (n *NetlinkManager) Owner() ([32]byte, bool) {
+	n.clientIPMu.RLock()
+	defer n.clientIPMu.RUnlock()
+	return n.owner, n.hasOwner
+}
+
+func parseOwnerPubkey(owner string) ([32]byte, error) {
+	var pk [32]byte
+	raw, err := base58.Decode(owner)
+	if err != nil {
+		return pk, fmt.Errorf("invalid base58 owner %q: %w", owner, err)
+	}
+	if len(raw) != 32 {
+		return pk, fmt.Errorf("invalid owner %q: expected 32 bytes, got %d", owner, len(raw))
+	}
+	copy(pk[:], raw)
+	return pk, nil
+}
+
+func (n *NetlinkManager) setOwner(pk [32]byte, raw string) bool {
+	n.clientIPMu.Lock()
+	defer n.clientIPMu.Unlock()
+	n.pinnedOwner = raw
+	if n.hasOwner && n.owner == pk {
+		return false
+	}
+	n.owner = pk
+	n.hasOwner = true
+	return true
+}
+
 // setClientIP adopts a new client IP as a pin, reporting whether it differed from the
 // current one. The pin is recorded either way, so re-pinning the address already in use
 // still leaves the daemon and the state file agreeing on why it is in use.
@@ -523,11 +584,20 @@ func (n *NetlinkManager) SetEnabled(enabled bool) {
 // is the whole point of `connect --client-ip`, and swallowing it would leave the caller
 // provisioned against the auto-discovered address with no indication why.
 func (n *NetlinkManager) SetReconcilerState(enabled bool, clientIP net.IP) {
+	n.SetReconcilerConfig(enabled, clientIP, nil, "")
+}
+
+// SetReconcilerConfig signals the reconciler loop, optionally pinning a client IP and owner.
+func (n *NetlinkManager) SetReconcilerConfig(enabled bool, clientIP net.IP, ownerPK *[32]byte, rawOwner string) {
 	changed := clientIP != nil && n.setClientIP(clientIP)
 	if changed {
 		slog.Info("reconciler: client IP pinned", "client_ip", clientIP)
 	}
-	if n.enabled.Load() == enabled && !changed {
+	ownerChanged := ownerPK != nil && n.setOwner(*ownerPK, rawOwner)
+	if ownerChanged {
+		slog.Info("reconciler: owner pinned", "owner", rawOwner)
+	}
+	if n.enabled.Load() == enabled && !changed && !ownerChanged {
 		return
 	}
 	// Drain any pending value so we don't block.
@@ -641,10 +711,15 @@ func (n *NetlinkManager) reconcile(ctx context.Context) {
 	// Read once for the whole pass so a concurrent pin cannot split it between two
 	// addresses, matching one user here and provisioning against another below.
 	clientIP := n.ClientIP()
+	owner, hasOwner := n.Owner()
 	var wantUnicast, wantMulticast []serviceability.User
 	for _, u := range data.Users {
 		userIP := net.IP(u.ClientIp[:])
 		if !userIP.Equal(clientIP) {
+			continue
+		}
+		if hasOwner && u.Owner != owner {
+			slog.Warn("reconciler: skipping user account owned by a different keypair", "client_ip", clientIP, "owner", base58.Encode(u.Owner[:]))
 			continue
 		}
 		if u.Status != serviceability.UserStatusActivated {

@@ -137,7 +137,7 @@ func Run(ctx context.Context, sockFile string, routeConfigPath string, enableLat
 	if err != nil {
 		return fmt.Errorf("error loading reconciler state: %w", err)
 	}
-	slog.Info("reconciler: loaded state", "enabled", state.ReconcilerEnabled, "client_ip", state.ClientIP)
+	slog.Info("reconciler: loaded state", "enabled", state.ReconcilerEnabled, "client_ip", state.ClientIP, "owner", state.Owner)
 
 	// Precedence: the daemon's own -client-ip flag, then an address pinned by a previous
 	// `connect --client-ip`, then discovery. The flag comes from the unit file and is the
@@ -196,6 +196,7 @@ func Run(ctx context.Context, sockFile string, routeConfigPath string, enableLat
 		manager.WithFetchTimeout(fetchTimeout),
 		manager.WithEnabled(state.ReconcilerEnabled),
 		manager.WithPinnedClientIP(pinnedClientIP),
+		manager.WithPinnedOwner(state.Owner),
 		manager.WithClientIPFlag(clientIP),
 		manager.WithStateDir(stateDir),
 		manager.WithNetwork(networkConfig.Moniker),

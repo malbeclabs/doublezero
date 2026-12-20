@@ -32,6 +32,11 @@ on:
         description: "Client release X.Y.Z (its doublezero package must be in the environment's Cloudsmith repo)"
         required: true
         type: string
+      rollback:
+        description: "Move the environment's tags even if they carry a newer release"
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -159,7 +164,10 @@ jobs:
       contents: read
       packages: write
     # One publish per environment at a time, so two runs can't interleave the
-    # moving tags.
+    # moving tags, and "Compute tags" reads them under the same lock it pushes
+    # under: whichever order two dispatches finish their builds in, the older
+    # release never moves them back. GitHub keeps one pending run per group and
+    # cancels an older pending one; dispatch it again to publish its pinned tag.
     concurrency:
       group: client-image-publish-${{ inputs.env }}
       cancel-in-progress: false
@@ -247,7 +255,9 @@ jobs:
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
 
       # Pinned tag first, then the moving tags. A pinned tag names one image: it is
-      # refused if already published from another commit, and only the registry's
+      # refused if already published from another commit. The moving tags move
+      # only forward: if any already carries a newer release, this run publishes
+      # its pinned tag alone, unless `rollback` is set. Only the registry's
       # "not found" counts as unpublished.
       - name: Compute tags
         id: tags
@@ -256,7 +266,23 @@ jobs:
           VARIANT: ${{ inputs.env }}
           VERSION: ${{ inputs.version }}
           DEB: ${{ needs.build.outputs.deb }}
+          WANT_VERSION: ${{ inputs.env == 'testnet' && inputs.version || needs.build.outputs.deb }}
+          ROLLBACK: ${{ inputs.rollback }}
         run: |
+          set -euo pipefail
+          # Prints a published tag's label; returns 2 if the tag does not exist.
+          label() {
+            local out err
+            err="$(mktemp)"
+            if out="$(docker buildx imagetools inspect --format "{{ index .Image.Config.Labels \"$2\" }}" "$1" 2>"$err")"; then
+              printf '%s' "$out"
+            elif grep -qF -- "$1: not found" "$err"; then
+              return 2
+            else
+              cat "$err" >&2
+              echo "::error::cannot read $1" >&2; exit 1
+            fi
+          }
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/doublezero"
           case "$VARIANT" in
             testnet)
@@ -267,22 +293,40 @@ jobs:
               moving=("${image}:mainnet-beta" "${image}:latest") ;;
             *) echo "::error::unknown env"; exit 1 ;;
           esac
-          err="$(mktemp)"
-          if published="$(docker buildx imagetools inspect --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' "$pinned" 2>"$err")"; then
-            if [ "$published" != "$GITHUB_SHA" ]; then
-              echo "::error::$pinned is already published from ${published:-another commit}"; exit 1
+          rc=0; published="$(label "$pinned" org.opencontainers.image.revision)" || rc=$?
+          if [ "$rc" -eq 0 ] && [ "$published" != "$GITHUB_SHA" ]; then
+            echo "::error::$pinned is already published from ${published:-another commit}"; exit 1
+          elif [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+            exit 1
+          fi
+          newer=""
+          for tag in "${moving[@]}"; do
+            rc=0; current="$(label "$tag" org.opencontainers.image.version)" || rc=$?
+            [ "$rc" -eq 2 ] && continue
+            [ "$rc" -eq 0 ] || exit 1
+            if ! dpkg --validate-version "$current" 2>/dev/null; then
+              if [ "$ROLLBACK" != true ]; then
+                echo "::error::$tag carries version '${current}', which cannot be compared; set rollback to replace it"; exit 1
+              fi
+            elif dpkg --compare-versions "$current" gt "$WANT_VERSION"; then
+              newer="${newer}${tag} carries ${current}. "
             fi
-          elif ! grep -qF -- "$pinned: not found" "$err"; then
-            cat "$err" >&2
-            echo "::error::cannot tell whether $pinned is already published"; exit 1
+          done
+          if [ -n "$newer" ] && [ "$ROLLBACK" != true ]; then
+            msg="${newer}Publishing ${pinned} only; dispatch with rollback to move the environment's tags back to ${WANT_VERSION}."
+            echo "::warning::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            moving=()
+          elif [ -n "$newer" ]; then
+            echo "::warning::rollback: ${newer}Moving them back to ${WANT_VERSION}."
           fi
           {
             echo "image=${image}"
             echo 'tags<<EOF'
-            printf '%s\n' "$pinned" "${moving[@]}"
+            printf '%s\n' "$pinned" "${moving[@]+"${moving[@]}"}"
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
-          echo "Tags:"; printf '%s\n' "$pinned" "${moving[@]}"
+          echo "Tags:"; printf '%s\n' "$pinned" "${moving[@]+"${moving[@]}"}"
 
       # --preserve-digests refuses any conversion, so each tag gets the verified
       # manifest byte for byte; reading it back proves the registry holds it.

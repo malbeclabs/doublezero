@@ -305,17 +305,24 @@ jobs:
               echo "::error::$pinned is already published from ${published:-another commit}; set rollback to move the environment's tags to it"; exit 1
             fi
             # Reuse the published image, as long as it is the release asked for
-            # and a single Docker v2 manifest like the ones this workflow pushes.
+            # and a single image: a Docker v2 or an OCI image manifest, never a
+            # list or an index. Tags pushed before this workflow are OCI manifests.
             have="$(label "$pinned" org.opencontainers.image.version)" || exit 1
             if [ "$have" != "$WANT_VERSION" ]; then
               echo "::error::$pinned carries version '${have}', not ${WANT_VERSION}"; exit 1
             fi
             raw="$(mktemp)"
             skopeo inspect --raw "docker://${pinned}" > "$raw"
-            media="$(jq -r .mediaType "$raw")"
-            if [ "$media" != application/vnd.docker.distribution.manifest.v2+json ]; then
-              echo "::error::$pinned is a ${media}, not a single Docker v2 manifest"; exit 1
-            fi
+            # mediaType is optional in an OCI manifest, so an absent one counts
+            # only beside a config and no "manifests" array.
+            media="$(jq -r 'if .mediaType then .mediaType elif (.config and (has("manifests") | not)) then "application/vnd.oci.image.manifest.v1+json" else "unknown" end' "$raw")"
+            case "$media" in
+              application/vnd.docker.distribution.manifest.v2+json|application/vnd.oci.image.manifest.v1+json)
+                if jq -e 'has("manifests") or (.config.digest | type) != "string"' "$raw" >/dev/null; then
+                  echo "::error::$pinned is not a single image manifest"; exit 1
+                fi ;;
+              *) echo "::error::$pinned is a ${media}, not a single image manifest"; exit 1 ;;
+            esac
             digest="sha256:$(sha256sum "$raw" | cut -d' ' -f1)"
             source="docker://${pinned}"
             echo "::warning::rollback: $pinned is published from ${published}; moving the environment's tags to it (${digest}) instead of pushing this build."

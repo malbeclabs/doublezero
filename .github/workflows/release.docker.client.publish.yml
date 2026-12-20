@@ -33,7 +33,7 @@ on:
         required: true
         type: string
       rollback:
-        description: "Move the environment's tags even if they carry a newer release"
+        description: "Move the environment's tags even if they carry a newer release (to this release's published image, if it has one)"
         required: false
         type: boolean
         default: false
@@ -255,10 +255,12 @@ jobs:
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
 
       # Pinned tag first, then the moving tags. A pinned tag names one image: it is
-      # refused if already published from another commit. The moving tags move
-      # only forward: if any already carries a newer release, this run publishes
-      # its pinned tag alone, unless `rollback` is set. Only the registry's
-      # "not found" counts as unpublished.
+      # never overwritten from another commit. Without `rollback` that run fails;
+      # with it, the moving tags go to the image the pinned tag already names,
+      # and this run's build is not pushed. The moving tags move only forward: if
+      # any already carries a newer release, this run publishes its pinned tag
+      # alone, unless `rollback` is set. Only the registry's "not found" counts
+      # as unpublished.
       - name: Compute tags
         id: tags
         shell: bash
@@ -268,6 +270,8 @@ jobs:
           DEB: ${{ needs.build.outputs.deb }}
           WANT_VERSION: ${{ inputs.env == 'testnet' && inputs.version || needs.build.outputs.deb }}
           ROLLBACK: ${{ inputs.rollback }}
+          LAYOUT: ${{ steps.verify.outputs.layout }}
+          BUILD_DIGEST: ${{ needs.build.outputs.digest }}
         run: |
           set -euo pipefail
           # Prints a published tag's label; returns 2 if the tag does not exist.
@@ -293,9 +297,29 @@ jobs:
               moving=("${image}:mainnet-beta" "${image}:latest") ;;
             *) echo "::error::unknown env"; exit 1 ;;
           esac
+          source="oci:${LAYOUT}"
+          digest="$BUILD_DIGEST"
           rc=0; published="$(label "$pinned" org.opencontainers.image.revision)" || rc=$?
           if [ "$rc" -eq 0 ] && [ "$published" != "$GITHUB_SHA" ]; then
-            echo "::error::$pinned is already published from ${published:-another commit}"; exit 1
+            if [ "$ROLLBACK" != true ]; then
+              echo "::error::$pinned is already published from ${published:-another commit}; set rollback to move the environment's tags to it"; exit 1
+            fi
+            # Reuse the published image, as long as it is the release asked for
+            # and a single Docker v2 manifest like the ones this workflow pushes.
+            have="$(label "$pinned" org.opencontainers.image.version)" || exit 1
+            if [ "$have" != "$WANT_VERSION" ]; then
+              echo "::error::$pinned carries version '${have}', not ${WANT_VERSION}"; exit 1
+            fi
+            raw="$(mktemp)"
+            skopeo inspect --raw "docker://${pinned}" > "$raw"
+            media="$(jq -r .mediaType "$raw")"
+            if [ "$media" != application/vnd.docker.distribution.manifest.v2+json ]; then
+              echo "::error::$pinned is a ${media}, not a single Docker v2 manifest"; exit 1
+            fi
+            digest="sha256:$(sha256sum "$raw" | cut -d' ' -f1)"
+            source="docker://${pinned}"
+            echo "::warning::rollback: $pinned is published from ${published}; moving the environment's tags to it (${digest}) instead of pushing this build."
+            pinned=""
           elif [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
             exit 1
           fi
@@ -313,7 +337,7 @@ jobs:
             fi
           done
           if [ -n "$newer" ] && [ "$ROLLBACK" != true ]; then
-            msg="${newer}Publishing ${pinned} only; dispatch with rollback to move the environment's tags back to ${WANT_VERSION}."
+            msg="${newer}Publishing ${pinned:-nothing} only; dispatch with rollback to move the environment's tags back to ${WANT_VERSION}."
             echo "::warning::$msg"
             echo "$msg" >> "$GITHUB_STEP_SUMMARY"
             moving=()
@@ -322,24 +346,35 @@ jobs:
           fi
           {
             echo "image=${image}"
+            echo "source=${source}"
+            echo "digest=${digest}"
             echo 'tags<<EOF'
             printf '%s\n' "$pinned" "${moving[@]+"${moving[@]}"}"
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
-          echo "Tags:"; printf '%s\n' "$pinned" "${moving[@]+"${moving[@]}"}"
+          echo "From ${source} (${digest}):"; printf '%s\n' "$pinned" "${moving[@]+"${moving[@]}"}"
 
       # --preserve-digests refuses any conversion, so each tag gets the verified
-      # manifest byte for byte; reading it back proves the registry holds it.
+      # manifest (or, on a rollback, the published one) byte for byte; reading it
+      # back proves the registry holds it.
       - name: Push
         shell: bash
         env:
           LAYOUT: ${{ steps.verify.outputs.layout }}
+          SOURCE: ${{ steps.tags.outputs.source }}
           TAGS: ${{ steps.tags.outputs.tags }}
-          DIGEST: ${{ needs.build.outputs.digest }}
+          DIGEST: ${{ steps.tags.outputs.digest }}
           IMAGE: ${{ steps.tags.outputs.image }}
         run: |
           set -euo pipefail
           tag_re='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::bad digest: $DIGEST"; exit 1; }
+          case "$SOURCE" in
+            "oci:${LAYOUT}") ;;
+            "docker://${IMAGE}:"*)
+              [[ "${SOURCE##*:}" =~ $tag_re ]] || { echo "::error::bad source: $SOURCE"; exit 1; } ;;
+            *) echo "::error::refusing to copy from '${SOURCE}'"; exit 1 ;;
+          esac
           n=0
           while IFS= read -r tag; do
             [ -n "$tag" ] || continue
@@ -351,7 +386,7 @@ jobs:
           [ "$n" -gt 0 ] || { echo "::error::no tags to push"; exit 1; }
           while IFS= read -r tag; do
             [ -n "$tag" ] || continue
-            skopeo copy --preserve-digests --retry-times 3 "oci:${LAYOUT}" "docker://${tag}"
+            skopeo copy --preserve-digests --retry-times 3 "$SOURCE" "docker://${tag}"
             got="sha256:$(skopeo inspect --raw "docker://${tag}" | sha256sum | cut -d' ' -f1)"
             if [ "$got" != "$DIGEST" ]; then
               echo "::error::${tag} resolves to ${got}, not ${DIGEST}"; exit 1

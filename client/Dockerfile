@@ -17,7 +17,10 @@
 # --build-arg DZ_CLOUDSMITH_REPO=<repo>, where <repo> is one of:
 # doublezero (mainnet-beta), doublezero-testnet, doublezero-devnet.
 ARG BASE_PLATFORM=linux/amd64
-FROM --platform=${BASE_PLATFORM} ubuntu:24.04
+# The base is pinned by digest (the multi-arch index, so BASE_PLATFORM still
+# picks the platform): a published image never takes whatever Docker Hub serves
+# at build time. Bump it with the one in release.docker.client.publish.yml.
+FROM --platform=${BASE_PLATFORM} ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 # Which Cloudsmith apt repo to install the client from. Selects the environment's
 # release train:

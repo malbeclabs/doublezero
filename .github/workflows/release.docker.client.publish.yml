@@ -89,10 +89,12 @@ jobs:
         id: deb
         shell: bash
         env:
+          # The same base, pinned the same way, as client/Dockerfile.
+          UBUNTU: ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
           REPO: ${{ steps.cfg.outputs.repo }}
           VERSION: ${{ inputs.version }}
         run: |
-          deb="$(docker run --rm -e REPO -e VERSION --entrypoint bash ubuntu:24.04 -c '
+          deb="$(docker run --rm -e REPO -e VERSION --entrypoint bash "$UBUNTU" -c '
             set -e
             apt-get update -qq >/dev/null
             apt-get install -y -qq --no-install-recommends ca-certificates curl >/dev/null
@@ -300,13 +302,15 @@ jobs:
           source="oci:${LAYOUT}"
           digest="$BUILD_DIGEST"
           rc=0; published="$(label "$pinned" org.opencontainers.image.revision)" || rc=$?
-          if [ "$rc" -eq 0 ] && [ "$published" != "$GITHUB_SHA" ]; then
-            if [ "$ROLLBACK" != true ]; then
+          if [ "$rc" -eq 0 ]; then
+            if [ "$published" != "$GITHUB_SHA" ] && [ "$ROLLBACK" != true ]; then
               echo "::error::$pinned is already published from ${published:-another commit}; set rollback to move the environment's tags to it"; exit 1
             fi
-            # Reuse the published image, as long as it is the release asked for
-            # and a single image: a Docker v2 or an OCI image manifest, never a
-            # list or an index. Tags pushed before this workflow are OCI manifests.
+            # Published already: from this commit by an earlier run (a re-run
+            # never pushes a second build over it), or from another commit on a
+            # rollback. Reuse it, as long as it is the release asked for and a
+            # single image: a Docker v2 or an OCI image manifest, never a list or
+            # an index. Tags pushed before this workflow are OCI manifests.
             have="$(label "$pinned" org.opencontainers.image.version)" || exit 1
             if [ "$have" != "$WANT_VERSION" ]; then
               echo "::error::$pinned carries version '${have}', not ${WANT_VERSION}"; exit 1
@@ -325,7 +329,11 @@ jobs:
             esac
             digest="sha256:$(sha256sum "$raw" | cut -d' ' -f1)"
             source="docker://${pinned}"
-            echo "::warning::rollback: $pinned is published from ${published}; moving the environment's tags to it (${digest}) instead of pushing this build."
+            if [ "$published" = "$GITHUB_SHA" ]; then
+              echo "::notice::$pinned is already published from this commit; moving the environment's tags to it (${digest}) instead of pushing this build."
+            else
+              echo "::warning::rollback: $pinned is published from ${published}; moving the environment's tags to it (${digest}) instead of pushing this build."
+            fi
             pinned=""
           elif [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
             exit 1
@@ -344,7 +352,8 @@ jobs:
             fi
           done
           if [ -n "$newer" ] && [ "$ROLLBACK" != true ]; then
-            msg="${newer}Publishing ${pinned:-nothing} only; dispatch with rollback to move the environment's tags back to ${WANT_VERSION}."
+            if [ -n "$pinned" ]; then did="Publishing ${pinned} only"; else did="Nothing to publish"; fi
+            msg="${newer}${did}; dispatch with rollback to move the environment's tags back to ${WANT_VERSION}."
             echo "::warning::$msg"
             echo "$msg" >> "$GITHUB_STEP_SUMMARY"
             moving=()
@@ -356,15 +365,17 @@ jobs:
             echo "source=${source}"
             echo "digest=${digest}"
             echo 'tags<<EOF'
-            printf '%s\n' "$pinned" "${moving[@]+"${moving[@]}"}"
+            printf '%s\n' "$pinned" "${moving[@]+"${moving[@]}"}" | grep -v '^$' || true
             echo 'EOF'
+            echo "count=$(printf '%s\n' "$pinned" "${moving[@]+"${moving[@]}"}" | grep -c . || true)"
           } >> "$GITHUB_OUTPUT"
-          echo "From ${source} (${digest}):"; printf '%s\n' "$pinned" "${moving[@]+"${moving[@]}"}"
+          echo "From ${source} (${digest}):"; printf '%s\n' "$pinned" "${moving[@]+"${moving[@]}"}" | grep -v '^$' || echo "(nothing to publish)"
 
       # --preserve-digests refuses any conversion, so each tag gets the verified
       # manifest (or, on a rollback, the published one) byte for byte; reading it
       # back proves the registry holds it.
       - name: Push
+        if: steps.tags.outputs.count != '0'
         shell: bash
         env:
           LAYOUT: ${{ steps.verify.outputs.layout }}

@@ -4,6 +4,7 @@ use crate::{
     resource::{IdOrIp, ResourceType},
     seeds::SEED_PREFIX,
     state::{
+        accounttype::AccountType,
         device::Device,
         globalconfig::GlobalConfig,
         resource_extension::{ResourceExtensionBorrowed, ResourceExtensionRange},
@@ -104,6 +105,10 @@ pub fn create_resource(
 
     let data_size: usize = ResourceExtensionBorrowed::size(&resource_range);
 
+    // The stored owner is the account that funded the resource, and DeleteDevice refunds the
+    // rent only to it. A rebuild of an existing account keeps that owner.
+    let mut owner = *payer_account.key;
+
     if resource_account.data_is_empty() {
         match resource_type {
             ResourceType::DzPrefixBlock(_, index) | ResourceType::TunnelIds(_, index) => {
@@ -136,6 +141,10 @@ pub fn create_resource(
             }
         };
     } else {
+        // The header is the account type, then the owner. Read it before the resize.
+        if let Some(stored) = stored_resource_owner(&resource_account.data.borrow()) {
+            owner = stored;
+        }
         let current_size = resource_account.data.borrow().len();
         if current_size != data_size {
             doublezero_program_common::resize_account::resize_account_if_needed(
@@ -154,7 +163,7 @@ pub fn create_resource(
     let default_pubkey = Pubkey::default();
     ResourceExtensionBorrowed::construct_resource(
         resource_account,
-        payer_account.key,
+        &owner,
         bump_seed,
         match associated_account {
             Some(acc) => acc.key,
@@ -173,6 +182,15 @@ pub fn create_resource(
     }
 
     Ok(())
+}
+
+/// The owner stored in a ResourceExtension account, or `None` if the data holds none.
+fn stored_resource_owner(data: &[u8]) -> Option<Pubkey> {
+    if data.first() != Some(&(AccountType::ResourceExtension as u8)) {
+        return None;
+    }
+    let owner = Pubkey::try_from(data.get(1..33)?).ok()?;
+    (owner != Pubkey::default()).then_some(owner)
 }
 
 /// Borrow a ResourceExtension account, deserialize it, and allocate `count` IPs.

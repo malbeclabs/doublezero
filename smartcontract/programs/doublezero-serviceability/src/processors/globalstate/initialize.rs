@@ -1,4 +1,5 @@
 use crate::{
+    error::DoubleZeroError,
     pda::*,
     processors::accesspass::DEFAULT_USER_AIRDROP_LAMPORTS,
     programversion::ProgramVersion,
@@ -6,11 +7,10 @@ use crate::{
     serializer::{try_acc_create, try_acc_write},
     state::{accounttype::AccountType, globalstate::GlobalState, programconfig::ProgramConfig},
 };
-#[cfg(test)]
-use solana_program::msg;
 use solana_program::{
     account_info::{next_account_info, AccountInfo},
     entrypoint::ProgramResult,
+    msg,
     pubkey::Pubkey,
 };
 use std::str::FromStr;
@@ -48,14 +48,31 @@ pub fn initialize_global_state(program_id: &Pubkey, accounts: &[AccountInfo]) ->
         "Invalid ProgramConfig PubKey"
     );
 
+    // An existing ProgramConfig means the program was initialized before, even if its data no
+    // longer parses. Any signer can call this instruction, so on a later call it only refreshes
+    // the version and never lowers the floor that SetVersion set.
+    let was_initialized = !program_config_account.data_is_empty();
+    let existing_config = if was_initialized {
+        ProgramConfig::try_from(&program_config_account.data.borrow()[..]).ok()
+    } else {
+        None
+    };
+
+    let mut min_compatible_version =
+        ProgramVersion::from_str(crate::min_version::MIN_COMPATIBLE_VERSION).unwrap();
+    if let Some(existing) = &existing_config {
+        min_compatible_version =
+            min_compatible_version.max(existing.min_compatible_version.clone());
+    }
+    // SetVersion refuses a floor above the version, so a rollback deploy caps the floor at the
+    // version it runs.
+    min_compatible_version = min_compatible_version.min(ProgramVersion::current());
+
     let program_config = ProgramConfig {
         account_type: AccountType::ProgramConfig,
         bump_seed: program_config_bump_seed, // This is not used in this context
-        version: ProgramVersion::current(),  // Default version for initialization
-        min_compatible_version: ProgramVersion::from_str(
-            crate::min_version::MIN_COMPATIBLE_VERSION,
-        )
-        .unwrap(),
+        version: ProgramVersion::current(),
+        min_compatible_version,
     };
 
     // Create the ProgramConfig account if it doesn't exist
@@ -90,6 +107,17 @@ pub fn initialize_global_state(program_id: &Pubkey, accounts: &[AccountInfo]) ->
     // Check if the account is already initialized
     if !globalstate_account.data_is_empty() {
         return Ok(());
+    }
+
+    // GlobalState is created only at the first initialization. Recreating it after the program
+    // was initialized would make the caller the sole foundation member.
+    if was_initialized {
+        msg!(
+            "GlobalState {} can only be created when ProgramConfig {} is not yet initialized",
+            globalstate_account.key,
+            program_config_account.key
+        );
+        return Err(DoubleZeroError::NotAllowed.into());
     }
 
     // Create the GlobalState account

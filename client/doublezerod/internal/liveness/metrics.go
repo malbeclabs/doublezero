@@ -148,7 +148,7 @@ func newMetrics() *Metrics {
 				Name: "doublezero_liveness_control_packets_rx_total",
 				Help: "Total control packets received.",
 			},
-			// Do not add a label that the peer sets. Each new value makes a new series that stays in memory.
+			// Use only labels that the local daemon sets, so that the number of series stays fixed.
 			serviceLabels,
 		),
 		ControlPacketsRxInvalid: prometheus.NewCounterVec(

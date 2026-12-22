@@ -70,7 +70,6 @@ jobs:
             release.devnet.smartcontract.daily.yml
             release.docker.client.cleanup.yml
             release.docker.client.devnet.yml
-            release.docker.client.yml
             release.docker.core.yml
             release.doublezero-solana-cli.yml
             release.doublezero.monitor.tool.yml

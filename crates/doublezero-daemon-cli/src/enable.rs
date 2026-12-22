@@ -4,6 +4,7 @@ use std::{io::Write, net::Ipv4Addr};
 
 use clap::Args;
 use doublezero_cli_core::CliContext;
+use solana_sdk::pubkey::Pubkey;
 
 use crate::{client::DaemonClient, ledger::LedgerClient, requirements::check_daemon};
 
@@ -25,6 +26,7 @@ pub struct Enable {}
 pub(crate) async fn ensure_reconciler_enabled<D: DaemonClient>(
     daemon: &D,
     client_ip: Option<Ipv4Addr>,
+    owner: Option<Pubkey>,
 ) -> eyre::Result<bool> {
     let already_enabled = daemon
         .v2_status()
@@ -32,11 +34,11 @@ pub(crate) async fn ensure_reconciler_enabled<D: DaemonClient>(
         .map(|v2| v2.reconciler_enabled)
         .unwrap_or(false);
 
-    if already_enabled && client_ip.is_none() {
+    if already_enabled && client_ip.is_none() && owner.is_none() {
         return Ok(true);
     }
 
-    daemon.enable(client_ip).await?;
+    daemon.enable(client_ip, owner).await?;
     Ok(already_enabled)
 }
 
@@ -50,7 +52,7 @@ impl Enable {
     ) -> eyre::Result<()> {
         check_daemon(daemon, ledger).await?;
 
-        if ensure_reconciler_enabled(daemon, None).await? {
+        if ensure_reconciler_enabled(daemon, None, None).await? {
             writeln!(out, "Reconciler already enabled")?;
         } else {
             writeln!(out, "Reconciler enabled")?;
@@ -95,7 +97,7 @@ mod tests {
                     services: vec![],
                 })
             });
-            daemon.expect_enable().returning(|_| Ok(()));
+            daemon.expect_enable().returning(|_, _| Ok(()));
 
             let ctx = cli_context_default_for_tests();
             let mut out = Vec::new();
@@ -149,13 +151,13 @@ mod tests {
             });
             let seen = Arc::new(Mutex::new(None));
             let sink = seen.clone();
-            daemon.expect_enable().times(1).returning(move |ip| {
+            daemon.expect_enable().times(1).returning(move |ip, _| {
                 *sink.lock().unwrap() = Some(ip);
                 Ok(())
             });
 
             let pinned = Ipv4Addr::new(203, 0, 113, 9);
-            let already_enabled = ensure_reconciler_enabled(&daemon, Some(pinned))
+            let already_enabled = ensure_reconciler_enabled(&daemon, Some(pinned), None)
                 .await
                 .expect("the pin was accepted");
 
@@ -183,7 +185,9 @@ mod tests {
             });
             daemon.expect_enable().never();
 
-            assert!(ensure_reconciler_enabled(&daemon, None).await.unwrap());
+            assert!(ensure_reconciler_enabled(&daemon, None, None)
+                .await
+                .unwrap());
         });
     }
 
@@ -203,7 +207,7 @@ mod tests {
             });
             daemon
                 .expect_enable()
-                .returning(|_| Err(eyre::eyre!("connection refused")));
+                .returning(|_, _| Err(eyre::eyre!("connection refused")));
 
             let ctx = cli_context_default_for_tests();
             let mut out = Vec::new();

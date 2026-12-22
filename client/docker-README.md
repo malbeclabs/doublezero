@@ -41,8 +41,9 @@ The entrypoint starts `doublezerod`, waits for its socket, then:
 | `DZ_ENV`  | `mainnet-beta`                       | DoubleZero environment for the daemon and CLI |
 | `DZ_SOCK` | `/run/doublezerod/doublezerod.sock`  | doublezerod Unix socket path             |
 
-## Not yet wired up
+## Publishing
 
-- **Publishing**: a `release.docker.client.yml` workflow (modeled on
-  `release.docker.core.yml`) will build and push the image after `client/v*.*.*`
-  releases land in Cloudsmith.
+`malbeclabs/doublezero-image-publisher` builds this Dockerfile at the commit of each
+`client/vX.Y.Z` tag and pushes `:testnet` and `:mainnet-beta` once that release
+reaches the environment's Cloudsmith repo. This repository holds no Write on the
+image; see that repository's README for why.

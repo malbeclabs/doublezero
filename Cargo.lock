@@ -4097,6 +4097,7 @@ version = "0.53.0"
 dependencies = [
  "base64 0.22.1",
  "borsh",
+ "doublezero-serviceability",
  "doublezero_sdk",
  "serde",
  "serde_json",

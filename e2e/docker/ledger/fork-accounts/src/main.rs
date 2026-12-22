@@ -2,6 +2,7 @@ use std::{env, fs, path::Path, process};
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use doublezero_sdk::{AccountType, GlobalState};
+use doublezero_serviceability::state::feature_flags::FeatureFlag;
 use serde::{Deserialize, Serialize};
 use solana_sdk::pubkey::Pubkey;
 
@@ -126,7 +127,8 @@ fn cmd_fetch(args: &[String]) {
     }
 }
 
-/// Patch a GlobalState account's foundation_allowlist and legacy authority key.
+/// Patch a GlobalState account's foundation_allowlist and legacy authority key, and turn off
+/// `RequirePermissionAccounts`.
 fn cmd_patch_globalstate(args: &[String]) {
     if args.len() < 2 {
         eprintln!("Usage: fork-accounts patch-globalstate <accounts-dir> <authority-pubkey>");
@@ -179,6 +181,16 @@ fn cmd_patch_globalstate(args: &[String]) {
 
         // Set the legacy authority key to the same authority.
         global_state.activator_authority_pk = authority;
+
+        // The authority has no Permission account in the clone. When the source cluster runs
+        // with `RequirePermissionAccounts`, the foundation_allowlist grants nothing, so every
+        // write by the authority fails with NotAllowed. Turn the flag off in the clone, so that
+        // the clone tests the legacy authorization that older CLIs use.
+        let strict = FeatureFlag::RequirePermissionAccounts.to_mask();
+        if global_state.feature_flags & strict != 0 {
+            global_state.feature_flags &= !strict;
+            eprintln!("Turned off require-permission-accounts in the cloned GlobalState");
+        }
 
         // Re-serialize and write back.
         let new_data = borsh::to_vec(&global_state).unwrap_or_else(|e| {

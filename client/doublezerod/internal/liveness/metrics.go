@@ -8,14 +8,13 @@ import (
 
 const (
 	// Labels.
-	LabelIface             = "iface"
-	LabelLocalIP           = "local_ip"
-	LabelPeerIP            = "peer_ip"
-	LabelState             = "state"
-	LabelStateTo           = "state_to"
-	LabelStateFrom         = "state_from"
-	LabelReason            = "reason"
-	LabelPeerClientVersion = "peer_client_version"
+	LabelIface     = "iface"
+	LabelLocalIP   = "local_ip"
+	LabelPeerIP    = "peer_ip"
+	LabelState     = "state"
+	LabelStateTo   = "state_to"
+	LabelStateFrom = "state_from"
+	LabelReason    = "reason"
 )
 
 type Metrics struct {
@@ -149,7 +148,8 @@ func newMetrics() *Metrics {
 				Name: "doublezero_liveness_control_packets_rx_total",
 				Help: "Total control packets received.",
 			},
-			withServiceLabels(LabelPeerClientVersion),
+			// Use only labels that the local daemon sets, so that the number of series stays fixed.
+			serviceLabels,
 		),
 		ControlPacketsRxInvalid: prometheus.NewCounterVec(
 			prometheus.CounterOpts{

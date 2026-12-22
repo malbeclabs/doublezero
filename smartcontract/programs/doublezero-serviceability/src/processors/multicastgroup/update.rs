@@ -253,6 +253,11 @@ pub fn process_update_multicastgroup(
 
     if let Some(ref code) = value.code {
         let code = validate_account_code(code).map_err(|_| DoubleZeroError::InvalidAccountCode)?;
+        // Group codes are ASCII, as on create. See `CreateMulticastGroup`.
+        if !code.is_ascii() {
+            msg!("Multicast group code must be ASCII");
+            return Err(DoubleZeroError::InvalidAccountCode.into());
+        }
         if let Some(new_index) = new_index {
             claim_code(
                 program_id,

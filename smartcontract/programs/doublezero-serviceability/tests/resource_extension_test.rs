@@ -157,6 +157,50 @@ async fn test_close_resource_rejects_non_resource_extension() {
 }
 
 #[tokio::test]
+async fn test_close_resource_refuses_a_refund_to_another_account() {
+    let (mut banks_client, payer, program_id, globalstate_pubkey, _globalconfig_pubkey) =
+        setup_program_with_globalconfig().await;
+    let recent_blockhash = banks_client.get_latest_blockhash().await.unwrap();
+    let (resource_pubkey, _, _) =
+        get_resource_extension_pda(&program_id, ResourceType::DeviceTunnelBlock);
+    let before = banks_client.get_account(resource_pubkey).await.unwrap();
+    assert_eq!(
+        get_resource_extension_data(&mut banks_client, resource_pubkey)
+            .await
+            .unwrap()
+            .owner,
+        payer.pubkey()
+    );
+
+    // The payer funded the resource, so the rent cannot go to another account.
+    let result = try_execute_transaction(
+        &mut banks_client,
+        recent_blockhash,
+        program_id,
+        DoubleZeroInstruction::CloseResource(ResourceExtensionCloseAccountArgs {}),
+        vec![
+            AccountMeta::new(resource_pubkey, false),
+            AccountMeta::new(Pubkey::new_unique(), false),
+            AccountMeta::new(globalstate_pubkey, false),
+        ],
+        &payer,
+    )
+    .await;
+
+    match result {
+        Err(BanksClientError::TransactionError(TransactionError::InstructionError(
+            _,
+            InstructionError::Custom(1), // InvalidOwnerPubkey
+        ))) => {}
+        other => panic!("expected Custom(1) (InvalidOwnerPubkey), got {other:?}"),
+    }
+    assert_eq!(
+        banks_client.get_account(resource_pubkey).await.unwrap(),
+        before
+    );
+}
+
+#[tokio::test]
 async fn test_create_device_tunnel_block_resource() {
     println!("[TEST] test_create_device_tunnel_block_resource");
 

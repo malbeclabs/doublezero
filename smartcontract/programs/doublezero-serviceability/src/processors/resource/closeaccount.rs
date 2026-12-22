@@ -2,16 +2,18 @@ use crate::{
     authorize::authorize,
     error::DoubleZeroError,
     serializer::try_acc_close,
-    state::{accounttype::AccountType, globalstate::GlobalState, permission::permission_flags},
+    state::{
+        accounttype::AccountType, globalstate::GlobalState, permission::permission_flags,
+        resource_extension::ResourceExtensionBorrowed,
+    },
 };
 use borsh::BorshSerialize;
 use borsh_incremental::BorshDeserializeIncremental;
 use core::fmt;
-#[cfg(test)]
-use solana_program::msg;
 use solana_program::{
     account_info::{next_account_info, AccountInfo},
     entrypoint::ProgramResult,
+    msg,
     pubkey::Pubkey,
 };
 
@@ -79,6 +81,21 @@ pub fn process_closeaccount_resource_extension(
         .unwrap_or(AccountType::None);
     if account_type != AccountType::ResourceExtension {
         return Err(DoubleZeroError::InvalidAccountType.into());
+    }
+    // The rent goes back to the account that funded the resource, the owner that the resource
+    // stores. Without this check, the caller chooses the account that gets the rent.
+    let stored_owner = {
+        let mut buffer = resource_account.data.borrow_mut();
+        ResourceExtensionBorrowed::inplace_from(&mut buffer[..])?.owner
+    };
+    if *owner_account.key != stored_owner {
+        msg!(
+            "ResourceExtension {} refunds its owner {}, not {}",
+            resource_account.key,
+            stored_owner,
+            owner_account.key
+        );
+        return Err(DoubleZeroError::InvalidOwnerPubkey.into());
     }
 
     try_acc_close(resource_account, owner_account)?;

@@ -56,7 +56,14 @@ type Config struct {
 	TLS                   *TLSConfig            // Optional, defaults to TLS enabled
 	InitialBackoff        time.Duration         // Optional, defaults to 1s
 	MaxBackoff            time.Duration         // Optional, defaults to 1m
+	RegisterTimeout       time.Duration         // Optional, defaults to 1m
 }
+
+// stableSession is how long a registered session must stay up before Run
+// starts its backoff again from InitialBackoff. A server that refuses the
+// target closes the session in less than a second, so the backoff continues
+// to increase for refusals.
+const stableSession = 30 * time.Second
 
 func (c *Config) setDefaults() {
 	if c.LocalDialer == nil {
@@ -108,6 +115,9 @@ func (c *Config) setDefaults() {
 	if c.MaxBackoff <= 0 {
 		c.MaxBackoff = time.Minute
 	}
+	if c.RegisterTimeout <= 0 {
+		c.RegisterTimeout = time.Minute
+	}
 }
 
 func (c *Config) makeTransportCredentials(logger *slog.Logger) (credentials.TransportCredentials, error) {
@@ -158,6 +168,10 @@ func (c *Config) makeTransportCredentials(logger *slog.Logger) (credentials.Tran
 type Client struct {
 	log *slog.Logger
 	cfg *Config
+
+	// Tests replace these two fields.
+	stableSession time.Duration
+	after         func(time.Duration) <-chan time.Time
 }
 
 // grpcTarget formats an address for grpc.NewClient which requires a URI scheme.
@@ -201,8 +215,10 @@ func NewClient(cfg *Config) (*Client, error) {
 	cfg.setDefaults()
 
 	return &Client{
-		log: cfg.Logger.With("component", "gnmitunnel"),
-		cfg: cfg,
+		log:           cfg.Logger.With("component", "gnmitunnel"),
+		cfg:           cfg,
+		stableSession: stableSession,
+		after:         time.After,
 	}, nil
 }
 
@@ -231,6 +247,9 @@ func (c *Client) Run(ctx context.Context) error {
 	bo.MaxElapsedTime = 0
 	bo.InitialInterval = c.cfg.InitialBackoff
 	bo.MaxInterval = c.cfg.MaxBackoff
+	// The constructor starts the backoff at the library default. Start it at
+	// InitialBackoff.
+	bo.Reset()
 
 	for {
 		select {
@@ -239,32 +258,56 @@ func (c *Client) Run(ctx context.Context) error {
 		default:
 		}
 
-		if err := c.connect(ctx); err != nil {
-			c.log.Error("connection failed", "error", err)
-			wait := bo.NextBackOff()
-			c.log.Info("reconnecting", "in", wait)
-
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-time.After(wait):
-			}
-		} else {
+		registeredFor, err := c.connect(ctx)
+		// Each session ends with an error, so an error alone does not show a
+		// run of failures. After a session that stayed up, start the backoff
+		// again. Otherwise every reconnect waits about MaxBackoff.
+		if err == nil || registeredFor >= c.stableSession {
 			bo.Reset()
+		}
+		if err == nil {
+			continue
+		}
+
+		c.log.Error("connection failed", "error", err, "registered_for", registeredFor)
+		wait := bo.NextBackOff()
+		c.log.Info("reconnecting", "in", wait)
+
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-c.after(wait):
 		}
 	}
 }
 
-func (c *Client) connect(ctx context.Context) error {
+// connect dials the tunnel server, registers the target and handles sessions
+// until the tunnel closes. It returns how long the target stayed registered.
+func (c *Client) connect(ctx context.Context) (time.Duration, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// Cancel the attempt if the target is not registered in RegisterTimeout.
+	// All calls up to Register use ctx, so the cancel stops the call that
+	// blocks. Without this, one blocked DNS lookup, dial or Register call
+	// stops the reconnect loop until the agent restarts.
+	watchdog := time.AfterFunc(c.cfg.RegisterTimeout, cancel)
+	attemptErr := func(step string, err error) error {
+		if !watchdog.Stop() {
+			return fmt.Errorf("%s: not registered in %s: %w", step, c.cfg.RegisterTimeout, err)
+		}
+		return fmt.Errorf("%s: %w", step, err)
+	}
+
 	creds, err := c.cfg.makeTransportCredentials(c.log)
 	if err != nil {
-		return fmt.Errorf("configure TLS: %w", err)
+		return 0, fmt.Errorf("configure TLS: %w", err)
 	}
 
 	opts := []grpc.DialOption{grpc.WithTransportCredentials(creds)}
 	conn, err := c.cfg.GRPCClientConnFactory(ctx, c.cfg.TunnelServerAddr, opts...)
 	if err != nil {
-		return fmt.Errorf("grpc dial: %w", err)
+		return 0, attemptErr("grpc dial", err)
 	}
 	defer conn.Close()
 
@@ -286,16 +329,22 @@ func (c *Client) connect(ctx context.Context) error {
 		},
 	}, targets)
 	if err != nil {
-		return fmt.Errorf("create tunnel client: %w", err)
+		return 0, fmt.Errorf("create tunnel client: %w", err)
 	}
 
 	if err := client.Register(ctx); err != nil {
-		return fmt.Errorf("register: %w", err)
+		return 0, attemptErr("register", err)
+	}
+	// The watchdog can fire after Register returns. Then ctx is cancelled
+	// and the session cannot run.
+	if !watchdog.Stop() {
+		return 0, fmt.Errorf("register: not registered in %s", c.cfg.RegisterTimeout)
 	}
 	c.log.Info("registered with tunnel server")
 
+	registeredAt := time.Now()
 	client.Start(ctx)
-	return client.Error()
+	return time.Since(registeredAt), client.Error()
 }
 
 func (c *Client) handleSession(ctx context.Context, t tunnel.Target, rwc io.ReadWriteCloser) error {

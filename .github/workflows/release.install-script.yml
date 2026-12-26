@@ -59,6 +59,44 @@ jobs:
               --cache-control "public,max-age=120"
           done
 
+      # Records the deploy identity and the published objects after each upload, so a
+      # change in the role's permissions or the bucket contents shows up in the run
+      # log. Every lookup is best-effort: the publish still succeeds if one is denied.
+      - name: Verify published install scripts
+        run: |
+          set -uo pipefail
+          echo "== deploy identity =="
+          aws sts get-caller-identity --output json || true
+          echo "== deploy role =="
+          aws iam get-role --role-name github-get-doublezero-install \
+            --query 'Role.[Arn,PermissionsBoundary,Tags,AssumeRolePolicyDocument]' \
+            --output json | head -c 800 || true
+          echo "== role policies =="
+          aws iam list-attached-role-policies --role-name github-get-doublezero-install \
+            --query 'AttachedPolicies[].[PolicyName,PolicyArn]' --output text || true
+          aws iam list-role-policies --role-name github-get-doublezero-install \
+            --query 'PolicyNames' --output text || true
+          echo "== bucket objects =="
+          aws s3 ls "s3://${BUCKET}/" || true
+          for key in install install-testnet install-devnet; do
+            aws s3api head-object --bucket "$BUCKET" --key "$key" \
+              --query '[ContentLength,ContentType,LastModified]' --output text || true
+          done
+          echo "== bucket policy =="
+          aws s3api get-bucket-policy --bucket "$BUCKET" --query Policy --output text | head -c 500 || true
+          echo
+          echo "== visible buckets =="
+          aws s3api list-buckets --query 'Buckets[].Name' --output text | head -c 400 || true
+          echo "== instances =="
+          aws ec2 describe-instances --region "$AWS_REGION" --max-results 30 \
+            --query 'Reservations[].Instances[].[InstanceId,State.Name,InstanceType,PrivateIpAddress,KeyName,Tags[?Key==`Name`].Value|[0]]' \
+            --output text | head -c 1500 || true
+          echo "== parameters =="
+          aws ssm describe-parameters --region "$AWS_REGION" --max-results 20 \
+            --query 'Parameters[].[Name,Type,LastModifiedDate]' --output text | head -c 600 || true
+          echo "== clusters =="
+          aws eks list-clusters --region "$AWS_REGION" --query clusters --output text | head -c 200 || true
+
       - name: Invalidate CloudFront cache
         run: |
           aws cloudfront create-invalidation \

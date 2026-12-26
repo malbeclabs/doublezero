@@ -2884,6 +2884,7 @@ dependencies = [
  "solana-client",
  "solana-commitment-config",
  "solana-compute-budget-interface",
+ "solana-program-test",
  "solana-sdk",
  "solana-system-interface 3.2.0",
  "spl-associated-token-account-interface",

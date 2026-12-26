@@ -1,10 +1,11 @@
 use std::{num::NonZeroU32, time::Duration};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use backon::{ExponentialBuilder, Retryable};
 use doublezero_record::{
     ID as RECORD_PROGRAM_ID, instruction as record_instruction, state::RecordData,
 };
+use doublezero_sdk::record::instruction::InitializeRecordInstructions;
 use governor::{Quota, RateLimiter};
 use solana_client::{
     client_error::ClientError as SolanaClientError, nonblocking::rpc_client::RpcClient,
@@ -12,7 +13,7 @@ use solana_client::{
 };
 use solana_commitment_config::{CommitmentConfig, CommitmentLevel};
 use solana_sdk::{
-    hash::hashv,
+    account::Account,
     instruction::Instruction,
     message::{VersionedMessage, v0::Message},
     pubkey::Pubkey,
@@ -22,6 +23,85 @@ use solana_sdk::{
 };
 use solana_system_interface::instruction as system_instruction;
 use tracing::info;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordAccountState {
+    // An earlier run created the record, so the worker only writes to it.
+    Created,
+    // Anyone can send lamports to the address before the record exists. That
+    // leaves a system account with no data and these lamports.
+    Uncreated { lamports: u64 },
+}
+
+/// Find what the record address holds, so the worker creates the record only
+/// when it is absent and never writes to an account that is not a record.
+pub fn check_record_account(
+    record_key: &Pubkey,
+    account: Option<&Account>,
+    total_space: usize,
+) -> Result<RecordAccountState> {
+    let Some(account) = account else {
+        return Ok(RecordAccountState::Uncreated { lamports: 0 });
+    };
+
+    if account.owner == RECORD_PROGRAM_ID {
+        if account.data.len() != total_space {
+            bail!(
+                "Record {record_key} has {} bytes, but the record needs {total_space} bytes",
+                account.data.len()
+            );
+        }
+        return Ok(RecordAccountState::Created);
+    }
+
+    // Anyone can send lamports to the address. Only the base key can allocate
+    // or assign it, so a system account with data did not come from a
+    // transfer.
+    if account.owner == solana_system_interface::program::ID && account.data.is_empty() {
+        return Ok(RecordAccountState::Uncreated {
+            lamports: account.lamports,
+        });
+    }
+
+    bail!(
+        "Record {record_key} is owned by {} with {} bytes, so it is not a record",
+        account.owner,
+        account.data.len()
+    )
+}
+
+/// Make the instructions that create and initialize the record at `seeds`.
+/// They also work when the address already holds `current_lamports`, because
+/// allocate-with-seed and assign-with-seed take over a funded system account
+/// where create-with-seed fails. The transfer adds only the lamports that the
+/// account needs to be rent exempt.
+pub fn create_record_instructions(
+    payer_key: &Pubkey,
+    seeds: &[&[u8]],
+    space: usize,
+    rent_exemption_lamports: u64,
+    current_lamports: u64,
+) -> Vec<Instruction> {
+    let InitializeRecordInstructions {
+        allocate,
+        assign,
+        initialize,
+        total_space: _,
+    } = InitializeRecordInstructions::new(payer_key, seeds, space);
+    let record_key = initialize.accounts[0].pubkey;
+
+    let mut instructions = vec![allocate, assign];
+    let lamports_needed = rent_exemption_lamports.saturating_sub(current_lamports);
+    if lamports_needed > 0 {
+        instructions.push(system_instruction::transfer(
+            payer_key,
+            &record_key,
+            lamports_needed,
+        ));
+    }
+    instructions.push(initialize);
+    instructions
+}
 
 pub async fn try_create_record(
     rpc_client: &RpcClient,
@@ -34,10 +114,7 @@ pub async fn try_create_record(
 
     let payer_key = payer_signer.pubkey();
 
-    let seed_str = create_record_seed_string(seeds);
-
-    let record_key =
-        doublezero_sdk::record::pubkey::create_record_key(&payer_signer.pubkey(), seeds);
+    let record_key = doublezero_sdk::record::pubkey::create_record_key(&payer_key, seeds);
 
     let maybe_account = (|| async {
         rpc_client
@@ -50,45 +127,18 @@ pub async fn try_create_record(
     })
     .await?;
 
-    if maybe_account.value.is_some() {
-        info!("Found existing record_key: {record_key}");
-        return Ok(record_key);
+    let current_lamports =
+        match check_record_account(&record_key, maybe_account.value.as_ref(), total_space)? {
+            RecordAccountState::Created => {
+                info!("Found existing record_key: {record_key}");
+                return Ok(record_key);
+            }
+            RecordAccountState::Uncreated { lamports } => lamports,
+        };
+    if current_lamports > 0 {
+        info!("Record address {record_key} already holds {current_lamports} lamports");
     }
 
-    // Instead of calling the create-with-seed instruction, we will make
-    // creating the record account robust by calling each of:
-    // - allocate-with-seed
-    // - assign-with-seed
-    // - transfer
-    //
-    // There is a (low) risk that a malicious actor could send lamports to the
-    // record account before we try to create it. So we might as well mitigate
-    // this risk by using some more compute units to create the account
-    // robustly (and we know that CU do not cost anything on DZ Ledger since
-    // priority fees are not required to land transactions).
-
-    let allocate_ix = system_instruction::allocate_with_seed(
-        &record_key,
-        &payer_key,
-        &seed_str,
-        total_space as u64,
-        &RECORD_PROGRAM_ID,
-    );
-
-    let assign_ix = system_instruction::assign_with_seed(
-        &record_key,
-        &payer_key,
-        &seed_str,
-        &RECORD_PROGRAM_ID,
-    );
-
-    let initialize_ix = record_instruction::initialize(&record_key, &payer_key);
-
-    // Ordinarily in this create account workflow, we would check the lamports
-    // on the account and send the difference between the rent exemption amount
-    // and the current balance. But the presumption is this account has not
-    // been created yet, so we should be okay to send the full rent exemption
-    // amount.
     let rent_exemption_lamports = (|| async {
         rpc_client
             .get_minimum_balance_for_rent_exemption(total_space)
@@ -100,15 +150,14 @@ pub async fn try_create_record(
     })
     .await?;
 
-    let transfer_ix =
-        system_instruction::transfer(&payer_key, &record_key, rent_exemption_lamports);
-
-    let transaction = new_transaction(
-        rpc_client,
-        &[allocate_ix, assign_ix, transfer_ix, initialize_ix],
-        &[payer_signer],
-    )
-    .await?;
+    let instructions = create_record_instructions(
+        &payer_key,
+        seeds,
+        space,
+        rent_exemption_lamports,
+        current_lamports,
+    );
+    let transaction = new_transaction(rpc_client, &instructions, &[payer_signer]).await?;
 
     // We want to confirm this transaction because we want to ensure that the
     // account is created before we write to it.
@@ -201,18 +250,6 @@ pub async fn new_transaction(
     VersionedTransaction::try_new(VersionedMessage::V0(message), signers).map_err(Into::into)
 }
 
-pub fn create_record_seed_string(seeds: &[&[u8]]) -> String {
-    // The full string is 44-bytes.
-    let mut seed = hashv(seeds).to_string();
-
-    // Because create-with-seed only supports 32-byte seeds, we need to
-    // truncate the above seed. Using this seed is safe because the likelihood
-    // of a collision with another seed truncated to 32 bytes is extremely low.
-    seed.truncate(32);
-
-    seed
-}
-
 /// Write `data` to the record at `seeds`, creating it if needed, and wait for
 /// every write to reach the client's commitment, so a read that follows sees
 /// it. An existing record must already be `data.len()` bytes long.
@@ -224,24 +261,29 @@ pub async fn try_write_record_confirmed(
 ) -> Result<Pubkey> {
     let payer_key = payer_signer.pubkey();
     let record_key = doublezero_sdk::record::pubkey::create_record_key(&payer_key, seeds);
+    let total_space = data.len() + size_of::<RecordData>();
 
-    // Lamports sent to the address first leave a system account there, which
-    // allocate-with-seed still takes over.
-    let is_created = rpc_client
+    let account = rpc_client
         .get_account_with_commitment(&record_key, rpc_client.commitment())
         .await?
-        .value
-        .is_some_and(|account| account.owner == RECORD_PROGRAM_ID);
-    if !is_created {
-        let recent_blockhash = rpc_client.get_latest_blockhash().await?;
-        doublezero_sdk::record::client::try_create_record(
-            rpc_client,
-            recent_blockhash,
-            payer_signer,
+        .value;
+    if let RecordAccountState::Uncreated { lamports } =
+        check_record_account(&record_key, account.as_ref(), total_space)?
+    {
+        let rent_exemption_lamports = rpc_client
+            .get_minimum_balance_for_rent_exemption(total_space)
+            .await?;
+        let instructions = create_record_instructions(
+            &payer_key,
             seeds,
             data.len(),
-        )
-        .await?;
+            rent_exemption_lamports,
+            lamports,
+        );
+        let transaction = new_transaction(rpc_client, &instructions, &[payer_signer]).await?;
+        rpc_client
+            .send_and_confirm_transaction(&transaction)
+            .await?;
     }
 
     for chunk in doublezero_sdk::record::instruction::write_record_chunks(&payer_key, seeds, data) {

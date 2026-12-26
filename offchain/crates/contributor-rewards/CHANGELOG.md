@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- fix(contributor-rewards): the worker creates a record when someone sent lamports to its address first, and adds only the lamports that the record still needs. It refuses an account at the address that is not a record or that has the wrong size. Before, it took any account at the address as the record, so a transfer to the address of a future epoch made the write fail and stopped the epoch root (malbeclabs/infra#4417)
 - fix(contributor-rewards): a snapshot taken before the serviceability program added the multicast group's `autosubscribe` flag still loads, with the flag read as 0 (malbeclabs/doublezero#4612)
 
 ## [0.7.1] - 2026-11-19

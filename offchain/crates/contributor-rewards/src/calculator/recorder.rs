@@ -22,7 +22,7 @@ use solana_sdk::{
     transaction::VersionedTransaction,
 };
 use solana_system_interface::instruction as system_instruction;
-use tracing::info;
+use tracing::{info, warn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordAccountState {
@@ -136,7 +136,9 @@ pub async fn try_create_record(
             RecordAccountState::Uncreated { lamports } => lamports,
         };
     if current_lamports > 0 {
-        info!("Record address {record_key} already holds {current_lamports} lamports");
+        // Lamports at an uncreated record address most likely come from an
+        // attack, so the log uses the warn level.
+        warn!("Record address {record_key} already holds {current_lamports} lamports");
     }
 
     let rent_exemption_lamports = (|| async {
@@ -270,6 +272,9 @@ pub async fn try_write_record_confirmed(
     if let RecordAccountState::Uncreated { lamports } =
         check_record_account(&record_key, account.as_ref(), total_space)?
     {
+        if lamports > 0 {
+            warn!("Record address {record_key} already holds {lamports} lamports");
+        }
         let rent_exemption_lamports = rpc_client
             .get_minimum_balance_for_rent_exemption(total_space)
             .await?;

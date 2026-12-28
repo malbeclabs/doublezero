@@ -43,6 +43,10 @@ async fn send(
     banks.process_transaction(transaction).await.unwrap();
 }
 
+// This helper does the same steps as `try_create_record` and
+// `try_write_record_confirmed` on a `BanksClient`, because those functions
+// need an `RpcClient`. Thus the tests do not cover the code in those functions
+// that calls `check_record_account` and returns early for a created record.
 async fn create_and_write(
     banks: &mut BanksClient,
     payer: &Keypair,
@@ -133,6 +137,11 @@ async fn test_creates_record_at_a_prefunded_address() {
 
     let record_key = create_and_write(&mut banks, &payer, blockhash, &data).await;
     assert_record(&mut banks, &payer, record_key, &data).await;
+
+    // The payer adds only the lamports that the record needs for rent.
+    let rent = Rent::default().minimum_balance(size_of::<RecordData>() + data.len());
+    let account = banks.get_account(record_key).await.unwrap().unwrap();
+    assert_eq!(account.lamports, rent);
 }
 
 #[tokio::test]
@@ -154,13 +163,12 @@ async fn test_creates_record_at_an_address_funded_above_rent() {
     )
     .await;
 
-    // The address already holds the rent, so the worker sends no lamports.
-    let instructions =
-        create_record_instructions(&payer.pubkey(), SEEDS, data.len(), rent, rent + 1);
-    assert_eq!(instructions.len(), 3);
-
     let record_key = create_and_write(&mut banks, &payer, blockhash, &data).await;
     assert_record(&mut banks, &payer, record_key, &data).await;
+
+    // The address already holds the rent, so the payer sends no lamports.
+    let account = banks.get_account(record_key).await.unwrap().unwrap();
+    assert_eq!(account.lamports, rent + 1);
 }
 
 #[test]

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -512,6 +513,9 @@ func (ms *MeasurementState) GetMetadata(measurementID int) (MeasurementMeta, boo
 	defer ms.mu.Unlock()
 
 	meta, exists := ms.tracker.Metadata[measurementID]
+	// The caller reads the result without the lock, and the export pass writes the
+	// marks in Sources in place.
+	meta.Sources = slices.Clone(meta.Sources)
 	return meta, exists
 }
 
@@ -541,6 +545,7 @@ func (ms *MeasurementState) GetAllMetadata() map[int]MeasurementMeta {
 
 	result := make(map[int]MeasurementMeta, len(ms.tracker.Metadata))
 	for id, meta := range ms.tracker.Metadata {
+		meta.Sources = slices.Clone(meta.Sources)
 		result[id] = meta
 	}
 	return result

@@ -2393,18 +2393,20 @@ func TestInternetLatency_RIPEAtlas_ExportSingleMeasurementResults_LossCountsAsRe
 		results         []any
 		wantResponseAt  int64
 		wantExportedNum int
+		wantCursor      bool
 	}{
 		{
 			name:            "a total-loss result counts as a response",
 			results:         []any{totalLoss},
 			wantResponseAt:  resultAt.Unix(),
-			wantExportedNum: 0,
+			wantExportedNum: 1,
 		},
 		{
 			name:            "a successful result still counts as a response",
 			results:         []any{answered},
 			wantResponseAt:  resultAt.Unix(),
 			wantExportedNum: 1,
+			wantCursor:      true,
 		},
 		{
 			name:            "an unparseable result does not",
@@ -2440,10 +2442,10 @@ func TestInternetLatency_RIPEAtlas_ExportSingleMeasurementResults_LossCountsAsRe
 
 			count, _, err := c.exportSingleMeasurementResults(t.Context(), Measurement{ID: 1}, measurementState)
 			require.NoError(t, err)
-			require.Equal(t, tt.wantExportedNum, count, "exported record count should not change")
+			require.Equal(t, tt.wantExportedNum, count)
 
 			_, cursorSet := measurementState.GetLastTimestamp(1)
-			require.Equal(t, tt.wantExportedNum > 0, cursorSet, "a total-loss result must not advance the export cursor")
+			require.Equal(t, tt.wantCursor, cursorSet, "a total-loss result must not advance the export cursor")
 
 			meta, ok := measurementState.GetMetadata(1)
 			require.True(t, ok)
@@ -2452,6 +2454,61 @@ func TestInternetLatency_RIPEAtlas_ExportSingleMeasurementResults_LossCountsAsRe
 				"LastResponseAt drives the unresponsive-probe marking, which recreates measurements")
 		})
 	}
+}
+
+func TestInternetLatency_RIPEAtlas_ExportSingleMeasurementResults_LossKeepsItsSlot(t *testing.T) {
+	t.Parallel()
+
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
+	result := func(probeID int, at time.Time, ping map[string]any) map[string]any {
+		return map[string]any{"prb_id": float64(probeID), "timestamp": float64(at.Unix()), "result": []any{ping}}
+	}
+	reply := map[string]any{"rtt": float64(26.0)}
+	lost := map[string]any{"x": "*"}
+
+	// Probe 999 is not a source of the measurement, so it has no export mark.
+	page := []any{
+		result(100, base, reply),
+		result(100, base.Add(10*time.Minute), lost),
+		result(100, base.Add(20*time.Minute), reply),
+		result(100, base.Add(30*time.Minute), lost),
+		result(999, base.Add(30*time.Minute), lost),
+	}
+
+	outputDir := t.TempDir()
+	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	e, err := exporter.NewCSVExporter(log, "ripe_atlas_measurements", outputDir)
+	require.NoError(t, err)
+	c := &Collector{log: log, exporter: e, client: &MockClient{
+		GetMeasurementResultsIncrementalFunc: func(context.Context, int, int64) ([]any, error) {
+			return page, nil
+		},
+	}}
+
+	ms := NewMeasurementState(filepath.Join(outputDir, TimestampFileName))
+	ms.SetMetadata(1, MeasurementMeta{
+		TargetLocation: "lax",
+		TargetProbeID:  200,
+		Sources:        []SourceProbeMeta{{LocationCode: "nyc", ProbeID: 100}},
+		CreatedAt:      base.Add(-time.Hour).Unix(),
+	})
+
+	_, records, err := c.exportSingleMeasurementResults(t.Context(), Measurement{ID: 1}, ms)
+	require.NoError(t, err)
+	require.Len(t, records, 4)
+	for i, want := range []time.Duration{26 * time.Millisecond, 0, 26 * time.Millisecond, 0} {
+		require.Equal(t, base.Add(time.Duration(i)*10*time.Minute).Unix(), records[i].Timestamp.Unix())
+		require.Equal(t, want, records[i].RTT)
+	}
+
+	cursor, ok := ms.GetLastTimestamp(1)
+	require.True(t, ok)
+	require.Equal(t, base.Add(20*time.Minute).Unix(), cursor, "a loss must not move the export cursor")
+
+	// The next pass reads the same page again because of the lookback.
+	count, _, err := c.exportSingleMeasurementResults(t.Context(), Measurement{ID: 1}, ms)
+	require.NoError(t, err)
+	require.Zero(t, count, "a loss must be recorded once")
 }
 
 func TestInternetLatency_RIPEAtlas_FilterSelectableTargets(t *testing.T) {

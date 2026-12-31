@@ -536,6 +536,10 @@ func (c *Collector) ExportMeasurementResults(ctx context.Context, stateDir strin
 			recordCount += count
 			// Track actual samples per circuit
 			for _, record := range records {
+				// A loss is not a latency sample, so a circuit with only losses stays "missing".
+				if record.RTT == 0 {
+					continue
+				}
 				// Create circuit label with alphabetically sorted exchanges
 				var circuit string
 				if record.SourceExchangeCode < record.TargetExchangeCode {
@@ -717,9 +721,17 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 			exported[probeID] = resultAt
 		}
 
-		if latency > 0 {
-			if timestamp.After(maxTimestamp) {
-				maxTimestamp = timestamp
+		// The ledger keeps no time for each sample. It derives the time from the position of
+		// the sample, so a lost ping must use one position too. RTT 0 means loss.
+		// Only a listed probe has its own export mark, which stops the lookback from
+		// recording the same loss again.
+		if latency > 0 || listed {
+			// Only a reply moves the export cursor, which the stall checks read.
+			if latency > 0 {
+				if timestamp.After(maxTimestamp) {
+					maxTimestamp = timestamp
+				}
+				processedResults++
 			}
 
 			sourceLocation := "Unknown"
@@ -737,8 +749,6 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 				Timestamp:          timestamp,
 				RTT:                latency,
 			})
-
-			processedResults++
 		}
 	}
 
@@ -785,7 +795,7 @@ func (c *Collector) exportSingleMeasurementResults(ctx context.Context, measurem
 			slog.Int("raw_results", len(results)),
 			slog.Int("valid_latencies", processedResults),
 			slog.Int("exported_records", len(records)))
-	} else if len(records) > 0 {
+	} else if processedResults > 0 {
 		c.log.Info("Exported late results from behind the cursor",
 			slog.Int("measurement_id", measurement.ID),
 			slog.String("target_location", meta.TargetLocation),

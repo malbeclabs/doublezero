@@ -1180,3 +1180,33 @@ func TestInternetLatency_RIPEAtlas_State_LoadPrunesStaleTempFiles(t *testing.T) 
 	require.FileExists(t, fresh, "a recent temp file may belong to an in-flight save")
 	require.FileExists(t, filename)
 }
+
+func TestInternetLatency_RIPEAtlas_State_ReadsDoNotShareSources(t *testing.T) {
+	t.Parallel()
+
+	ms := NewMeasurementState(filepath.Join(t.TempDir(), "state.json"))
+	ms.SetMetadata(1, MeasurementMeta{Sources: []SourceProbeMeta{{LocationCode: "nyc", ProbeID: 100}}})
+
+	one, ok := ms.GetMetadata(1)
+	require.True(t, ok)
+	all := ms.GetAllMetadata()
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ms.UpdateSourceProbeResponse(1, 100, 10)
+		ms.UpdateSourceProbeExported(1, 100, 10)
+	}()
+	require.Zero(t, one.Sources[0].LastResponseAt)
+	require.Zero(t, all[1].Sources[0].LastExportedAt)
+	wg.Wait()
+
+	require.Zero(t, one.Sources[0].LastResponseAt)
+	require.Zero(t, all[1].Sources[0].LastExportedAt)
+
+	got, ok := ms.GetMetadata(1)
+	require.True(t, ok)
+	require.Equal(t, int64(10), got.Sources[0].LastResponseAt)
+	require.Equal(t, int64(10), got.Sources[0].LastExportedAt)
+}
